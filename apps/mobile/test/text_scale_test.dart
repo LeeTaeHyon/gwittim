@@ -162,6 +162,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('불러오는 중'), findsNothing);
     expect(find.text('포스터 크게 보기'), findsNothing);
+    // 포스터 자리가 줄어 체크리스트가 위로 밀려났을 수 있다(아래 상세 분석 카드가 있어 스크롤이 줄지 않음)
+    await tester.scrollUntilVisible(find.text('지원 전 체크리스트'), -200, scrollable: find.byType(Scrollable).first);
     expect(find.text('지원 전 체크리스트'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

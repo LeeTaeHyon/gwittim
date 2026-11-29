@@ -113,7 +113,7 @@ void main() {
     expect(findText('11월 마감 3건'), findsOneWidget);
     // 11/25: 신청 시작 줄만 있어 마감 점은 없고 마름모만
     final start = find.byKey(const ValueKey('day-11-25'));
-    expect(find.descendant(of: start, matching: find.byKey(const ValueKey('dot-saved'))), findsNothing);
+    expect(find.descendant(of: start, matching: find.byKey(const ValueKey('due-pill'))), findsNothing);
     expect(find.descendant(of: start, matching: find.byKey(const ValueKey('mark-start'))), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('11월 25일 .*신청 시작 1건')), findsOneWidget);
     await tester.tap(start);
@@ -124,7 +124,8 @@ void main() {
     expect(find.widgetWithText(Pill, '신청 시작'), findsOneWidget);
 
     final deadline = find.byKey(const ValueKey('day-11-27'));
-    expect(find.descendant(of: deadline, matching: find.byKey(const ValueKey('dot-saved'))), findsOneWidget);
+    expect(find.descendant(of: deadline, matching: find.byKey(const ValueKey('due-pill'))), findsOneWidget);
+    expect(find.descendant(of: deadline, matching: find.byKey(const ValueKey('dot-saved'))), findsNothing);
     expect(find.descendant(of: deadline, matching: find.byKey(const ValueKey('dot-related'))), findsOneWidget);
     expect(find.descendant(of: deadline, matching: find.byKey(const ValueKey('mark-start'))), findsNothing);
     await tester.tap(deadline);

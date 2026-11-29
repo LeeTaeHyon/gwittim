@@ -25,6 +25,7 @@ import 'ui/profile_screen.dart';
 import 'share/share_inbox.dart';
 import 'share/share_services.dart';
 import 'ui/saved_screen.dart';
+import 'ui/shell_nav.dart';
 import 'ui/share_flow.dart';
 import 'ui/theme.dart';
 
@@ -248,6 +249,9 @@ class _GwittimAppState extends State<GwittimApp> {
   /// 저장·저장 취소·추천 목록·프로필 변경을 지원 건 기록에 한 곳에서 반영한다(care-loop-impl-spec §2).
   late final NoticeRepository _repository = CaseTrackingRepository(widget.repository, _cases);
 
+  /// 공고 상세에서 탭 화면(달력)으로 돌아가는 손잡이. 상세는 HomeShell의 형제 경로라 Navigator 위에 둔다.
+  final _shellNav = ShellNav();
+
   ThemeController get _theme => widget.themeController ?? (_ownTheme ??= ThemeController());
 
   @override
@@ -275,7 +279,9 @@ class _GwittimAppState extends State<GwittimApp> {
     // 리포트 등 새로 여는 화면도 지원 건을 찾도록 앱 전체(MaterialApp) 위에 둔다
     return ApplicationCaseScope(
       notifier: _cases,
-      child: GuestScope(
+      child: ShellNavScope(
+        nav: _shellNav,
+        child: GuestScope(
         guest: widget.guest,
         child: GwMaterialApp(
           themeController: _theme,
@@ -290,6 +296,7 @@ class _GwittimAppState extends State<GwittimApp> {
             share: widget.share,
           ),
         ),
+      ),
       ),
     );
   }
@@ -350,9 +357,17 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
   /// 두 화면을 겹쳐 흐리게 하면 GPU 그리기가 프레임당 30~50ms까지 늘어 끊긴다(S25 Ultra 측정).
   late final _switch = AnimationController(vsync: this, duration: const Duration(milliseconds: 320), value: 1);
 
-  void _select(int i) {
-    // 저장 상태가 다른 탭에서 바뀔 수 있어 다시 받는다.
-    if (i == 2) _calendarKey.currentState?.reload();
+  void _select(int i, {String? focusNoticeId}) {
+    // 다른 탭으로 가면 달력의 새 마감 형광펜은 사라진다
+    if (_tab == 2 && i != 2) _calendarKey.currentState?.clearFresh();
+    _calendarKey.currentState?.setActive(i == 2);
+    // 저장 상태가 다른 탭에서 바뀔 수 있어 다시 받는다. 탭이 바뀌면 전환(320ms)이 끝난 뒤 형광펜을 긋는다.
+    if (i == 2) {
+      _calendarKey.currentState?.reload(
+        focusNoticeId: focusNoticeId,
+        transition: i == _tab ? Duration.zero : const Duration(milliseconds: 320),
+      );
+    }
     if (i == 3) _savedKey.currentState?.reload();
     if (i == _tab) return;
     final animate = MediaQuery.maybeDisableAnimationsOf(context) != true;
@@ -361,6 +376,24 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
       _tab = i;
     });
     if (animate) _switch.forward(from: 0);
+  }
+
+  ShellNav? _nav;
+
+  /// '달력에서 보기': 쌓인 화면을 모두 닫고 달력 탭에서 그 공고의 마감일을 고른다.
+  void _showCalendarFor(String noticeId) {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    _select(2, focusNoticeId: noticeId);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nav = ShellNavScope.maybeOf(context);
+    if (nav == _nav) return;
+    _nav?.detach(_showCalendarFor);
+    _nav = nav?..attach(showCalendarFor: _showCalendarFor, isRoot: () => mounted && (ModalRoute.of(context)?.isFirst ?? false));
   }
 
   @override
@@ -372,6 +405,7 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
 
   @override
   void dispose() {
+    _nav?.detach(_showCalendarFor);
     WidgetsBinding.instance.removeObserver(this);
     _midnight?.cancel();
     _switch.dispose();
@@ -529,6 +563,7 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
                   repository: widget.repository,
                   openUrl: widget.openUrl,
                   today: widget.today,
+                  active: _tab == 2,
                 ),
               ),
               _page(

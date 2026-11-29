@@ -14,6 +14,7 @@ import 'format.dart';
 import 'home_sections.dart' show homeReason;
 import 'icons.dart';
 import 'notice_poster.dart';
+import 'shell_nav.dart';
 import 'skeleton.dart';
 import 'theme.dart';
 
@@ -286,6 +287,12 @@ class _ReportScreenState extends State<ReportScreen> {
   AnalysisResponse? _analysis;
   bool _agentLoaded = false;
   bool _agentBusy = false;
+
+  /// '한 줄로 말하면' 말풍선 등장을 이 화면에서 이미 보였는지
+  bool _summaryPlayed = false;
+
+  /// 상세 분석 카드 등장을 이 화면에서 이미 보였는지
+  bool _actionPlayed = false;
   late final AgentChipStore _agentStore = widget.agentStore ?? PrefsAgentChipStore();
 
   @override
@@ -331,16 +338,35 @@ class _ReportScreenState extends State<ReportScreen> {
         store: _agentStore,
         noticeId: widget.noticeId,
         title: notice.summary.title,
+        // 기다리는 화면 '공고 읽는 중' 단계에 보일 조건 이름(체크리스트 이름표, 중복 제외)
+        readingHints: [
+          for (final f in {
+            for (final row in checklistRows(notice, widget.recommendation ?? widget.shared?.asRecommendation, _profileValue))
+              ?row.field,
+          })
+            f,
+        ],
       );
       await _refreshAgent();
       if (done == null || !mounted) return;
-      await _openAnalysis(notice, done.response, skippedExperience: done.chips.experience.isEmpty);
+      await _openAnalysis(
+        notice,
+        done.response,
+        skippedExperience: done.chips.experience.isEmpty,
+        justReceived: true,
+      );
     } finally {
       _agentBusy = false;
     }
   }
 
-  Future<void> _openAnalysis(Notice notice, AnalysisResponse response, {bool skippedExperience = false}) =>
+  /// [justReceived]이고 새로 받은 응답(fromCache == false)이면 리포트 칸이 차례로 떠오른다. 받은 분석 보기는 바로 다 보인다.
+  Future<void> _openAnalysis(
+    Notice notice,
+    AnalysisResponse response, {
+    bool skippedExperience = false,
+    bool justReceived = false,
+  }) =>
       Navigator.of(context).push(
         gwRoute(
           context,
@@ -352,6 +378,7 @@ class _ReportScreenState extends State<ReportScreen> {
             skippedExperience: skippedExperience,
             // 추천 목록에서 들어온 공고만 서버 판정이 있다. 없으면 리포트는 기본 순서
             eligibilityStatus: widget.recommendation?.eligibilityStatus,
+            reveal: justReceived && !response.fromCache,
           ),
         ),
       );
@@ -412,8 +439,9 @@ class _ReportScreenState extends State<ReportScreen> {
     };
   }
 
-  Future<void> _toggleSave() async {
+  Future<void> _toggleSave(Notice notice) async {
     final messenger = ScaffoldMessenger.of(context);
+    final shellNav = ShellNavScope.maybeOf(context);
     final wasSaved = _saved == true;
     try {
       if (wasSaved) {
@@ -423,7 +451,26 @@ class _ReportScreenState extends State<ReportScreen> {
       }
       if (!mounted) return;
       setState(() => _saved = !wasSaved);
-      messenger.showSnackBar(SnackBar(content: Text(wasSaved ? '저장이 취소되었습니다.' : '공고가 저장되었습니다.')));
+      // 마감일이 있는 공고를 저장했고 탭 화면이 첫 화면이면 '달력에서 보기'로 쌓인 화면을 닫고 그 마감일로 간다(§7)
+      if (!wasSaved && notice.summary.applicationDeadline != null && shellNav != null && shellNav.attached) {
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: const Text('공고가 저장되었습니다.'),
+              persist: false,
+              action: SnackBarAction(
+                label: '달력에서 보기',
+                onPressed: () {
+                  messenger.hideCurrentSnackBar();
+                  shellNav.showCalendarFor(widget.noticeId);
+                },
+              ),
+            ),
+          );
+      } else {
+        messenger.showSnackBar(SnackBar(content: Text(wasSaved ? '저장이 취소되었습니다.' : '공고가 저장되었습니다.')));
+      }
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(errorMessage(e))));
     }
@@ -593,7 +640,13 @@ class _ReportScreenState extends State<ReportScreen> {
                   onUndo: () => _caseAction(cases.undo),
                   onOpen: _open,
                 ),
-              if (notice.description != null) _SummaryBubble(text: notice.description!, sourceId: notice.sourceId),
+              if (notice.description != null)
+                _SummaryBubble(
+                  text: notice.description!,
+                  sourceId: notice.sourceId,
+                  wasPlayed: () => _summaryPlayed,
+                  onPlayed: () => _summaryPlayed = true,
+                ),
               // D-006: 원문 확인이 24시간을 넘으면 요약 바로 아래에 알린다. 원문은 아래 '학교 공지에서 보기'(교외 공고는 '원문에서 보기')로 연다.
               // 알림톡은 보낸 뒤 바뀌지 않으므로 원문 재확인 안내를 하지 않는다 (D-019)
               if (n.sourceUrl != null)
@@ -614,6 +667,8 @@ class _ReportScreenState extends State<ReportScreen> {
                 onStart: () => _startAnalysis(notice),
                 onOpenResult: () => _openAnalysis(notice, _analysis!),
                 onOpenCredits: _openCredits,
+                wasPlayed: () => _actionPlayed,
+                onPlayed: () => _actionPlayed = true,
               ),
               _Schedule(notice: notice, today: today),
               if (rec != null && widget.shared == null) _Reasons(recommendation: rec),
@@ -647,7 +702,7 @@ class _ReportScreenState extends State<ReportScreen> {
                         tooltip: _saved! ? '저장 취소' : '저장',
                         style: IconButton.styleFrom(backgroundColor: c.chip, foregroundColor: c.onChip),
                         icon: GwIcon(GwGlyph.saved, filled: _saved!, color: c.onChip),
-                        onPressed: _toggleSave,
+                        onPressed: () => _toggleSave(notice),
                       ),
                     ),
                     const SizedBox(width: 10),
@@ -1024,15 +1079,53 @@ class _CaseSteps extends StatelessWidget {
   }
 }
 
-class _SummaryBubble extends StatelessWidget {
-  const _SummaryBubble({required this.text, required this.sourceId});
+/// '한 줄로 말하면' 말풍선. 공고 상세를 열 때 한 번, 화면 이동(320ms)이 끝난 뒤 꼬리(왼쪽 아래) 기준으로
+/// 0.96배 → 1배 + 투명도 0 → 1(420ms, 튀지 않음). 저장·새로고침으로 다시 그려져도 반복하지 않는다.
+class _SummaryBubble extends StatefulWidget {
+  const _SummaryBubble({required this.text, required this.sourceId, this.wasPlayed, this.onPlayed});
 
   final String text;
   final String? sourceId;
 
+  /// 이 화면에서 이미 재생했는지(목록에서 멀리 스크롤해 위젯이 다시 만들어져도 반복하지 않는다)
+  final bool Function()? wasPlayed;
+  final VoidCallback? onPlayed;
+
+  @override
+  State<_SummaryBubble> createState() => _SummaryBubbleState();
+}
+
+class _SummaryBubbleState extends State<_SummaryBubble> {
+  static const _delay = 320;
+  static const _time = 420;
+
+  /// 한 번 재생이 끝났으면 true. 그 뒤로는 움직임 없이 그린다.
+  late bool _played = widget.wasPlayed?.call() ?? false;
+
   @override
   Widget build(BuildContext context) {
+    final bubble = _bubble(context);
+    if (_played || MediaQuery.maybeDisableAnimationsOf(context) == true) return bubble;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: _delay + _time),
+      curve: const Interval(_delay / (_delay + _time), 1, curve: Curves.easeOutCubic),
+      onEnd: () {
+        _played = true;
+        widget.onPlayed?.call();
+      },
+      builder: (_, t, child) => Opacity(
+        opacity: t,
+        child: Transform.scale(scale: 0.96 + 0.04 * t, alignment: Alignment.bottomLeft, child: child),
+      ),
+      child: bubble,
+    );
+  }
+
+  Widget _bubble(BuildContext context) {
     final c = context.gw;
+    final text = widget.text;
+    final sourceId = widget.sourceId;
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 22, 20, 0),
       padding: const EdgeInsets.all(18),
