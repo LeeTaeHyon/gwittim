@@ -555,6 +555,7 @@ void main() {
       _ShareRepo? repo,
       Size size = const Size(800, 2400),
       double textScale = 1,
+      VoidCallback? onOpenProfile,
     }) async {
       repo ??= _ShareRepo();
       final picker = _FakePicker(null);
@@ -578,6 +579,7 @@ void main() {
               openUrl: (_) async => true,
               briefingStore: MemoryBriefingStore(alwaysShown: true),
               today: DateTime(2026, 11, 26),
+              onOpenProfile: onOpenProfile,
               share: ShareServices(
                 inbox: ShareInbox(),
                 ocr: _FakeOcr(_notice),
@@ -819,6 +821,23 @@ void main() {
         final r = tester.getRect(find.byKey(header));
         expect(r.right, lessThanOrEqualTo(size.width), reason: '$size x$scale');
         expect(r.size.shortestSide, greaterThanOrEqualTo(48), reason: '$size x$scale');
+      }
+    });
+
+    testWidgets('머리줄 내 정보 아이콘은 오른쪽 끝에 붙고, 좁은 화면에서도 넘치지 않는다', (tester) async {
+      for (final (size, scale) in [
+        (const Size(411, 891), 1.0),
+        (const Size(600, 900), 1.0),
+        (const Size(360, 800), 1.3),
+        (const Size(320, 640), 1.0),
+      ]) {
+        await pumpHome(tester, dismissed: true, size: size, textScale: scale, onOpenProfile: () {});
+        expect(tester.takeException(), isNull, reason: '$size x$scale');
+        final share = tester.getRect(find.byKey(header));
+        final profile = tester.getRect(find.ancestor(of: find.byTooltip('내 정보'), matching: find.byType(IconButton)));
+        // 목록 좌우 여백 16 안쪽 끝에 붙는다. 날짜를 Flexible로 두면 남는 폭이 줄 끝 빈칸이 됐다.
+        expect(profile.right, size.width - 16, reason: '$size x$scale');
+        expect(share.right, profile.left, reason: '$size x$scale');
       }
     });
 

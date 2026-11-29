@@ -663,22 +663,31 @@ class _Header extends StatelessWidget {
           children: [
             const GwBadge(),
             const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                shortDay(today),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _dateStyle.copyWith(color: c.muted),
-              ),
-            ),
-            const SizedBox(width: 12),
+            // 날짜·학과는 좁으면 둘 다 줄고, 남는 폭은 둘 사이로 보낸다.
+            // (날짜 Flexible + 학과 Expanded면 날짜가 다 못 쓴 몫이 줄 끝 빈칸이 되어 아이콘이 오른쪽에 붙지 않았다)
             Expanded(
-              child: Text(
-                who,
-                textAlign: TextAlign.end,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _whoStyle.copyWith(color: c.sub),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Text(
+                      shortDay(today),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _dateStyle.copyWith(color: c.muted),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      who,
+                      textAlign: TextAlign.end,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _whoStyle.copyWith(color: c.sub),
+                    ),
+                  ),
+                ],
               ),
             ),
             // 카톡 공고 넘기기: 아이콘만(2026-11-29 팀장). 접근성 라벨은 tooltip
