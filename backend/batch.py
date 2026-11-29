@@ -201,8 +201,21 @@ def _external_notice(key, store, sink, notices, today, analyzer, report: BatchRe
     if _past(notice, today) and (previous is None or _past(previous, today)) and sink.get_public(notice["notice_id"]) is None:
         report.held_past += 1  # 처음부터 끝난 공고(또는 공개본이 없는 끝난 공고)는 게시하지 않는다
         return
-    if find_preferred_same(notice, notices) is not None:
-        report.duplicates += 1  # 앞 출처에 같은 공고가 있음 (D-048)
+    if duplicate_to_take_down(key, notice, notices, sink):
+        report.duplicates += 1  # 남는 쪽에 같은 공고가 있음 (D-048)
         sink.delete_public(notice["notice_id"])
         return
     _publish(notice, issues, sink, report)
+
+
+def duplicate_to_take_down(key: str, notice: dict, notices: dict[str, dict], sink) -> bool:
+    """notice가 같은 공고의 뒤쪽이라 게시하지 않거나 내려야 하면 True (D-048, 2026-11-29 보강).
+
+    이미 게시된 뒤쪽은 남는 쪽이 게시돼 있을 때만 내린다(둘 다 안 보이는 순간을 만들지 않음). 게시 전인 뒤쪽은 그대로 게시하지 않는다.
+    """
+    winner = find_preferred_same(notice, notices, key)
+    if winner is None:
+        return False
+    if sink.get_public(notice["notice_id"]) is None:
+        return True
+    return sink.get_public(notices[winner]["notice_id"]) is not None

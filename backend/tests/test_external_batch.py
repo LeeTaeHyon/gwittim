@@ -163,3 +163,123 @@ def test_same_notice_across_menus_and_sources_keeps_higher_priority():
     assert find_preferred_same(closed["linkareer_contest"], closed) is None  # 끝난 공고와는 짝짓지 않음
     other = {"wevity_contest": n("wevity_contest", title="전혀 다른 제목의 공고입니다 안내"), "x": n("linkareer_contest")}
     assert find_preferred_same(other["x"], other) is None
+
+
+# ---------- 같은 출처 안 중복 · 마감이 다른 같은 공고 (D-048 추가, 2026-11-29) ----------
+
+import itertools  # noqa: E402
+
+from backend.analysis.rules import RuleBasedAnalyzer  # noqa: E402
+from backend.collectors.common.analysis_queue import AnalysisQueue, collect_to_queue  # noqa: E402
+from backend.collectors.common.analyze_queue import analyze_queue  # noqa: E402
+
+
+def _m(title, key_source, deadline, start="2026-11-18"):
+    return {"title": title, "source_id": key_source, "lifecycle_status": "open", "notice_id": "n_" + title[:3],
+            "application_start": {"date": start} if start else None,
+            "application_deadline": {"date": deadline} if deadline else None}
+
+
+def _winners(notices):
+    """입력 순서를 바꿔도 같은 키들이 남아야 한다."""
+    out = set()
+    for order in itertools.permutations(notices):
+        d = {k: dict(notices[k]) for k in order}
+        out.add(frozenset(k for k, v in d.items() if find_preferred_same(v, d, k) is None))
+    return out
+
+
+def test_same_source_pair_keeps_lower_post_number():
+    a = _m("2026 서울 야간경제 활성화 해커톤 (Dopamine Seoul 24)", "linkareer_contest", "2026-12-07")
+    b = _m("2026 서울 야간경제 활성화 해커톤(Dopamine 24)", "linkareer_contest", "2026-12-07")
+    notices = {"linkareer_contest:366279": b, "linkareer_contest:366175": a}
+    assert find_preferred_same(b, notices, "linkareer_contest:366279") == "linkareer_contest:366175"
+    assert find_preferred_same(a, notices, "linkareer_contest:366175") is None
+    assert find_preferred_same(b, notices) == "linkareer_contest:366175"  # key 없이도(같은 객체 탐색)
+    assert _winners(notices) == {frozenset({"linkareer_contest:366175"})}
+    # 숫자가 아니면 키 문자열 순서, 자리수가 다른 번호는 숫자로 비교
+    s = {"linkareer_contest:b": dict(a), "linkareer_contest:a": dict(b)}
+    assert _winners(s) == {frozenset({"linkareer_contest:a"})}
+    n = {"linkareer_contest:99": dict(a), "linkareer_contest:100": dict(b)}
+    assert _winners(n) == {frozenset({"linkareer_contest:99"})}
+    # 끝난 공고와는 짝 안 짓는다
+    notices["linkareer_contest:366175"] = {**a, "lifecycle_status": "closed"}
+    assert find_preferred_same(b, notices, "linkareer_contest:366279") is None
+
+
+def test_different_deadline_same_title_keeps_earlier_deadline():
+    t = "한국잡월드 메카이브 - 2027년 Y.Class 신규 청년작가 모집"
+    lk = _m(t, "linkareer_contest", "2026-12-18", "2026-11-27")
+    tg = _m(t, "thinkgood_contest", "2026-12-28", "2026-11-27")
+    notices = {"linkareer_contest:367617": lk, "thinkgood_contest:113279": tg}
+    assert same_notice(lk, tg)
+    assert _winners(notices) == {frozenset({"linkareer_contest:367617"})}
+    # 늦은 마감이 앞 출처여도 이른 마감이 남는다
+    wv = _m(t, "wevity_contest", "2026-12-28", "2026-11-27")
+    notices = {"wevity_contest:1": wv, "linkareer_contest:367617": lk}
+    assert _winners(notices) == {frozenset({"linkareer_contest:367617"})}
+    # 마감이 같으면 출처 순서
+    same = {"wevity_contest:1": {**wv, "application_deadline": {"date": "2026-12-18"}}, "linkareer_contest:367617": lk}
+    assert _winners(same) == {frozenset({"wevity_contest:1"})}
+
+
+def test_different_deadline_exception_is_narrow():
+    t = "한국잡월드 메카이브 - 2027년 Y.Class 신규 청년작가 모집"
+    a = _m(t, "linkareer_contest", "2026-12-18", "2026-11-27")
+    assert not same_notice(a, _m(t, "thinkgood_contest", "2026-12-28", None))  # 시작일 없음
+    assert not same_notice(_m(t, "linkareer_contest", "2026-12-18", None), _m(t, "thinkgood_contest", "2026-12-28", None))
+    assert not same_notice(a, _m(t, "thinkgood_contest", "2026-12-28", "2026-11-28"))  # 시작일 다름
+    assert not same_notice(a, _m(t + "2", "thinkgood_contest", "2026-12-28", "2026-11-27"))  # 제목 한 글자 다름
+    short = "합성 공모전 모집"  # 정규화 후 12자 미만
+    assert len(short.replace(" ", "")) < 12
+    assert not same_notice(_m(short, "linkareer_contest", "2026-12-18"), _m(short, "thinkgood_contest", "2026-12-28"))
+
+
+def _dup_setup(winner_public=True):
+    body = "응모대상: 대학생\n접수기간: 2026-11-18 ~ 2026-12-07"
+    store, sink, notices, queue = InMemoryStore(), InMemorySink(), {}, AnalysisQueue()
+    raws = [
+        _raw("linkareer_contest", "366175", "[합성 샘플] 서울 야간경제 활성화 해커톤 (Dopamine Seoul 24)", body),
+        _raw("linkareer_contest", "366279", "[합성 샘플] 서울 야간경제 활성화 해커톤(Dopamine 24)", body),
+    ]
+    collect_to_queue(raws, source_id="linkareer_contest", store=store, queue=queue, notices=notices)
+    analyze_queue(queue, store=store, sink=sink, notices=notices, today=TODAY, analyzer=RuleBasedAnalyzer(), max_seconds=1e9)
+    first, second = notices["linkareer_contest:366175"], notices["linkareer_contest:366279"]
+    assert list(sink.public) == [first["notice_id"]]  # 새 규칙으로는 처음부터 하나만
+    sink.public[second["notice_id"]] = {**second}  # 규칙 전에 이미 게시돼 있던 상황
+    if not winner_public:
+        del sink.public[first["notice_id"]]
+    return store, sink, notices, queue, first, second
+
+
+class _OtherVersion(RuleBasedAnalyzer):
+    version = "other-version"
+
+    def analyze(self, raw, source):  # pragma: no cover - 호출되면 안 됨
+        raise AssertionError("재분석 금지")
+
+
+def test_rejudge_path_takes_down_published_duplicate_even_if_needs_analysis():
+    store, sink, notices, queue, first, second = _dup_setup()
+    _, stats = analyze_queue(queue, store=store, sink=sink, notices=notices, today=TODAY, analyzer=_OtherVersion(),
+                             max_seconds=1e9)
+    assert stats["rejudge_skipped_needs_analysis"] == 2
+    assert first["notice_id"] in sink.public and second["notice_id"] not in sink.public
+
+
+def test_rejudge_path_keeps_duplicate_while_winner_not_published():
+    store, sink, notices, queue, first, second = _dup_setup(winner_public=False)
+    analyze_queue(queue, store=store, sink=sink, notices=notices, today=TODAY, analyzer=_OtherVersion(), max_seconds=1e9)
+    assert second["notice_id"] in sink.public and first["notice_id"] not in sink.public
+
+
+def test_same_source_regional_lead_bracket_not_merged():
+    base = "한국학생리서치센터 학생평가단 평가위원 1기 모집"
+    n = {"linkareer_activity:367528": _m(base, "linkareer_activity", "2026-12-31"),
+         "linkareer_activity:367626": _m("[서울] " + base, "linkareer_activity", "2026-12-31"),
+         "linkareer_activity:367627": _m("[경상권] " + base, "linkareer_activity", "2026-12-31")}
+    for k, v in n.items():
+        assert find_preferred_same(v, n, k) is None
+    # 같은 머리말이면 묶는다
+    n["linkareer_activity:367700"] = _m("[서울] " + base, "linkareer_activity", "2026-12-31")
+    assert find_preferred_same(n["linkareer_activity:367700"], n, "linkareer_activity:367700") == "linkareer_activity:367626"
