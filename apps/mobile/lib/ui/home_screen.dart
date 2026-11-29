@@ -15,7 +15,6 @@ import 'components.dart';
 import 'format.dart';
 import 'home_sections.dart';
 import 'icons.dart';
-import 'logo.dart';
 import 'notices_screen.dart';
 import 'report_screen.dart';
 import 'share_flow.dart';
@@ -130,7 +129,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(content: Text(keepAll("복사한 글이 있을 때만 홈에 표시합니다. 위쪽 '넘기기'로 언제든 열 수 있습니다."))),
+          SnackBar(content: Text(keepAll("복사한 글이 있을 때만 홈에 표시합니다. 오른쪽 위 공유 아이콘으로 언제든 열 수 있습니다."))),
         );
     }
     try {
@@ -650,20 +649,6 @@ class _Header extends StatelessWidget {
 
   static const _dateStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w500);
   static const _whoStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
-  static const _shareStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
-
-  static double _width(BuildContext context, String text, TextStyle style) {
-    final p = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: style.copyWith(fontFamily: 'Pretendard'),
-      ),
-      textDirection: TextDirection.ltr,
-      textScaler: MediaQuery.textScalerOf(context),
-      maxLines: 1,
-    )..layout();
-    return p.width;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -674,19 +659,7 @@ class _Header extends StatelessWidget {
       // 졸업이면 학년 대신 '졸업'
       if (p?.enrollmentStatus == 'graduated') '졸업' else if (p?.grade case final g?) '$g학년',
     ].where((s) => s.isNotEmpty).join(' ');
-    return LayoutBuilder(
-      builder: (context, box) {
-        // 날짜·학과가 그대로 보이고도 '넘기기' 글자까지 들어갈 자리가 있을 때만 글자를 둔다. 아니면 아이콘만.
-        final labelWidth = _width(context, '넘기기', _shareStyle);
-        final fixed =
-            GwLogo.widthFor(28) +
-            8 +
-            _width(context, shortDay(today), _dateStyle) +
-            12 +
-            (onOpenProfile != null ? 48 : 0);
-        final whoWidth = who.isEmpty ? 0.0 : _width(context, who, _whoStyle) + 8;
-        final showLabel = fixed + whoWidth + 8 + 20 + 4 + labelWidth + 8 <= box.maxWidth;
-        return Row(
+    return Row(
           children: [
             const GwBadge(),
             const SizedBox(width: 8),
@@ -708,29 +681,14 @@ class _Header extends StatelessWidget {
                 style: _whoStyle.copyWith(color: c.sub),
               ),
             ),
+            // 카톡 공고 넘기기: 아이콘만(2026-11-29 팀장). 접근성 라벨은 tooltip
             if (onShare != null)
-              showLabel
-                  ? TextButton(
-                      key: const ValueKey('home-share'),
-                      onPressed: onShare,
-                      style: TextButton.styleFrom(
-                        foregroundColor: c.sub,
-                        minimumSize: const Size(48, 48),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        shape: const StadiumBorder(),
-                        textStyle: _shareStyle.copyWith(fontFamily: 'Pretendard'),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [Icon(Icons.ios_share_rounded, size: 20), SizedBox(width: 4), Text('넘기기')],
-                      ),
-                    )
-                  : IconButton(
-                      key: const ValueKey('home-share'),
-                      tooltip: '카톡 공고 넘기기',
-                      onPressed: onShare,
-                      icon: Icon(Icons.ios_share_rounded, size: 22, color: c.sub),
-                    ),
+              IconButton(
+                key: const ValueKey('home-share'),
+                tooltip: '카톡 공고 넘기기',
+                onPressed: onShare,
+                icon: Icon(Icons.ios_share_rounded, size: 22, color: c.sub),
+              ),
             if (onOpenProfile != null)
               IconButton(
                 tooltip: '내 정보',
@@ -739,8 +697,6 @@ class _Header extends StatelessWidget {
               ),
           ],
         );
-      },
-    );
   }
 }
 

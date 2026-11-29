@@ -616,7 +616,7 @@ void main() {
       await tester.tap(find.byKey(closeGuide));
       await tester.pumpAndSettle();
       expect(find.byType(ShareEntryCard), findsNothing);
-      expect(findText("복사한 글이 있을 때만 홈에 표시합니다. 위쪽 '넘기기'로 언제든 열 수 있습니다."), findsOneWidget);
+      expect(findText("복사한 글이 있을 때만 홈에 표시합니다. 오른쪽 위 공유 아이콘으로 언제든 열 수 있습니다."), findsOneWidget);
       expect(find.byType(SnackBar), findsOneWidget);
       expect(guide.value, isTrue);
 
@@ -658,7 +658,7 @@ void main() {
 
     testWidgets('머리줄 넘기기 -> 바텀시트 -> 캡처 고르기·붙여넣기로 이어진다 (안내를 닫은 뒤에도)', (tester) async {
       final r = await pumpHome(tester, dismissed: true);
-      expect(findText('넘기기'), findsOneWidget);
+      expect(find.byTooltip('카톡 공고 넘기기'), findsOneWidget);
       await tester.tap(find.byKey(header));
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
@@ -801,15 +801,9 @@ void main() {
       expect(find.byTooltip('카톡 공고 넘기기'), findsNothing);
     });
 
-    testWidgets('머리줄: 폭이 넉넉하면 아이콘과 글자, 좁은 화면·글자 2배에서는 아이콘만이고 넘치지 않는다', (tester) async {
-      // 시험 글꼴은 글자 폭이 실제보다 넓어 600폭으로 확인한다
-      await pumpHome(tester, dismissed: true, size: const Size(600, 900));
-      expect(findText('넘기기'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      final button = tester.getSize(find.byKey(header));
-      expect(button.height, greaterThanOrEqualTo(48));
-
+    testWidgets('머리줄 넘기기는 아이콘만이고(글자 없음), 좁은 화면·글자 키움에서도 넘치지 않는다', (tester) async {
       for (final (size, scale) in [
+        (const Size(600, 900), 1.0),
         (const Size(360, 800), 1.3),
         (const Size(320, 640), 1.0),
         (const Size(320, 640), 2.0),
@@ -820,19 +814,12 @@ void main() {
         final ex = tester.takeException();
         if (scale <= 1.3) expect(ex, isNull, reason: '$size x$scale');
         expect(find.byKey(header), findsOneWidget);
+        expect(findText('넘기기'), findsNothing, reason: '$size x$scale');
+        expect(find.byTooltip('카톡 공고 넘기기'), findsOneWidget, reason: '$size x$scale');
         final r = tester.getRect(find.byKey(header));
         expect(r.right, lessThanOrEqualTo(size.width), reason: '$size x$scale');
         expect(r.size.shortestSide, greaterThanOrEqualTo(48), reason: '$size x$scale');
-        // 글자를 숨겼으면 접근성 이름이 남는다
-        if (findText('넘기기').evaluate().isEmpty) {
-          expect(find.byTooltip('카톡 공고 넘기기'), findsOneWidget, reason: '$size x$scale');
-        }
       }
-      // 가장 좁은 경우는 반드시 아이콘만
-      await pumpHome(tester, dismissed: true, size: const Size(320, 640), textScale: 2);
-      tester.takeException(); // 홈의 다른 줄(추천 이유 칩)의 기존 넘침
-      expect(findText('넘기기'), findsNothing);
-      expect(find.byTooltip('카톡 공고 넘기기'), findsOneWidget);
     });
 
     testWidgets('태블릿 너비(600 안)에서도 바텀시트가 자연스럽게 열린다', (tester) async {
