@@ -1,5 +1,6 @@
 import 'clipboard_suggest.dart';
 import 'image_pick.dart';
+import 'share_guide.dart';
 import 'share_inbox.dart';
 import 'text_ocr.dart';
 
@@ -11,14 +12,19 @@ class ShareServices {
     ShareConsentStore? consent,
     ShareImagePicker? picker,
     ClipboardSuggester? suggester,
+    ShareGuideStore? guide,
   }) : ocr = ocr ?? MlkitTextOcr(),
        consent = consent ?? PrefsShareConsentStore(),
        picker = picker ?? GalleryShareImagePicker(),
-       suggester = suggester ?? ClipboardSuggester();
+       suggester = suggester ?? ClipboardSuggester(),
+       guide = guide ?? PrefsShareGuideStore();
 
   final ShareInbox inbox;
   final TextOcr ocr;
   final ShareConsentStore consent;
   final ShareImagePicker picker;
   final ClipboardSuggester suggester;
+
+  /// 홈 처음 안내 카드를 닫았는지(기기에만)
+  final ShareGuideStore guide;
 }

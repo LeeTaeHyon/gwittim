@@ -103,13 +103,54 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   // iOS: 내용을 읽지 않은 제안을 닫으면 같은 글인지 알 수 없어, 앱을 다시 시작할 때까지 묻지 않는다
   bool _unreadClosed = false;
 
+  /// 처음 안내 카드를 닫았는지(기기 기록). 읽기 전(null)에는 카드를 그리지 않아 깜빡이지 않는다.
+  bool? _guideDismissed;
+
   bool get _canShare => widget.share != null && sharedApiOf(widget.repository) != null;
+
+  Future<void> _loadGuide() async {
+    final share = widget.share;
+    var dismissed = false;
+    if (share != null) {
+      try {
+        dismissed = await share.guide.dismissed();
+      } catch (_) {
+        // 읽지 못하면 안내를 보인다
+      }
+    }
+    if (mounted) setState(() => _guideDismissed = dismissed);
+  }
+
+  /// 안내 카드를 닫고 기기에 남긴다. [notify]면 다시 여는 길을 짧게 알린다(직접 닫은 경우만).
+  Future<void> _dismissGuide({bool notify = false}) async {
+    if (_guideDismissed == true) return;
+    setState(() => _guideDismissed = true);
+    if (notify) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(keepAll("복사한 글이 있을 때만 홈에 표시합니다. 오른쪽 위 공유 아이콘으로 언제든 열 수 있습니다."))),
+        );
+    }
+    try {
+      await widget.share?.guide.markDismissed();
+    } catch (_) {
+      // 기기 저장소를 못 쓰면 다음에 안내가 한 번 더 보일 수 있다
+    }
+  }
+
+  /// 넘기기 흐름이 끝난 뒤. 전송에 성공했을 때만 안내 카드를 닫은 것으로 본다.
+  void _afterShare(bool sent) {
+    if (sent && mounted) _dismissGuide();
+    widget.onShareDone?.call();
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     reload();
+    _loadGuide();
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkClip());
   }
 
@@ -160,7 +201,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (text == null) return;
       await suggester.remember(c.hash ?? clipHash(prepareShare(text).masked));
       if (!mounted) return;
-      await runShareFlow(
+      final sent = await runShareFlow(
         context,
         repository: widget.repository,
         openUrl: widget.openUrl,
@@ -168,7 +209,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         initialPasteText: text,
         today: widget.today,
       );
-      widget.onShareDone?.call();
+      _afterShare(sent);
     } finally {
       _clipBusy = false;
     }
@@ -350,25 +391,39 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _paste() async {
-    await runShareFlow(
+    final sent = await runShareFlow(
       context,
       repository: widget.repository,
       openUrl: widget.openUrl,
       share: widget.share!,
       today: widget.today,
     );
-    widget.onShareDone?.call();
+    _afterShare(sent);
   }
 
   Future<void> _pickImage() async {
-    await runShareImagePick(
+    final sent = await runShareImagePick(
       context,
       repository: widget.repository,
       openUrl: widget.openUrl,
       share: widget.share!,
       today: widget.today,
     );
-    widget.onShareDone?.call();
+    _afterShare(sent);
+  }
+
+  /// 머리줄 '넘기기': 클립보드와 상관없이 늘 열 수 있는 진입(바텀시트).
+  Future<void> _openShareSheet() async {
+    final action = await showModalBottomSheet<VoidCallback>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => ShareEntrySheet(
+        onPickImage: () => Navigator.of(sheet).pop(_pickImage),
+        onPaste: () => Navigator.of(sheet).pop(_paste),
+      ),
+    );
+    if (action != null && mounted) action();
   }
 
   @override
@@ -433,15 +488,24 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
-        _Header(profile: data.profile, majors: data.majors, today: _today, onOpenProfile: widget.onOpenProfile),
+        _Header(
+          profile: data.profile,
+          majors: data.majors,
+          today: _today,
+          onOpenProfile: widget.onOpenProfile,
+          onShare: _canShare ? _openShareSheet : null,
+        ),
         const SizedBox(height: 16),
-        if (_canShare) ...[
+        // 처음에는 안내 카드(+복사한 글 제안), 닫은 뒤에는 복사한 글이 있을 때만 제안 카드
+        if (_canShare && (_guideDismissed == false || (_guideDismissed == true && _clip != null))) ...[
           ShareEntryCard(
             onPaste: _paste,
             onPickImage: _pickImage,
             clipPreview: _clip == null ? null : (_clip!.firstLine ?? '복사한 글이 있습니다'),
             onLoadClip: _loadClip,
             onCloseClip: _closeClip,
+            onCloseGuide: _guideDismissed == false ? () => _dismissGuide(notify: true) : null,
+            suggestOnly: _guideDismissed == true,
           ),
           const SizedBox(height: 12),
         ],
@@ -573,12 +637,18 @@ class _MoreToggle extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.profile, required this.majors, required this.today, this.onOpenProfile});
+  const _Header({required this.profile, required this.majors, required this.today, this.onOpenProfile, this.onShare});
 
   final UserProfile? profile;
   final Map<String, String> majors;
   final DateTime today;
   final VoidCallback? onOpenProfile;
+
+  /// 카톡 공고 넘기기 진입(바텀시트). 없으면 버튼도 없다.
+  final VoidCallback? onShare;
+
+  static const _dateStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w500);
+  static const _whoStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
 
   @override
   Widget build(BuildContext context) {
@@ -590,30 +660,77 @@ class _Header extends StatelessWidget {
       if (p?.enrollmentStatus == 'graduated') '졸업' else if (p?.grade case final g?) '$g학년',
     ].where((s) => s.isNotEmpty).join(' ');
     return Row(
-      children: [
-        const GwBadge(),
-        const SizedBox(width: 8),
-        Text(
-          shortDay(today),
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.muted),
+          children: [
+            const GwBadge(),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                shortDay(today),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _dateStyle.copyWith(color: c.muted),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                who,
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _whoStyle.copyWith(color: c.sub),
+              ),
+            ),
+            // 카톡 공고 넘기기: 아이콘만(2026-11-29 팀장). 접근성 라벨은 tooltip
+            if (onShare != null)
+              IconButton(
+                key: const ValueKey('home-share'),
+                tooltip: '카톡 공고 넘기기',
+                onPressed: onShare,
+                icon: Icon(Icons.ios_share_rounded, size: 22, color: c.sub),
+              ),
+            if (onOpenProfile != null)
+              IconButton(
+                tooltip: '내 정보',
+                onPressed: onOpenProfile,
+                icon: GwIcon(GwGlyph.profile, color: c.ink),
+              ),
+          ],
+        );
+  }
+}
+
+/// 홈 머리줄 '넘기기'를 누르면 열리는 바텀시트: 제목, 안내 한 줄, [캡처 고르기] [붙여넣기].
+class ShareEntrySheet extends StatelessWidget {
+  const ShareEntrySheet({super.key, required this.onPickImage, required this.onPaste});
+
+  final VoidCallback onPickImage;
+  final VoidCallback onPaste;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                '카톡 공고 넘기기',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.6, color: c.ink),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(keepAll(shareEntryGuide), style: captionStyle(context)),
+            const SizedBox(height: 16),
+            ShareEntryButtons(keyPrefix: 'sheet', onPickImage: onPickImage, onPaste: onPaste),
+          ],
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            who,
-            textAlign: TextAlign.end,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub),
-          ),
-        ),
-        if (onOpenProfile != null)
-          IconButton(
-            tooltip: '내 정보',
-            onPressed: onOpenProfile,
-            icon: GwIcon(GwGlyph.profile, color: c.ink),
-          ),
-      ],
+      ),
     );
   }
 }
