@@ -152,7 +152,7 @@ P0 자동 비교 지원 필드는 university_id, major_id, grade, enrollment_sta
 
 선택 필드 `unconfirmed_values`(D-057)는 원문이 포함 여부를 말하지 않아 확인할 수 없는 값의 배열이다. `value`와 같은 값 영역이며 `value`와 겹치지 않는다. `operator: in`에만 쓰고 지금은 `enrollment_status`에서만 만든다. 예: '지원 대상: 대학생'은 `value: ["enrolled"]`, `unconfirmed_values: ["on_leave"]`이고 졸업은 해당 없음이다. 없으면 빈 배열로 본다(저장된 옛 데이터는 그대로 유효). `schema_version`은 올리지 않는다.
 
-`eligibility`에는 `conditions`, `unresolved_conditions`, `extraction_complete`, `explicitly_unrestricted`, `unrestricted_evidence`를 둔다. 모집 제한 없음이 원문에 명시된 경우에만 `explicitly_unrestricted`를 true로 하고 근거를 남기며, 이때 conditions는 비어 있어야 한다. 그 외의 빈 conditions는 조건을 찾지 못한 상태다. 첨부파일에 조건이 있으나 미처리했다면 extraction_complete는 false다. LLM의 자기 확신만으로 true를 확정하지 않는다.
+`eligibility`에는 `conditions`, `unresolved_conditions`, `extraction_complete`, `explicitly_unrestricted`, `unrestricted_evidence`를 둔다. 모집 제한 없음이 원문에 명시된 경우에만 `explicitly_unrestricted`를 true로 하고 근거를 남기며, 이때 conditions는 비어 있어야 한다. 그 외의 빈 conditions는 조건을 찾지 못한 상태다. 첨부파일에 조건이 있으나 미처리했다면 extraction_complete는 false다. LLM의 자기 확신만으로 true를 확정하지 않는다. 교외 사이트의 응모대상 칸과 본문이 모두 전체 제한 없음이면 읽지 못한 이미지는 완전성을 막지 않는다. 읽지 못한 이미지가 있으면 `image_unread`를 true로 둔다(D-065).
 
 `unresolved_conditions`의 `note`는 두 값을 정해 두고 쓴다(D-056). 둘 다 필수 조건이 아니다.
 

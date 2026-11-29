@@ -176,6 +176,10 @@ List<CheckRow> checklistRows(
   for (final u in elig.preferredItems) {
     rows.add(CheckRow(CheckState.info, '우대 사항', evidence: u.evidence, note: '갖추면 유리한 조건입니다.'));
   }
+  // 충족 판정인데 포스터 이미지 속 내용은 읽지 못했다 (D-065). 확인 필요·미충족 화면에는 보이지 않는다
+  if (recommendation?.eligibilityStatus == 'met' && elig.imageUnread) {
+    rows.add(CheckRow(CheckState.info, '이미지 미확인', note: '포스터 이미지 속 내용은 읽지 못했습니다. 원문에서 한 번 확인해 주세요.'));
+  }
   if (elig.conditions.isEmpty && checks.isEmpty) {
     if (elig.explicitlyUnrestricted) {
       rows.add(CheckRow(CheckState.met, '누구나 지원 가능', evidence: elig.unrestrictedEvidence));

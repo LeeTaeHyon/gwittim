@@ -113,6 +113,7 @@ class Eligibility {
     required this.extractionComplete,
     required this.explicitlyUnrestricted,
     required this.unrestrictedEvidence,
+    this.imageUnread = false,
   });
 
   final List<EligibilityCondition> conditions;
@@ -122,6 +123,9 @@ class Eligibility {
   final bool extractionComplete;
   final bool explicitlyUnrestricted;
   final String? unrestrictedEvidence;
+
+  /// 본문 이미지 중 읽지 못한 것이 있음. 판정과 별개의 표시이며 필드가 없으면 false (D-065)
+  final bool imageUnread;
 
   List<UnresolvedItem> get checkItems => [for (final u in unresolved) if (u.needsCheck) u];
   List<UnresolvedItem> get preferredItems => [for (final u in unresolved) if (u.isPreferred) u];
@@ -138,6 +142,7 @@ class Eligibility {
     extractionComplete: m['extraction_complete'] as bool,
     explicitlyUnrestricted: m['explicitly_unrestricted'] as bool,
     unrestrictedEvidence: m['unrestricted_evidence'] as String?,
+    imageUnread: m['image_unread'] as bool? ?? false,
   );
 }
 

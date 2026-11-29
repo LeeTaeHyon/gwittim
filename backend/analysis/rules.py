@@ -18,7 +18,7 @@ from backend.sources import SourceConfig
 from . import target
 from .dates import date_info, parse_line
 
-ANALYSIS_VERSION = "rule-0.15"  # 0.15: 보낸 단체 소개(학생회·학회·동아리 입니다)는 학과 조건으로 읽지 않음(D-060). 0.14: 지원 대상 낱말(대학생·재학 중·일반인)을 대상 문맥에서 읽고 확인되지 않은 학적은 unconfirmed_values로, 한정어가 붙은 '누구나'는 명시적 제한 없음이 아님(D-057). 0.12(0.11은 되돌린 자체 모델 실험이 썼다): 필수·우대·모호를 원문 위치로 나눠 우대·항목 제한 없음은 판정·완전성에서 제외, 필수·혼합 제목은 아래 읽은 항목으로 완전성 판단(D-056). 0.10: 졸업 예정자 줄은 재학 상태 조건으로 만들지 않고 직접 확인(D-046). 0.9: 재학상태 여러 값·기간형 신청 끝날짜·신청자 조건 줄·행정 공지 조건 제외·학년 전체 나열 무시·카테고리 보강. 0.8: 미해석 조건이 남으면 제한 없음 아님, 제한 없음 줄은 '무관' 면제 없음. 0.7: LLM 미해석 조건은 신청자 본인 조건만(D-023). 0.6: 미해석 조건 정리·우대 사항 표시(D-015). 0.5: 근로·근무 기간은 마감 아님. 0.4: 이미지 대체텍스트, 두 자리 연도(D-014). 0.3: 장학·채용·근로 게시판(D-013). 0.2: 부서명 오탐 제거, 직무·학과 키워드, admin_notice. 0.13: 항목 제한 없음은 구절 전체일 때만(긴 줄을 통째로 바꾸지 않음). 0.12(0.11은 되돌린 자체 모델 실험이 썼다): 필수·우대·모호를 원문 위치로 나눠 우대·항목 제한 없음은 판정·완전성에서 제외, 필수·혼합 제목은 아래 읽은 항목으로 완전성 판단(D-056). 0.10: 졸업 예정자 줄은 재학 상태 조건으로 만들지 않고 직접 확인(D-046). 0.9: 재학상태 여러 값·기간형 신청 끝날짜·신청자 조건 줄·행정 공지 조건 제외·학년 전체 나열 무시·카테고리 보강. 0.8: 미해석 조건이 남으면 제한 없음 아님, 제한 없음 줄은 '무관' 면제 없음. 0.7: LLM 미해석 조건은 신청자 본인 조건만(D-023). 0.6: 미해석 조건 정리·우대 사항 표시(D-015). 0.5: 근로·근무 기간은 마감 아님. 0.4: 이미지 대체텍스트, 두 자리 연도(D-014). 0.3: 장학·채용·근로 게시판(D-013). 0.2: 부서명 오탐 제거, 직무·학과 키워드, admin_notice
+ANALYSIS_VERSION = "rule-0.16"  # 0.16: 교외 사이트 응모대상 칸과 본문이 모두 전체 제한 없음이면 읽지 못한 포스터 이미지는 완전성을 막지 않음, image_unread 표시(D-065). 0.15: 보낸 단체 소개(학생회·학회·동아리 입니다)는 학과 조건으로 읽지 않음(D-060). 0.14: 지원 대상 낱말(대학생·재학 중·일반인)을 대상 문맥에서 읽고 확인되지 않은 학적은 unconfirmed_values로, 한정어가 붙은 '누구나'는 명시적 제한 없음이 아님(D-057). 0.12(0.11은 되돌린 자체 모델 실험이 썼다): 필수·우대·모호를 원문 위치로 나눠 우대·항목 제한 없음은 판정·완전성에서 제외, 필수·혼합 제목은 아래 읽은 항목으로 완전성 판단(D-056). 0.10: 졸업 예정자 줄은 재학 상태 조건으로 만들지 않고 직접 확인(D-046). 0.9: 재학상태 여러 값·기간형 신청 끝날짜·신청자 조건 줄·행정 공지 조건 제외·학년 전체 나열 무시·카테고리 보강. 0.8: 미해석 조건이 남으면 제한 없음 아님, 제한 없음 줄은 '무관' 면제 없음. 0.7: LLM 미해석 조건은 신청자 본인 조건만(D-023). 0.6: 미해석 조건 정리·우대 사항 표시(D-015). 0.5: 근로·근무 기간은 마감 아님. 0.4: 이미지 대체텍스트, 두 자리 연도(D-014). 0.3: 장학·채용·근로 게시판(D-013). 0.2: 부서명 오탐 제거, 직무·학과 키워드, admin_notice. 0.13: 항목 제한 없음은 구절 전체일 때만(긴 줄을 통째로 바꾸지 않음). 0.12(0.11은 되돌린 자체 모델 실험이 썼다): 필수·우대·모호를 원문 위치로 나눠 우대·항목 제한 없음은 판정·완전성에서 제외, 필수·혼합 제목은 아래 읽은 항목으로 완전성 판단(D-056). 0.10: 졸업 예정자 줄은 재학 상태 조건으로 만들지 않고 직접 확인(D-046). 0.9: 재학상태 여러 값·기간형 신청 끝날짜·신청자 조건 줄·행정 공지 조건 제외·학년 전체 나열 무시·카테고리 보강. 0.8: 미해석 조건이 남으면 제한 없음 아님, 제한 없음 줄은 '무관' 면제 없음. 0.7: LLM 미해석 조건은 신청자 본인 조건만(D-023). 0.6: 미해석 조건 정리·우대 사항 표시(D-015). 0.5: 근로·근무 기간은 마감 아님. 0.4: 이미지 대체텍스트, 두 자리 연도(D-014). 0.3: 장학·채용·근로 게시판(D-013). 0.2: 부서명 오탐 제거, 직무·학과 키워드, admin_notice
 
 
 class Analyzer(Protocol):
@@ -724,6 +724,19 @@ def _unread_images(raw: dict) -> int:
     return (fields.get("body_image_count") or 0) - (fields.get("body_image_text_count") or 0)
 
 
+def site_unrestricted(raw: dict) -> bool:
+    """사이트 '응모대상' 칸 자체가 전체 제한 없음인가 (D-065). 본문 제한 없음 줄과 같은 기준으로 읽는다.
+
+    학교 수집기는 audience 칸을 만들지 않으므로 학교 공지는 항상 거짓이다.
+    한정어가 붙은 '누구나'와 항목 제한 없음('학년 무관')은 거짓이다.
+    """
+    audience = (raw["source_fields"].get("audience") or "").strip()
+    if not audience:
+        return False
+    tr = target.read(audience, True)
+    return (tr.whole or bool(UNRESTRICTED_OTHER.search(audience))) and not tr.qualified and not tr.conf
+
+
 def _codes(rules: dict[str, str], text: str, allowed: set[str]) -> list[str]:
     return [code for code, pattern in rules.items() if code in allowed and re.search(pattern, text)]
 
@@ -939,7 +952,8 @@ class RuleBasedAnalyzer:
             and not real
             and not blocking_headings(infos)  # 필수·혼합 제목 아래에서 읽은 항목이 없으면 그 아래 조건을 놓쳤을 수 있다
             and not raw["attachments"]
-            and not _unread_images(raw)  # 포스터 이미지 속 조건은 읽지 못함 (대체텍스트로 읽은 이미지는 제외)
+            # 포스터 이미지 속 조건은 읽지 못함 (대체텍스트로 읽은 이미지는 제외). 교외 사이트 칸과 본문이 모두 전체 제한 없음이면 막지 않는다 (D-065)
+            and (not _unread_images(raw) or (explicit and site_unrestricted(raw)))
         )
         return {
             "conditions": conditions,
@@ -947,4 +961,5 @@ class RuleBasedAnalyzer:
             "extraction_complete": complete,
             "explicitly_unrestricted": explicit,
             "unrestricted_evidence": unrestricted_line if explicit else None,
+            "image_unread": _unread_images(raw) > 0,
         }
