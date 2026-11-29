@@ -186,7 +186,7 @@ void main() {
     await tester.tap(find.text('달력'));
     await tester.pumpAndSettle();
     final cell = find.byKey(const ValueKey('day-10-30'));
-    expect(find.descendant(of: cell, matching: find.byKey(const ValueKey('dot-saved'))), findsOneWidget);
+    expect(find.descendant(of: cell, matching: find.byKey(const ValueKey('due-pill'))), findsOneWidget); // 저장한 공고의 마감 알약(저장 점은 없음)
     await tester.tap(cell);
     await tester.pumpAndSettle();
     // 지원 건(D-052)이면 북마크 대신 상태 칩이 보인다

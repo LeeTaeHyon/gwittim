@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../ui/intro_motion.dart';
 import '../ui/theme.dart';
 
 /// 로그인 화면의 기능 소개 장면. 세 장면이 7초씩 돌아간다.
@@ -24,11 +25,10 @@ const _scenes = 3;
 /// 장면이 흐려지기 시작하는 때
 const _fadeOut = 6200;
 
-/// 살짝 넘쳤다 돌아오는 등장 곡선 (시작 인트로의 말풍선과 같은 느낌)
-const _pop = Cubic(0.34, 1.4, 0.64, 1);
+const _pop = gwPop;
 
 /// start부터 length 동안 0→1
-double _span(double ms, double start, double length) => ((ms - start) / length).clamp(0.0, 1.0);
+double _span(double ms, double start, double length) => gwSpan(ms, start, length);
 
 class _SignInDemoState extends State<SignInDemo> with SingleTickerProviderStateMixin {
   late final _loop = AnimationController(
@@ -118,26 +118,13 @@ class _SignInDemoState extends State<SignInDemo> with SingleTickerProviderStateM
   }
 }
 
-const _bubbleRadius = BorderRadius.only(
-  topLeft: Radius.circular(20),
-  topRight: Radius.circular(20),
-  bottomRight: Radius.circular(20),
-  bottomLeft: Radius.circular(6),
-);
+const _bubbleRadius = gwBubbleRadius;
 
 /// 말풍선이 꼬리 쪽에서 톡 튀어나온다.
-Widget _popIn(double p, Widget child) => Opacity(
-  opacity: Curves.easeOut.transform((p * 2).clamp(0.0, 1.0)),
-  alwaysIncludeSemantics: true,
-  child: Transform.scale(scale: 0.6 + 0.4 * _pop.transform(p), alignment: Alignment.bottomLeft, child: child),
-);
+Widget _popIn(double p, Widget child) => gwPopIn(p, child);
 
 /// 카드가 아래에서 올라오며 나타난다.
-Widget _riseIn(double p, Widget child) => Opacity(
-  opacity: Curves.easeOut.transform(p),
-  alwaysIncludeSemantics: true,
-  child: Transform.translate(offset: Offset(0, 24 * (1 - Curves.easeOutCubic.transform(p))), child: child),
-);
+Widget _riseIn(double p, Widget child) => gwRiseIn(p, child);
 
 TextStyle _kicker(Color color) => TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color);
 
@@ -219,40 +206,14 @@ class _BubbleScene extends StatelessWidget {
   }
 }
 
-/// 말풍선이 오기 전의 '…' 입력 중 표시. 점 세 개가 차례로 밝아진다.
+/// 말풍선이 오기 전의 '…' 입력 중 표시(공용 `GwTypingBubble`)
 class _TypingBubble extends StatelessWidget {
   const _TypingBubble({required this.t});
 
   final double t;
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.gw;
-    return ExcludeSemantics(
-      child: Container(
-        key: const ValueKey('typing'),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(color: c.loginCard, borderRadius: _bubbleRadius),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 4,
-          children: [
-            for (var i = 0; i < 3; i++)
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: c.muted.withValues(
-                    alpha: 0.35 + 0.65 * (1 - (((t / 400 - i * 0.2) % 1) - 0.3).abs() / 0.7).clamp(0.0, 1.0),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => GwTypingBubble(t: t);
 }
 
 class _ExampleBubble extends StatelessWidget {

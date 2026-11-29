@@ -96,7 +96,15 @@ class GwBadge extends StatelessWidget {
 /// 형광펜: 글자 아래쪽 58%만 칠한다. animate면 왼쪽에서 오른쪽으로 그어진다(애니메이션 줄이기 설정을 따름).
 /// 색을 주지 않으면 테마의 형광펜 색(다크는 투명한 라임)을 쓴다.
 class Marker extends StatelessWidget {
-  const Marker(this.text, {super.key, this.style, this.color, this.animate = false, this.delay = Duration.zero});
+  const Marker(
+    this.text, {
+    super.key,
+    this.style,
+    this.color,
+    this.animate = false,
+    this.delay = Duration.zero,
+    this.progress,
+  });
 
   final String text;
   final TextStyle? style;
@@ -104,10 +112,14 @@ class Marker extends StatelessWidget {
   final bool animate;
   final Duration delay;
 
+  /// 주면 그 진행도(0~1)로 바로 그린다. 바깥 시간표가 긋는 때를 정할 때 쓴다(animate·delay는 무시).
+  final double? progress;
+
   @override
   Widget build(BuildContext context) {
     final color = this.color ?? context.gw.marker;
     final child = Text(text, style: style);
+    if (progress != null) return CustomPaint(painter: _MarkerPainter(color, progress!), child: child);
     if (!animate || MediaQuery.maybeDisableAnimationsOf(context) == true) {
       return CustomPaint(painter: _MarkerPainter(color, 1), child: child);
     }
@@ -144,6 +156,33 @@ InlineSpan markSpan(String text, TextStyle style, {Color? color}) => WidgetSpan(
   baseline: TextBaseline.alphabetic,
   child: Marker(text, style: style, color: color),
 );
+
+/// 섹션이 차례로 올라온다. 애니메이션 줄이기 설정이면 바로 보인다.
+/// [started]가 false인 동안(도착 장면)은 숨어서 기다리고, true가 되면 그때부터 올라온다.
+class GwRise extends StatelessWidget {
+  const GwRise({super.key, required this.delay, required this.child, this.started = true});
+
+  final int delay;
+  final Widget child;
+  final bool started;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return child;
+    if (!started) return Opacity(opacity: 0, child: child);
+    final total = delay + 600;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: total),
+      curve: Interval(delay / total, 1, curve: Curves.easeOutCubic),
+      builder: (_, t, c) => Opacity(
+        opacity: t,
+        child: Transform.translate(offset: Offset(0, 16 * (1 - t)), child: c),
+      ),
+      child: child,
+    );
+  }
+}
 
 /// 카드. bubble이면 말풍선 모양.
 class GwCard extends StatelessWidget {

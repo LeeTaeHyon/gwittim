@@ -119,14 +119,14 @@ class _BriefingScreenState extends State<BriefingScreen> {
         builder: (context) => ListView(
           padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.paddingOf(context).bottom + 8),
           children: [
-            _Rise(
+            GwRise(
               delay: 0,
               started: started,
               child: _Hero(briefing: briefing, today: today, sweep: widget.arrival, sweepStarted: started),
             ),
             const SizedBox(height: 14),
             for (var i = 0; i < sections.length; i++) ...[
-              _Rise(delay: 300 + i * 250, started: started, child: sections[i]),
+              GwRise(delay: 300 + i * 250, started: started, child: sections[i]),
               const SizedBox(height: 14),
             ],
             Padding(
@@ -173,33 +173,6 @@ class _BriefingScreenState extends State<BriefingScreen> {
   Future<void> _open(BuildContext context, NoticeSummary notice, Recommendation? r) async {
     Navigator.of(context).pop();
     await onOpenNotice(notice, r);
-  }
-}
-
-/// 섹션이 차례로 올라온다. 애니메이션 줄이기 설정이면 바로 보인다.
-/// [started]가 false인 동안(도착 장면)은 숨어서 기다리고, true가 되면 그때부터 올라온다.
-class _Rise extends StatelessWidget {
-  const _Rise({required this.delay, required this.child, this.started = true});
-
-  final int delay;
-  final Widget child;
-  final bool started;
-
-  @override
-  Widget build(BuildContext context) {
-    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return child;
-    if (!started) return Opacity(opacity: 0, child: child);
-    final total = delay + 600;
-    return TweenAnimationBuilder<double>(
-      tween: Tween(begin: 0, end: 1),
-      duration: Duration(milliseconds: total),
-      curve: Interval(delay / total, 1, curve: Curves.easeOutCubic),
-      builder: (_, t, c) => Opacity(
-        opacity: t,
-        child: Transform.translate(offset: Offset(0, 16 * (1 - t)), child: c),
-      ),
-      child: child,
-    );
   }
 }
 
