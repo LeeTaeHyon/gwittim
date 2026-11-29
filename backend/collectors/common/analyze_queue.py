@@ -22,7 +22,7 @@ from pathlib import Path
 
 from backend.analysis.external_match import EXTERNAL_PRIORITY
 from backend.analysis.rules import Analyzer, RuleBasedAnalyzer
-from backend.batch import BatchReport, _external_notice
+from backend.batch import BatchReport, _external_notice, duplicate_to_take_down
 from backend.publish import NoticeSink
 
 from .analysis_queue import QUEUE_FILE, AnalysisQueue
@@ -103,6 +103,13 @@ def analyze_queue(
             except NeedsAnalysis:
                 rejudge_skipped += 1
                 n = notices[key]
+                # 분석 없이도 중복이면 내린다(기존 기록으로 판정, LLM·네트워크 없음). 남는 쪽이 게시돼 있을 때만
+                if (n.get("publication_status") == "published" and n.get("notice_id")
+                        and sink.get_public(n["notice_id"]) is not None
+                        and duplicate_to_take_down(key, n, notices, sink)):
+                    sink.delete_public(n["notice_id"])
+                    report.duplicates += 1
+                    continue
                 if (fallback_version and requeued < REQUEUE_LLM_FALLBACK_MAX
                         and n.get("analysis_version") == fallback_version
                         and n.get("publication_status") == "published"
