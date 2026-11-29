@@ -162,7 +162,8 @@
         "unresolved_conditions": { "type": "array", "items": { "$ref": "#/$defs/unresolved_condition" } },
         "extraction_complete": { "type": "boolean" },
         "explicitly_unrestricted": { "type": "boolean" },
-        "unrestricted_evidence": { "type": ["string", "null"] }
+        "unrestricted_evidence": { "type": ["string", "null"] },
+        "image_unread": { "type": "boolean", "description": "본문 이미지 중 읽지 못한 것이 있음. 판정·완전성과 별개의 표시. 없으면 false (D-065)" }
       },
       "allOf": [
         {

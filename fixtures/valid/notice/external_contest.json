@@ -31,7 +31,8 @@
     "unresolved_conditions": [],
     "extraction_complete": false,
     "explicitly_unrestricted": false,
-    "unrestricted_evidence": null
+    "unrestricted_evidence": null,
+    "image_unread": true
   },
   "lifecycle_status": "open",
   "publication_status": "published",

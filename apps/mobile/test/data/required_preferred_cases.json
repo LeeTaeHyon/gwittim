@@ -12,7 +12,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -30,7 +31,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -52,7 +54,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -78,7 +81,8 @@
    ],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "met",
   "results": [
@@ -103,7 +107,8 @@
    ],
    "extraction_complete": true,
    "explicitly_unrestricted": true,
-   "unrestricted_evidence": "누구나 지원 가능"
+   "unrestricted_evidence": "누구나 지원 가능",
+   "image_unread": false
   },
   "status": "met",
   "results": []
@@ -129,7 +134,8 @@
    ],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "met",
   "results": [
@@ -162,7 +168,8 @@
    ],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "not_met",
   "results": [
@@ -187,7 +194,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -216,7 +224,8 @@
    ],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "not_met",
   "results": [
@@ -241,7 +250,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -267,7 +277,8 @@
    ],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "met",
   "results": [
@@ -300,7 +311,8 @@
    ],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "not_met",
   "results": [
@@ -325,7 +337,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -338,7 +351,8 @@
    "unresolved_conditions": [],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -359,7 +373,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "met",
   "results": [
@@ -387,7 +402,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "met",
   "results": [
@@ -422,7 +438,8 @@
    "unresolved_conditions": [],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": [
@@ -463,7 +480,8 @@
    "unresolved_conditions": [],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": [
@@ -498,7 +516,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -524,7 +543,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": [
@@ -557,7 +577,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": [
@@ -586,7 +607,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -620,7 +642,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -654,7 +677,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
@@ -676,7 +700,8 @@
    ],
    "extraction_complete": false,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": []
