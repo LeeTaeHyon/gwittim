@@ -143,6 +143,9 @@ void main() {
 
   group('화면 이동과 위 막대', () {
     testWidgets('공고 리포트는 오른쪽에서 밀려 들어오고, 뒤로 가면 오른쪽으로 나간다', (tester) async {
+    tester.view.physicalSize = const Size(411, 891); // 기본 시험 화면(800폭)은 최대 너비(D-064)를 넘어 폰 너비로 고정
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
       await pumpApp(tester);
       await tester.tap(find.text('공고'));
       await tester.pumpAndSettle();
@@ -162,6 +165,9 @@ void main() {
     });
 
     testWidgets('하루 첫 브리핑은 아래에서 올라온다', (tester) async {
+    tester.view.physicalSize = const Size(411, 891); // 기본 시험 화면(800폭)은 최대 너비(D-064)를 넘어 폰 너비로 고정
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
       await pumpApp(tester);
       await tester.tap(findText('새 공고 1건')); // 홈 귀띔 말풍선
       await tester.pump();
@@ -173,6 +179,9 @@ void main() {
     });
 
     testWidgets('애니메이션 줄이기 설정이면 바로 바뀐다', (tester) async {
+    tester.view.physicalSize = const Size(411, 891); // 기본 시험 화면(800폭)은 최대 너비(D-064)를 넘어 폰 너비로 고정
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
       reduceMotion(tester);
       await pumpApp(tester);
       await tester.tap(find.text('공고'));

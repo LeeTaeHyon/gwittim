@@ -133,6 +133,39 @@ Future<bool> _openExternal(Uri url) => launchUrl(url, mode: LaunchMode.externalA
 /// 화면 배율(디스플레이 크기)은 막을 수 없어 좁은 폭에서도 넘치지 않게 만든다.
 const maxTextScale = 1.3;
 
+/// 화면이 [maxContentWidth]보다 넓으면(태블릿·가로 화면) 앱 전체를 가운데 정렬한 그 너비 안에 가둔다.
+/// Navigator 안팎 모두(탭 바·팝업·바텀시트·스낵바 포함) 같은 너비가 되고, 바깥 띠는 앱 배경색으로 채운다.
+/// 그보다 좁은 화면(폰)에서는 아무것도 감싸지 않아 지금과 같다.
+class MaxWidthFrame extends StatelessWidget {
+  const MaxWidthFrame({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    if (media.size.width <= maxContentWidth) return child;
+    // 안쪽 화면이 바깥 너비·좌우 여백(노치 등)을 읽지 않도록 MediaQuery를 줄어든 너비로 맞춘다.
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Center(
+        child: SizedBox(
+          width: maxContentWidth,
+          child: MediaQuery(
+            data: media.copyWith(
+              size: Size(maxContentWidth, media.size.height),
+              padding: media.padding.copyWith(left: 0, right: 0),
+              viewPadding: media.viewPadding.copyWith(left: 0, right: 0),
+              viewInsets: media.viewInsets.copyWith(left: 0, right: 0),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 라이트·다크 테마와 고른 화면 설정(themeMode)을 연결한 MaterialApp.
 class GwMaterialApp extends StatelessWidget {
   const GwMaterialApp({super.key, required this.themeController, required this.home});
@@ -150,7 +183,10 @@ class GwMaterialApp extends StatelessWidget {
         darkTheme: gwittimTheme(Brightness.dark),
         themeMode: mode,
         // 팝업·스낵바까지 모든 화면에 걸리도록 Navigator 바깥에서 막는다.
-        builder: (context, child) => MediaQuery.withClampedTextScaling(maxScaleFactor: maxTextScale, child: child!),
+        builder: (context, child) => MediaQuery.withClampedTextScaling(
+          maxScaleFactor: maxTextScale,
+          child: MaxWidthFrame(child: child!),
+        ),
         home: child,
       ),
       child: home,

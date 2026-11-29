@@ -4,6 +4,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'components.dart';
 
+/// 콘텐츠 최대 너비(dp). 이보다 넓은 화면(태블릿·가로)에서는 가운데 정렬한다. 폰은 해당 없음.
+const maxContentWidth = 600.0;
+
 /// D-010 색 토큰. 화면은 색을 직접 쓰지 않고 `context.gw`의 역할 이름만 쓴다.
 /// 라이트·다크 값은 D-010 표를 따르고, 표에 없는 보조 값은 목업 v2(다크 줄)의 값을 쓴다.
 @immutable
