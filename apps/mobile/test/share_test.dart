@@ -9,6 +9,7 @@ import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/data/shared_notices.dart';
 import 'package:gwittim/share/clipboard_suggest.dart';
 import 'package:gwittim/share/image_pick.dart';
+import 'package:gwittim/share/share_guide.dart';
 import 'package:gwittim/share/share_inbox.dart';
 import 'package:gwittim/share/share_prepare.dart';
 import 'package:gwittim/share/share_services.dart';
@@ -87,6 +88,7 @@ class _ShareRepo extends SampleNoticeRepository implements SharedNoticeApi {
   final deleted = <String>[];
   List<SharedNoticeItem> items = [];
   bool personal = false;
+  bool fail = false;
 
   @override
   Future<SubmitSharedResult> submitShared({
@@ -94,6 +96,7 @@ class _ShareRepo extends SampleNoticeRepository implements SharedNoticeApi {
     required ShareInput input,
     bool? ocrEdited,
   }) async {
+    if (fail) throw Exception('synthetic failure');
     sent.add((text: text, input: input, ocrEdited: ocrEdited));
     return SubmitSharedResult(personal ? null : _item());
   }
@@ -111,11 +114,12 @@ class _ShareRepo extends SampleNoticeRepository implements SharedNoticeApi {
   }
 }
 
-ShareServices _services({String ocrText = '', String? consentVersion}) =>
+ShareServices _services({String ocrText = '', String? consentVersion, ShareGuideStore? guide}) =>
     ShareServices(
       inbox: ShareInbox(),
       ocr: _FakeOcr(ocrText),
       consent: MemoryShareConsentStore(consentVersion),
+      guide: guide ?? MemoryShareGuideStore(),
     );
 
 Future<void> _pump(WidgetTester tester, Widget home, _ShareRepo repo) async {
@@ -377,6 +381,7 @@ void main() {
               ocr: _FakeOcr(_notice),
               consent: MemoryShareConsentStore(shareConsentVersion),
               suggester: ClipboardSuggester(clipboard: fake, memory: memory),
+              guide: MemoryShareGuideStore(),
             ),
           ),
         ),
@@ -501,6 +506,7 @@ void main() {
               ocr: _FakeOcr(_notice),
               consent: MemoryShareConsentStore(shareConsentVersion),
               picker: picker,
+              guide: MemoryShareGuideStore(),
             ),
           ),
         ),
@@ -533,6 +539,308 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(findText('카톡 공고 넘기기'), findsNothing);
+    });
+  });
+
+  group('홈 처음 안내와 머리줄 넘기기 (D-062 추가)', () {
+    const closeGuide = ValueKey('share-guide-close');
+    const header = ValueKey('home-share');
+
+    Future<({_ShareRepo repo, _FakePicker picker, MemoryShareGuideStore guide, MemoryShareConsentStore consent})> pumpHome(
+      WidgetTester tester, {
+      String? clip,
+      bool dismissed = false,
+      String? consentVersion = shareConsentVersion,
+      MemoryShareGuideStore? guide,
+      _ShareRepo? repo,
+      Size size = const Size(800, 2400),
+      double textScale = 1,
+    }) async {
+      repo ??= _ShareRepo();
+      final picker = _FakePicker(null);
+      final guideStore = guide ?? MemoryShareGuideStore(dismissed);
+      final consent = MemoryShareConsentStore(consentVersion);
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(repo.preload);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          theme: gwittimTheme(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: HomeScreen(
+              repository: repo,
+              openUrl: (_) async => true,
+              briefingStore: MemoryBriefingStore(alwaysShown: true),
+              today: DateTime(2026, 11, 26),
+              share: ShareServices(
+                inbox: ShareInbox(),
+                ocr: _FakeOcr(_notice),
+                consent: consent,
+                picker: picker,
+                guide: guideStore,
+                suggester: ClipboardSuggester(clipboard: _FakeClip(clip), memory: MemorySuggestMemory()),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return (repo: repo, picker: picker, guide: guideStore, consent: consent);
+    }
+
+    Future<void> backToHome(WidgetTester tester) async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    void expectGuideStays(WidgetTester tester, MemoryShareGuideStore guide) {
+      expect(find.byType(ShareEntryCard), findsOneWidget);
+      expect(find.byKey(closeGuide), findsOneWidget);
+      expect(find.byKey(const ValueKey('share-paste')), findsOneWidget);
+      expect(guide.value, isFalse); // 닫힘으로 기록하지 않는다
+    }
+
+    testWidgets('처음에는 안내 카드가 보이고, 닫으면 사라지며 스낵바가 한 번 뜨고, 다시 열어도 보이지 않는다', (tester) async {
+      final guide = MemoryShareGuideStore();
+      await pumpHome(tester, guide: guide);
+      expect(find.byType(ShareEntryCard), findsOneWidget);
+      expect(findText('카톡 공고 넘기기'), findsOneWidget);
+      expect(find.byTooltip('안내 닫기'), findsOneWidget);
+
+      await tester.tap(find.byKey(closeGuide));
+      await tester.pumpAndSettle();
+      expect(find.byType(ShareEntryCard), findsNothing);
+      expect(findText("복사한 글이 있을 때만 홈에 표시합니다. 위쪽 '넘기기'로 언제든 열 수 있습니다."), findsOneWidget);
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(guide.value, isTrue);
+
+      await pumpHome(tester, guide: guide); // 같은 기기 기록으로 다시 열기
+      expect(find.byType(ShareEntryCard), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byKey(header), findsOneWidget);
+    });
+
+    testWidgets('안내를 닫은 뒤 복사한 글이 있으면 제안 카드만 뜨고 캡처 고르기·붙여넣기 줄은 없다', (tester) async {
+      await pumpHome(tester, clip: _notice, dismissed: true);
+      final card = find.byType(ShareEntryCard);
+      expect(card, findsOneWidget);
+      expect(findText('복사한 알림톡'), findsOneWidget);
+      expect(find.byKey(const ValueKey('clip-load')), findsOneWidget);
+      expect(find.byKey(const ValueKey('clip-close')), findsOneWidget);
+      expect(find.byKey(const ValueKey('share-pick-image')), findsNothing);
+      expect(find.byKey(const ValueKey('share-paste')), findsNothing);
+      expect(find.byKey(closeGuide), findsNothing);
+      expect(findText('카톡 공고 넘기기'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('clip-load')));
+      await tester.pumpAndSettle();
+      expect(findText('넘길 공고 확인'), findsOneWidget);
+
+      // 복사한 글이 없으면 카드 자리 자체가 없다
+      await pumpHome(tester, dismissed: true);
+      expect(find.byType(ShareEntryCard), findsNothing);
+    });
+
+    testWidgets('안내가 남아 있으면 제안이 같은 카드에 합쳐 보인다', (tester) async {
+      await pumpHome(tester, clip: _notice);
+      final card = find.byType(ShareEntryCard);
+      expect(card, findsOneWidget);
+      for (final key in ['clip-load', 'share-pick-image', 'share-paste']) {
+        expect(find.descendant(of: card, matching: find.byKey(ValueKey(key))), findsOneWidget, reason: key);
+      }
+    });
+
+    testWidgets('머리줄 넘기기 -> 바텀시트 -> 캡처 고르기·붙여넣기로 이어진다 (안내를 닫은 뒤에도)', (tester) async {
+      final r = await pumpHome(tester, dismissed: true);
+      expect(findText('넘기기'), findsOneWidget);
+      await tester.tap(find.byKey(header));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(findText('카톡 공고 넘기기'), findsOneWidget);
+      expect(findText(shareEntryGuide), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('sheet-pick-image')));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(r.picker.calls, 1);
+
+      await tester.tap(find.byKey(header));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sheet-paste')));
+      await tester.pumpAndSettle();
+      expect(findText('넘길 공고 확인'), findsOneWidget);
+      expect(r.guide.value, isTrue); // 처음부터 닫혀 있던 기록 그대로
+    });
+
+    testWidgets('전송에 성공해 결과 화면으로 넘어가면 안내 카드가 닫히고 기록된다', (tester) async {
+      final r = await pumpHome(tester);
+      await tester.tap(find.byKey(const ValueKey('share-paste')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('share-input')), _notice);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('보내기'));
+      await tester.pumpAndSettle();
+      expect(r.repo.sent, hasLength(1));
+      expect(findText('카카오톡에서 넘긴 공고'), findsWidgets); // 결과 화면
+      expect(r.guide.value, isTrue);
+      await backToHome(tester);
+      expect(find.byType(ShareEntryCard), findsNothing);
+      expect(find.byType(SnackBar), findsNothing); // 직접 닫은 것이 아니라 알림 없음
+    });
+
+    testWidgets('머리줄 넘기기로 전송에 성공해도 안내 카드가 닫힌다', (tester) async {
+      final r = await pumpHome(tester);
+      await tester.tap(find.byKey(header));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sheet-paste')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('share-input')), _notice);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('보내기'));
+      await tester.pumpAndSettle();
+      expect(r.guide.value, isTrue);
+    });
+
+    testWidgets('사진 선택 취소 뒤에는 안내 카드가 남는다', (tester) async {
+      final r = await pumpHome(tester);
+      await tester.tap(find.byKey(const ValueKey('share-pick-image')));
+      await tester.pumpAndSettle();
+      expect(r.picker.calls, 1);
+      expectGuideStays(tester, r.guide);
+    });
+
+    testWidgets('확인 화면에서 뒤로 가면 안내 카드가 남는다', (tester) async {
+      final r = await pumpHome(tester);
+      await tester.tap(find.byKey(const ValueKey('share-paste')));
+      await tester.pumpAndSettle();
+      expect(findText('넘길 공고 확인'), findsOneWidget);
+      await backToHome(tester);
+      expectGuideStays(tester, r.guide);
+    });
+
+    testWidgets('동의 화면에서 뒤로 가거나 [동의하지 않음]을 눌러도 안내 카드가 남는다', (tester) async {
+      final r = await pumpHome(tester, consentVersion: null);
+      Future<void> toConsent() async {
+        await tester.tap(find.byKey(const ValueKey('share-paste')));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const ValueKey('share-input')), _notice);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('보내기'));
+        await tester.pumpAndSettle();
+        expect(findText('카톡 공고 넘기기 안내'), findsOneWidget);
+      }
+
+      await toConsent();
+      await tester.tap(find.text('동의하지 않음'));
+      await tester.pumpAndSettle();
+      await backToHome(tester); // 남은 확인 화면
+      expectGuideStays(tester, r.guide);
+
+      await toConsent();
+      await backToHome(tester); // 동의 화면 뒤로 가기
+      await backToHome(tester); // 확인 화면 뒤로 가기
+      expectGuideStays(tester, r.guide);
+      expect(r.repo.sent, isEmpty);
+    });
+
+    testWidgets('개인 알림이라 저장되지 않은 경우와 전송 실패 뒤에는 안내 카드가 남는다', (tester) async {
+      final personal = _ShareRepo()..personal = true;
+      final r = await pumpHome(tester, repo: personal);
+      await tester.tap(find.byKey(const ValueKey('share-paste')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('share-input')), _notice);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('보내기'));
+      await tester.pumpAndSettle();
+      expect(findText('개인 알림이라 분류하지 않습니다.'), findsOneWidget);
+      await backToHome(tester);
+      expectGuideStays(tester, r.guide);
+
+      final failing = _ShareRepo()..fail = true;
+      final f = await pumpHome(tester, repo: failing);
+      await tester.tap(find.byKey(const ValueKey('share-paste')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('share-input')), _notice);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('보내기'));
+      await tester.pumpAndSettle();
+      expect(findText('넘길 공고 확인'), findsOneWidget); // 확인 화면에 그대로
+      await backToHome(tester);
+      expectGuideStays(tester, f.guide);
+    });
+
+    testWidgets('샘플 자료 모드에서는 머리줄 버튼도 없다', (tester) async {
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final plain = SampleNoticeRepository(personalized: true);
+      await tester.runAsync(plain.preload);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: gwittimTheme(),
+          home: Scaffold(
+            body: HomeScreen(
+              repository: plain,
+              openUrl: (_) async => true,
+              briefingStore: MemoryBriefingStore(alwaysShown: true),
+              today: DateTime(2026, 11, 26),
+              share: _services(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(header), findsNothing);
+      expect(findText('넘기기'), findsNothing);
+      expect(find.byTooltip('카톡 공고 넘기기'), findsNothing);
+    });
+
+    testWidgets('머리줄: 폭이 넉넉하면 아이콘과 글자, 좁은 화면·글자 2배에서는 아이콘만이고 넘치지 않는다', (tester) async {
+      // 시험 글꼴은 글자 폭이 실제보다 넓어 600폭으로 확인한다
+      await pumpHome(tester, dismissed: true, size: const Size(600, 900));
+      expect(findText('넘기기'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      final button = tester.getSize(find.byKey(header));
+      expect(button.height, greaterThanOrEqualTo(48));
+
+      for (final (size, scale) in [
+        (const Size(360, 800), 1.3),
+        (const Size(320, 640), 1.0),
+        (const Size(320, 640), 2.0),
+        (const Size(360, 800), 2.0),
+      ]) {
+        await pumpHome(tester, dismissed: true, size: size, textScale: scale);
+        // 앱은 글자를 1.3배까지만 키운다(maxTextScale). 그 이상은 홈의 다른 줄이 원래 넘치므로 머리줄 위치만 본다.
+        final ex = tester.takeException();
+        if (scale <= 1.3) expect(ex, isNull, reason: '$size x$scale');
+        expect(find.byKey(header), findsOneWidget);
+        final r = tester.getRect(find.byKey(header));
+        expect(r.right, lessThanOrEqualTo(size.width), reason: '$size x$scale');
+        expect(r.size.shortestSide, greaterThanOrEqualTo(48), reason: '$size x$scale');
+        // 글자를 숨겼으면 접근성 이름이 남는다
+        if (findText('넘기기').evaluate().isEmpty) {
+          expect(find.byTooltip('카톡 공고 넘기기'), findsOneWidget, reason: '$size x$scale');
+        }
+      }
+      // 가장 좁은 경우는 반드시 아이콘만
+      await pumpHome(tester, dismissed: true, size: const Size(320, 640), textScale: 2);
+      tester.takeException(); // 홈의 다른 줄(추천 이유 칩)의 기존 넘침
+      expect(findText('넘기기'), findsNothing);
+      expect(find.byTooltip('카톡 공고 넘기기'), findsOneWidget);
+    });
+
+    testWidgets('태블릿 너비(600 안)에서도 바텀시트가 자연스럽게 열린다', (tester) async {
+      await pumpHome(tester, dismissed: true, size: const Size(600, 1000));
+      await tester.tap(find.byKey(header));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 

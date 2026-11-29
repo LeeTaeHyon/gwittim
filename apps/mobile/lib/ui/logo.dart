@@ -13,12 +13,15 @@ class GwLogo extends StatelessWidget {
   /// 글자 획을 차례로 채우는 진행도(0~1). 시작 인트로에서만 쓰고, 없으면 글자를 다 그린다.
   final Animation<double>? reveal;
 
+  /// 높이에 맞는 너비
+  static double widthFor(double height) => height * 400 / 250;
+
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
     return Semantics(
       label: '귀띔',
-      child: CustomPaint(size: Size(height * 400 / 250, height), painter: _LogoPainter(c.lime, c.limeInk, reveal)),
+      child: CustomPaint(size: Size(widthFor(height), height), painter: _LogoPainter(c.lime, c.limeInk, reveal)),
     );
   }
 }
