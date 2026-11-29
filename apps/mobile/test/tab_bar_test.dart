@@ -135,6 +135,9 @@ void main() {
   });
 
   testWidgets('탭을 바꾸면 새 화면이 고른 쪽에서 밀려 들어오고, 화면 상태는 유지된다', (tester) async {
+    tester.view.physicalSize = const Size(411, 891); // 기본 시험 화면(800폭)은 최대 너비(D-064)를 넘어 폰 너비로 고정
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final repo = SampleNoticeRepository();
     await tester.runAsync(repo.preload);
     await tester.pumpWidget(

@@ -515,6 +515,9 @@ void main() {
     });
 
     testWidgets('장면 아무 곳이나 누르면 바로 브리핑', (tester) async {
+    tester.view.physicalSize = const Size(411, 891); // 기본 시험 화면(800폭)은 최대 너비(D-064)를 넘어 폰 너비로 고정
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
       await pumpApp(tester, MemoryBriefingStore());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
