@@ -283,3 +283,16 @@ def test_same_source_regional_lead_bracket_not_merged():
     # 같은 머리말이면 묶는다
     n["linkareer_activity:367700"] = _m("[서울] " + base, "linkareer_activity", "2026-12-31")
     assert find_preferred_same(n["linkareer_activity:367700"], n, "linkareer_activity:367700") == "linkareer_activity:367626"
+
+
+def test_same_source_status_lead_is_merged():
+    """'[마감임박]'만 붙여 다시 올린 같은 행사는 원글(글 번호가 이른 쪽)만 남긴다(11/30 링커리어 실제 제목)."""
+    first = "AI/ML 엔지니어가 궁금하다면? 대기업 현직자에게 직접 물어보세요! IT직무프리뷰 시즌2 모집!(~12/2)"
+    again = "[마감임박] AI/ML 엔지니어가 궁금하다면? 대기업 현직자에게 직접 물어보세요! (~12/2)"
+    n = {"linkareer_activity:367437": _m(first, "linkareer_activity", "2026-12-02"),
+         "linkareer_activity:367833": _m(again, "linkareer_activity", "2026-12-02")}
+    assert find_preferred_same(n["linkareer_activity:367833"], n, "linkareer_activity:367833") == "linkareer_activity:367437"
+    assert find_preferred_same(n["linkareer_activity:367437"], n, "linkareer_activity:367437") is None
+    # 지역 머리말은 여전히 가른다
+    n["linkareer_activity:367900"] = _m("[서울] " + first, "linkareer_activity", "2026-12-02")
+    assert find_preferred_same(n["linkareer_activity:367900"], n, "linkareer_activity:367900") is None
