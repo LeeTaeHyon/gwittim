@@ -1,5 +1,6 @@
 """교외 출처 포스터 주소 수집 (D-069): og:image 추출·걸러내기·출처 스위치·기존 공고 채우기."""
 import dataclasses
+import json
 from pathlib import Path
 
 import pytest
@@ -193,3 +194,25 @@ def test_backfill_stops_site_after_stop():
     client = FakeClient({"https://www.wevity.com/?ix=1": SiteStopped("www.wevity.com", "429 응답으로 오늘 멈춤")})
     report = backfill_posters.refresh(notices, client=client)
     assert len(client.calls) == 1 and report["stopped"] and report["failed"] == 0
+
+
+def test_backfill_also_fixes_raw_records_and_in_place_file(tmp_path, monkeypatch):
+    """11/30 18시 배치가 원문 기록에 포스터가 없어 다시 게시하면서 지웠다 → 원문 기록·notices.json도 같이 맞춘다."""
+    from backend.collectors.common.store import JsonFileStore, RawRecord
+
+    good = "https://www.wevity.com/upload/contest/a.jpg"
+    store = JsonFileStore(tmp_path / "pipeline")
+    for i in (1, 2):
+        store.put(RawRecord(key=f"k{i}", raw={"source_fields": {}}, content_hash="h", notice_version=1,
+                            first_collected_at="t", last_collected_at="t"))
+    notices = {"k1": notice("wevity_contest", 1), "k2": notice("wevity_contest", 2)}
+    src = tmp_path / "notices.json"
+    src.write_text(json.dumps(notices, ensure_ascii=False), encoding="utf-8")
+    client = FakeClient({"https://www.wevity.com/?ix=1": head(og(good)), "https://www.wevity.com/?ix=2": head()})
+    monkeypatch.setattr(backfill_posters, "PoliteClient", lambda **_: client)
+    backfill_posters.main(["--in", str(src), "--in-place", "--store-dir", str(tmp_path / "pipeline")])
+    again = JsonFileStore(tmp_path / "pipeline")  # 파일에서 다시 읽어 확인
+    assert again.get("k1").raw["source_fields"]["poster_url"] == good
+    assert "poster_url" not in again.get("k2").raw["source_fields"]
+    assert json.loads(src.read_text(encoding="utf-8"))["k1"]["poster_url"] == good
+    assert (tmp_path / "notices.json.bak").exists()
