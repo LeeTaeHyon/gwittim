@@ -267,7 +267,10 @@ void main() {
         continue;
       }
       if (c.summary.applicationDeadline == null) continue;
-      final inCard = texts.contains('지금 할 일 · ${c.view.remaining}') && texts.contains('다음: ${c.view.next!.text}');
+      // 11/30: 머리줄은 '지금 할 일' + 남은 날 배지, 오늘 마감·시각 미상이면 '다음:'이 시각 확인 안내
+      final inCard = texts.contains('지금 할 일') &&
+          texts.contains(c.view.remaining) &&
+          (texts.contains('다음: ${c.view.next!.text}') || texts.contains('다음: 원문에서 마감 시각 확인'));
       final inRow = texts.any((t) => t == '${c.view.remaining} · ${c.view.next!.text}');
       if (!inCard && !inRow) continue; // 홈에 보이지 않는 건(5건 넘는 '그 외')
       if (inCard) expect(texts, contains(c.view.stateLabel), reason: c.title);

@@ -12,6 +12,7 @@ import 'package:gwittim/ui/agent_data.dart';
 import 'package:gwittim/ui/agent_flow.dart';
 import 'package:gwittim/ui/briefing_data.dart';
 import 'package:gwittim/ui/components.dart';
+import 'package:gwittim/ui/home_screen.dart';
 import 'package:gwittim/ui/home_widgets.dart';
 import 'package:gwittim/ui/report_screen.dart';
 import 'package:gwittim/ui/theme.dart';
@@ -322,6 +323,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     // 가로 커버 카드를 끝까지 넘기고, 지금 할 일 카드의 '그 외' 펼침까지 연다
+    // (큰 글자에서는 지금 할 일 카드가 길어 가로 목록이 화면 아래에 있다)
+    await tester.scrollUntilVisible(
+      find.byType(CoverStrip),
+      300,
+      scrollable: find.descendant(of: find.byType(HomeScreen), matching: find.byType(Scrollable)).first,
+    );
     await tester.fling(find.byType(CoverStrip), const Offset(-3000, 0), 3000);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull, reason: '커버 카드 가로 목록');

@@ -196,7 +196,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(findTextContaining('새 소식 1'), findsOneWidget); // 오늘 신청 시작 1건
+    expect(findTextContaining('새 소식 1건'), findsOneWidget); // 오늘 신청 시작 1건
     expect(findText('준비 중'), findsWidgets); // 지금 할 일 색 띠의 상태 이름(진행 막대에도 있음)
     expect(findTextContaining('다음: 원문에서 신청 방법 확인'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel(RegExp('오늘의 귀띔')));

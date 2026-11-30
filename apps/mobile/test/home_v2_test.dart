@@ -152,19 +152,16 @@ void main() {
         'second': caseOf('second', CaseState.saved),
       });
       expect(findText('첫째 공고'), findsOneWidget);
-      expect(findText('지금 할 일 · D-2 · 12월 2일 마감'), findsOneWidget);
+      expect(find.text('지금 할 일'), findsOneWidget);
+      expect(findText('D-2 · 12월 2일 마감'), findsOneWidget);
       expect(find.text('준비 시작'), findsOneWidget);
       expect(find.text('신청 완료 표시'), findsNothing);
       expect(findTextContaining('그 외 챙기는 공고 1건 · 다음 마감 12월 20일'), findsOneWidget);
-      // 7일 안이면 urgent 면
-      Color band(String title) {
-        final box = tester.widget<Container>(
-          find.ancestor(of: findTextContaining('지금 할 일 ·'), matching: find.byType(Container)).first,
-        );
-        return box.color!;
-      }
-
-      expect(band('첫째 공고'), GwColors.light.urgentFill);
+      // 7일 안이면 남은 날 배지가 연빨강 면 + urgent 글자 (11/30: 빨간 띠는 없앰)
+      final badge = tester.widget<Container>(
+        find.ancestor(of: findText('D-2 · 12월 2일 마감'), matching: find.byType(Container)).first,
+      );
+      expect((badge.decoration! as BoxDecoration).color, GwColors.light.urgentSoft);
 
       await tester.tap(find.text('준비 시작'));
       await tester.pumpAndSettle();
@@ -179,7 +176,11 @@ void main() {
       expect(find.text('신청 완료로 표시했습니다.'), findsOneWidget);
       expect(findText('둘째 공고'), findsOneWidget); // 다음 건이 올라온다
       expect(findText('첫째 공고'), findsNothing);
-      expect(band('둘째 공고'), GwColors.light.hero); // 7일 밖은 hero 면
+      // 7일 밖은 남은 날 배지가 chip 면(연빨강 아님)
+      final calm = tester.widget<Container>(
+        find.ancestor(of: findText('D-20 · 12월 20일 마감'), matching: find.byType(Container)).first,
+      );
+      expect((calm.decoration! as BoxDecoration).color, GwColors.light.chip);
 
       await tester.tap(find.widgetWithText(SnackBarAction, '되돌리기'));
       await tester.pumpAndSettle();
@@ -216,7 +217,7 @@ void main() {
 
     testWidgets('지원 건이 없으면 카드를 숨긴다', (tester) async {
       await pump(tester, HomeRepo());
-      expect(findTextContaining('지금 할 일 ·'), findsNothing);
+      expect(find.text('지금 할 일'), findsNothing);
     });
   });
 
@@ -253,11 +254,11 @@ void main() {
       final n = summaryOf('c', deadline: dateOnly('2026-12-02'), title: '저장할 공고');
       final repo = HomeRepo(recommendations: [rel(n), rel(summaryOf('d', deadline: dateOnly('2026-12-03'), title: '남을 공고'))]);
       await pump(tester, repo);
-      expect(findTextContaining('지금 할 일 ·'), findsNothing);
+      expect(find.text('지금 할 일'), findsNothing);
       await tester.tap(find.byTooltip('저장').first);
       await tester.pumpAndSettle();
       expect(repo.saved.map((s) => s.notice.noticeId), ['c']);
-      expect(findTextContaining('지금 할 일 ·'), findsOneWidget);
+      expect(find.text('지금 할 일'), findsOneWidget);
       expect(find.descendant(of: find.byType(CoverCard), matching: findText('저장할 공고')), findsNothing);
       expect(find.descendant(of: find.byType(CoverCard), matching: findText('남을 공고')), findsOneWidget);
     });
@@ -266,7 +267,7 @@ void main() {
       final n = summaryOf('a', deadline: dateOnly('2026-12-02'), title: '최신 공고');
       final repo = _LatestRepo(recommendations: [rel(n)]);
       await pump(tester, repo);
-      expect(find.text('곧 마감되는 공고'), findsOneWidget);
+      expect(findText('곧 마감되는 공고 1'), findsOneWidget); // 제목 옆 건수(11/30)
       expect(find.text('확인 필요'), findsNothing);
       expect(find.text('공모전'), findsWidgets);
     });

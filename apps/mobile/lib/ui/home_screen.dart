@@ -608,6 +608,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           pad(
             SectionTitle(
               weekTitle,
+              count: home.week.length,
               trailing: widget.onShowAll == null
                   ? Text('앞으로 7일 · ${home.week.length}건', style: caption)
                   : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
@@ -662,7 +663,6 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _Header(
             profile: data.profile,
             majors: data.majors,
-            today: _today,
             onOpenProfile: widget.onOpenProfile,
             onShare: _canShare ? _openShareSheet : null,
           ),
@@ -721,17 +721,15 @@ class _ShowAll extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.profile, required this.majors, required this.today, this.onOpenProfile, this.onShare});
+  const _Header({required this.profile, required this.majors, this.onOpenProfile, this.onShare});
 
   final UserProfile? profile;
   final Map<String, String> majors;
-  final DateTime today;
   final VoidCallback? onOpenProfile;
 
   /// 카톡 공고 넘기기 진입(바텀시트). 없으면 버튼도 없다.
   final VoidCallback? onShare;
 
-  static const _dateStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w500);
   static const _whoStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
 
   @override
@@ -746,32 +744,14 @@ class _Header extends StatelessWidget {
     return Row(
           children: [
             const GwBadge(),
-            const SizedBox(width: 8),
-            // 날짜·학과는 좁으면 둘 다 줄고, 남는 폭은 둘 사이로 보낸다.
-            // (날짜 Flexible + 학과 Expanded면 날짜가 다 못 쓴 몫이 줄 끝 빈칸이 되어 아이콘이 오른쪽에 붙지 않았다)
+            const SizedBox(width: 10),
+            // 날짜는 뺐다(11/30 팀장: 머리줄 요소가 많아 첫인상이 빡빡함). 학과·학년만 로고 옆에
             Expanded(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Flexible(
-                    child: Text(
-                      shortDay(today),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _dateStyle.copyWith(color: c.muted),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Flexible(
-                    child: Text(
-                      who,
-                      textAlign: TextAlign.end,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _whoStyle.copyWith(color: c.sub),
-                    ),
-                  ),
-                ],
+              child: Text(
+                who,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _whoStyle.copyWith(color: c.sub),
               ),
             ),
             // 카톡 공고 넘기기: 아이콘만(2026-11-29 팀장). 접근성 라벨은 tooltip

@@ -158,7 +158,7 @@ class HomeBriefCapsule extends StatelessWidget {
           if (due > 0) ...[
             TextSpan(text: '오늘$_noBreak마감$_noBreak'),
             TextSpan(
-              text: '$due',
+              text: '$due건',
               style: TextStyle(fontWeight: FontWeight.w700, color: c.urgent),
             ),
           ] else
@@ -166,7 +166,7 @@ class HomeBriefCapsule extends StatelessWidget {
           const TextSpan(text: '$_noBreak· '),
           if (news > 0) ...[
             TextSpan(text: '새$_noBreak소식$_noBreak'),
-            TextSpan(text: '$news', style: const TextStyle(fontWeight: FontWeight.w700)),
+            TextSpan(text: '$news건', style: const TextStyle(fontWeight: FontWeight.w700)),
           ] else
             TextSpan(text: '새$_noBreak소식$_noBreak없음'),
         ],
@@ -176,11 +176,12 @@ class HomeBriefCapsule extends StatelessWidget {
     final badge = Container(
       constraints: const BoxConstraints(minHeight: 22),
       padding: const EdgeInsets.symmetric(horizontal: 9),
-      decoration: BoxDecoration(color: c.hero, borderRadius: BorderRadius.circular(11)),
+      // 라임 면 + 남색 글자(브랜드 표식, 라임은 면으로만)
+      decoration: BoxDecoration(color: c.lime, borderRadius: BorderRadius.circular(11)),
       alignment: Alignment.center,
       child: Text(
         '오늘의 귀띔',
-        style: TextStyle(fontSize: 12, height: 1.2, fontWeight: FontWeight.w700, color: c.loginInk),
+        style: TextStyle(fontSize: 12, height: 1.2, fontWeight: FontWeight.w700, color: c.limeInk),
       ),
     );
     final capsule = Material(
@@ -307,12 +308,17 @@ class _NowCardState extends State<NowCard> {
     final kase = store?[row.id];
     final state = row.saved == null ? CaseState.saved : stateOfSaved(row.saved!, kase, widget.today);
     final urgent = _soon(n, widget.today);
-    final bandColor = urgent ? c.urgentFill : c.hero;
-    final onBand = urgent ? c.onUrgentFill : c.loginInk;
     final remaining = view?.remaining ?? remainingText(n, widget.today);
     final changed = row.deadlineChanged ? ' · ${deadlineChangeText(row.saved!)}' : '';
     final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
     final next = view?.next;
+    // 오늘 마감인데 시각을 모르면 다음 할 일로 시각 확인을 안내한다(시각을 지어내지 않음, 11/30 팀장)
+    final deadline = n.applicationDeadline;
+    final timeUnknownToday = deadline != null && !deadline.hasTime && daysLeft(n, widget.today) == 0;
+    final nextText = timeUnknownToday ? '원문에서 마감 시각 확인' : next?.text;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // '다음:' 칸: 라임을 카드 면에 옅게 섞은 면(라이트 약 #F4FCD6)
+    final nextFill = Color.alphaBlend(c.lime.withValues(alpha: dark ? 0.16 : 0.28), c.card);
     final openUrl = state == CaseState.preparing ? next?.url : null;
     final others = widget.others;
 
@@ -417,33 +423,50 @@ class _NowCardState extends State<NowCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              constraints: const BoxConstraints(minHeight: 44),
-              color: bandColor,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      keepAll('지금 할 일 · $remaining$changed'),
-                      style: TextStyle(fontSize: 13, height: 1.3, fontWeight: FontWeight.w700, color: onBand),
-                    ),
-                  ),
-                  if (view?.stateLabel case final s?) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      s,
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: onBand.withValues(alpha: 0.9)),
-                    ),
-                  ],
-                ],
-              ),
-            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // 머리줄: 남색 '지금 할 일' + 남은 날 배지(7일 안이면 연빨강). 11/30 팀장: 빨간 띠는 경고창 같아 낮춤.
+                  // 상태 이름은 아래 진행 막대가 보여 준다
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          '지금 할 일',
+                          style: TextStyle(fontSize: 13, height: 1.3, fontWeight: FontWeight.w700, color: c.onChip),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 24),
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: urgent ? c.urgentSoft : c.chip,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              keepAll('$remaining$changed'),
+                              textAlign: TextAlign.end,
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.3,
+                                fontWeight: FontWeight.w700,
+                                color: urgent ? c.urgent : c.onChip,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
                   Semantics(
                     button: true,
                     child: InkWell(
@@ -453,17 +476,30 @@ class _NowCardState extends State<NowCard> {
                         keepTitle(n.title),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 19, height: 1.35, fontWeight: FontWeight.w700, color: c.ink),
+                        style: TextStyle(fontSize: 19, height: 1.35, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: c.ink),
                       ),
                     ),
                   ),
                   const SizedBox(height: 10),
                   CaseSteps(current: step),
-                  if (next != null) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      keepAll('다음: ${next.text}'),
-                      style: TextStyle(fontSize: 13, height: 1.35, fontWeight: FontWeight.w600, color: c.accent),
+                  if (nextText != null) ...[
+                    const SizedBox(height: 12),
+                    // 다음 할 일은 연라임 칸으로 감싼다(11/30 팀장: 카드 안 구획)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(color: nextFill, borderRadius: BorderRadius.circular(12)),
+                      child: Row(
+                        children: [
+                          ExcludeSemantics(child: Icon(Icons.schedule_rounded, size: 18, color: c.ink)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              keepAll('다음: $nextText'),
+                              style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w600, color: c.ink),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
                   if (store != null) ...[const SizedBox(height: 10), buttons()],
@@ -844,7 +880,7 @@ class _CoverCardState extends State<CoverCard> {
                               keepTitle(n.title),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w700, color: c.ink),
+                              style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: c.ink),
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -1050,7 +1086,7 @@ class _HomeThumbRowState extends State<HomeThumbRow> {
                       keepTitle(n.title),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w600, color: c.body),
+                      style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: c.ink),
                     ),
                     const SizedBox(height: 2),
                     Text.rich(

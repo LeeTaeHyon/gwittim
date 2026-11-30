@@ -10,6 +10,7 @@ import 'common.dart';
 import 'components.dart';
 import 'external_search_screen.dart';
 import 'format.dart';
+import 'home_sections.dart' show detailedReason;
 import 'home_widgets.dart' show PosterFill;
 import 'icons.dart';
 import 'report_screen.dart';
@@ -52,22 +53,46 @@ class NoticesScreenState extends State<NoticesScreen> {
   /// 칩 줄 자리에 검색 칸을 연 상태
   bool _typing = false;
 
-  /// 공고 상세에서 받은 포스터 주소('공고id:버전' → 주소). 카드가 화면에 만들어진 뒤 부탁한다(홈과 같은 방식).
+  /// 공고 상세에서 얻은 포스터 주소와 구체적인 추천 이유('공고id:버전' → 값). 카드가 화면에 만들어진 뒤 부탁한다(홈과 같은 방식).
   final _posters = <String, String>{};
-  final _posterAsked = <String>{};
+  final _reasons = <String, String>{};
+  final _detailAsked = <String>{};
+  UserProfile? _profile;
+  Future<Map<String, Map<String, String>>>? _names;
 
-  static String _posterKey(NoticeSummary n) => '${n.noticeId}:${n.noticeVersion}';
+  static String _detailKey(NoticeSummary n) => '${n.noticeId}:${n.noticeVersion}';
 
-  Future<void> _needPoster(NoticeSummary n) async {
-    final key = _posterKey(n);
-    if (!_posterAsked.add(key)) return;
+  Future<Map<String, Map<String, String>>> _loadNames() async => {
+    for (final d in const ['interests', 'roles', 'majors']) d: {for (final i in await widget.repository.dictionary(d)) i.id: i.name},
+  };
+
+  /// 포스터와 '관심 분야 AI·데이터'처럼 실제로 겹친 추천 이유. 이유를 못 만들면 카드에 이유 줄을 두지 않는다
+  /// (11/30 팀장: 모든 카드에 같은 '관심 분야 연관 공고'가 반복되면 데이터를 그대로 띄운 것처럼 보임).
+  Future<void> _needDetail(RecommendationEntry e, {required bool personalized}) async {
+    final n = e.notice;
+    final key = _detailKey(n);
+    if (!_detailAsked.add(key)) return;
     try {
-      final notice = await widget.repository.getNotice(n.noticeId).timeout(const Duration(seconds: 5));
-      final url = notice?.posterUrl;
-      if (!mounted || url == null || notice!.summary.noticeVersion != n.noticeVersion) return;
-      setState(() => _posters[key] = url);
+      final (url, reason) = await (() async {
+        final notice = await widget.repository.getNotice(n.noticeId);
+        if (notice == null || notice.summary.noticeVersion != n.noticeVersion) return (null, null);
+        String? reason;
+        if (personalized) {
+          try {
+            reason = detailedReason(e.recommendation, notice, _profile, await (_names ??= _loadNames()));
+          } catch (_) {
+            _names = null; // 사전을 못 받았으면 이유 없이 포스터만
+          }
+        }
+        return (notice.posterUrl, reason);
+      })().timeout(const Duration(seconds: 5));
+      if (!mounted || (url == null && reason == null)) return;
+      setState(() {
+        if (url != null) _posters[key] = url;
+        if (reason != null) _reasons[key] = reason;
+      });
     } catch (_) {
-      // 못 받으면 색 면 그대로. 당겨서 새로 고치면 다시 부탁한다
+      // 못 받으면 글만. 당겨서 새로 고치면 다시 부탁한다
     }
   }
 
@@ -91,7 +116,7 @@ class NoticesScreenState extends State<NoticesScreen> {
   /// 당겨서 새로 고침: 탭끼리 나눠 쓰는 응답도 버리고 서버에서 다시 받는다.
   Future<void> refresh() {
     forgetCached(widget.repository);
-    _posterAsked.clear();
+    _detailAsked.clear();
     return reload();
   }
 
@@ -106,8 +131,10 @@ class NoticesScreenState extends State<NoticesScreen> {
         // 분류 이름만 코드로 보인다.
       }
       var noSchool = _noSchool;
+      var profile = _profile;
       try {
-        noSchool = (await widget.repository.getProfile())?.universityId == null;
+        profile = await widget.repository.getProfile();
+        noSchool = profile?.universityId == null;
       } catch (_) {
         // 안내 한 줄만 이전 상태로 둔다.
       }
@@ -116,6 +143,7 @@ class NoticesScreenState extends State<NoticesScreen> {
         _list = list;
         _categories = categories;
         _noSchool = noSchool;
+        _profile = profile;
         _error = null;
       });
       if (_filtering) await _search();
@@ -293,8 +321,9 @@ class NoticesScreenState extends State<NoticesScreen> {
                     category: _categories[e.notice.category] ?? e.notice.category,
                     today: _today,
                     onTap: () => _open(e),
-                    poster: _posters[_posterKey(e.notice)],
-                    onNeedPoster: () => _needPoster(e.notice),
+                    poster: _posters[_detailKey(e.notice)],
+                    reason: _reasons[_detailKey(e.notice)],
+                    onNeedPoster: () => _needDetail(e, personalized: list.personalized),
                   );
                 },
               ),
@@ -319,7 +348,16 @@ class _ExternalSearchEntry extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       child: Row(
         children: [
-          ExcludeSemantics(child: Icon(Icons.travel_explore_rounded, size: 22, color: c.onChip)),
+          // 라임 원 + 남색 아이콘(11/30 팀장: 공고 탭에 브랜드 색 한 곳)
+          ExcludeSemantics(
+            child: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(color: c.lime, shape: BoxShape.circle),
+              alignment: Alignment.center,
+              child: Icon(Icons.travel_explore_rounded, size: 20, color: c.limeInk),
+            ),
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Text.rich(
@@ -493,6 +531,7 @@ class NoticeCard extends StatefulWidget {
     required this.today,
     required this.onTap,
     this.poster,
+    this.reason,
     this.onNeedPoster,
   });
 
@@ -504,7 +543,10 @@ class NoticeCard extends StatefulWidget {
   /// 포스터 주소. 있으면 오른쪽 썸네일을 포스터 윗부분으로 채운다.
   final String? poster;
 
-  /// 카드가 화면에 만들어진 뒤 공고 상세(포스터)를 부탁한다.
+  /// '관심 분야 AI·데이터'처럼 실제로 겹친 추천 이유(공고 상세로 만듦). 없으면 이유 줄을 두지 않는다.
+  final String? reason;
+
+  /// 카드가 화면에 만들어진 뒤 공고 상세(포스터·이유)를 부탁한다.
   final VoidCallback? onNeedPoster;
 
   @override
@@ -546,9 +588,7 @@ class _NoticeCardState extends State<NoticeCard> {
     final left = daysLeft(n, today);
     final soon = left != null && left <= urgentDays;
     final status = r.eligibilityStatus;
-    final reason = r.reasonCodes.any(personalReasons.containsKey)
-        ? r.reasonCodes.map(reasonText).firstWhere((t) => t.isNotEmpty, orElse: () => '')
-        : '';
+    final reason = widget.reason ?? '';
     final deadline = n.applicationDeadline;
     final String when;
     if (deadline == null) {
@@ -582,14 +622,17 @@ class _NoticeCardState extends State<NoticeCard> {
               TextSpan(text: widget.category),
             ],
           ),
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.muted),
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.muted),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         const SizedBox(height: 4),
+        // 제목은 2줄에서 자른다(11/30 팀장: 4줄까지 늘어나면 목록이 느슨해 보임). 전체는 리포트에서
         Text(
           keepTitle(n.title),
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: c.ink, height: 1.45),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: c.ink, height: 1.4),
         ),
         const SizedBox(height: 6),
         Text.rich(
@@ -609,10 +652,15 @@ class _NoticeCardState extends State<NoticeCard> {
           style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.muted),
         ),
         if (reason.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(
-            reason,
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.accent),
+          const SizedBox(height: 8),
+          // 추천 이유는 연한 칸(카드 안 구획)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(8)),
+            child: Text(
+              keepAll(reason),
+              style: TextStyle(fontSize: 12, height: 1.3, fontWeight: FontWeight.w600, color: c.accent),
+            ),
           ),
         ],
       ],

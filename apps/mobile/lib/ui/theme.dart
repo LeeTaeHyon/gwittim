@@ -180,7 +180,7 @@ class GwColors extends ThemeExtension<GwColors> {
   static Color coverFace(String id) => light.category(id);
 
   static const light = GwColors(
-    bg: Color(0xFFF3F4F8),
+    bg: Color(0xFFECEFF3), // 11/30 팀장: 그림자 없이 흰 카드 경계가 살도록 한 단계 어둡게
     card: Color(0xFFFFFFFF),
     cardSoft: Color(0xFFF7F8FB),
     neutral: Color(0xFFF3F4F8),

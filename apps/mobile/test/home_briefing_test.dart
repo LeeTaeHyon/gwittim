@@ -522,16 +522,16 @@ void main() {
           saved: [savedOne('바뀜', deadline: '2026-11-30', was: '2026-11-25')],
         ),
       );
-      final line = findText('오늘 마감 2 · 새 소식 3'); // 새 소식 = 마감 변경 1 + 새 맞춤 공고 2
+      final line = findText('오늘 마감 2건 · 새 소식 3건'); // 새 소식 = 마감 변경 1 + 새 맞춤 공고 2
       expect(line, findsOneWidget);
       expect(find.bySemanticsLabel('오늘의 귀띔, 오늘 마감 2건, 새 소식 3건, 브리핑 열기'), findsOneWidget);
       final colors = <String, Color?>{};
       tester.widget<Text>(line).textSpan!.visitChildren((s) {
-        if (s is TextSpan && s.text != null && RegExp(r'^\d+$').hasMatch(s.text!)) colors[s.text!] = s.style?.color;
+        if (s is TextSpan && s.text != null && RegExp(r'^\d+건$').hasMatch(s.text!)) colors[s.text!] = s.style?.color;
         return true;
       });
-      expect(colors['2'], GwColors.light.urgent);
-      expect(colors['3'], isNull);
+      expect(colors['2건'], GwColors.light.urgent);
+      expect(colors['3건'], isNull);
       // 캡슐: card 면, 알약 모양, 누르는 영역 48
       final face = tester.widget<Material>(find.ancestor(of: line, matching: find.byType(Material)).first);
       expect(face.color, GwColors.light.card);
@@ -579,7 +579,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('확인'));
       await tester.pumpAndSettle();
-      expect(findText('오늘 마감 없음 · 새 소식 1'), findsOneWidget); // 닫아도 숫자는 그대로
+      expect(findText('오늘 마감 없음 · 새 소식 1건'), findsOneWidget); // 닫아도 숫자는 그대로
     });
 
     for (final scale in [1.3, 2.0]) {

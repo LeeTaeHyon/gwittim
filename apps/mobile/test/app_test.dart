@@ -560,7 +560,7 @@ void main() {
     expect(find.text('새 맞춤 공고'), findsNothing); // 가로 목록에 이미 나온 공고는 새 맞춤 공고 구역에 없다
     expect(find.text('마감이 먼 맞춤 공고'), findsNothing); // 관련 공고가 이 하나뿐이다
     // 브리핑 한 줄: 오늘 마감 · 새 소식 숫자 (D-067)
-    expect(findText('오늘 마감 없음 · 새 소식 1'), findsOneWidget);
+    expect(findText('오늘 마감 없음 · 새 소식 1건'), findsOneWidget);
     expect(find.text('브리핑 다시 보기'), findsNothing);
     expect(find.text('맞춤 공고 7건'), findsNothing); // 홈 숫자를 다시 세는 배지는 없앴다 (D-018)
     expect(find.textContaining('0건'), findsNothing); // 0건인 칸은 숨긴다
@@ -886,7 +886,7 @@ void main() {
     await tester.tap(find.text('확인'));
     await tester.pumpAndSettle();
     expect(find.text('다음 마감'), findsOneWidget);
-    expect(findText('오늘 마감 없음 · 새 소식 1'), findsOneWidget); // 닫은 뒤에도 한 줄에서 다시 열 수 있다
+    expect(findText('오늘 마감 없음 · 새 소식 1건'), findsOneWidget); // 닫은 뒤에도 한 줄에서 다시 열 수 있다
 
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(
@@ -946,6 +946,26 @@ void main() {
     await tester.tap(find.descendant(of: home, matching: find.text('다시 시도')));
     await tester.pumpAndSettle();
     expect(repo.calls, before + 1);
+  });
+
+  // 11/30 팀장: 모든 카드에 같은 '관심 분야 연관 공고'가 반복되지 않게, 구체적인 이유가 있을 때만 이유 칸
+  testWidgets('공고 카드 추천 이유는 구체적인 것만, 없으면 이유 줄 없음', (tester) async {
+    final e = entry('이유 공고', deadline: '2026-10-30');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: gwittimTheme(),
+        home: Scaffold(
+          body: Column(
+            children: [
+              NoticeCard(entry: e, category: '공모전', today: today, onTap: () {}, reason: '관심 분야 AI·데이터'),
+              NoticeCard(entry: e, category: '공모전', today: today, onTap: () {}),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(findText('관심 분야 AI·데이터'), findsOneWidget);
+    expect(findTextContaining('연관 공고'), findsNothing);
   });
 
   // 11/30 팀장: 포스터가 있으면 오른쪽 80 썸네일, 없거나 못 받으면 자리를 없애고 글이 폭 전체를 쓴다

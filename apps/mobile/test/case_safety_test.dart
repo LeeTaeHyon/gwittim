@@ -102,10 +102,10 @@ void main() {
       expect(caseView(n, c, now: DateTime.utc(2026, 11, 30, 1, 1).toLocal()).stateLabel, '마감 지남');
     }, skip: DateTime(2026, 11, 30).timeZoneOffset == const Duration(hours: 9) ? false : '기기 시간대가 한국이 아님');
 
-    test('날짜만 마감은 당일 내내 오늘 마감 · 시각 미상, 다음 날 0시 마감 지남', () {
+    test('날짜만 마감은 당일 내내 오늘 마감(시각은 지어내지 않고 생략), 다음 날 0시 마감 지남', () {
       final n = summaryOf('a', deadline: dateOnly('2026-11-30'));
       final c = caseOf('a', CaseState.saved);
-      expect(caseView(n, c, now: DateTime(2026, 11, 30, 23, 59)).remaining, '오늘 마감 · 시각 미상');
+      expect(caseView(n, c, now: DateTime(2026, 11, 30, 23, 59)).remaining, '오늘 마감');
       expect(caseView(n, c, now: DateTime(2026, 12, 1)).remaining, '마감 지남');
     });
   });

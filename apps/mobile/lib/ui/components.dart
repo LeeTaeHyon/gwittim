@@ -373,16 +373,25 @@ class AnswerChipWrap extends StatelessWidget {
 }
 
 class SectionTitle extends StatelessWidget {
-  const SectionTitle(this.text, {super.key, this.trailing});
+  const SectionTitle(this.text, {super.key, this.trailing, this.count});
 
   final String text;
   final Widget? trailing;
 
+  /// 제목 옆 건수(남색 굵은 숫자, 11/30 팀장: '이번 주 맞춤 기회 11'). 바로 아래 목록의 공고 수와 같아야 한다.
+  final int? count;
+
   @override
   Widget build(BuildContext context) {
-    final title = Text(
-      text,
-      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: context.gw.ink, letterSpacing: -0.5),
+    final c = context.gw;
+    final title = Text.rich(
+      TextSpan(
+        text: text,
+        children: [
+          if (count case final n?) TextSpan(text: ' $n', style: TextStyle(color: c.onChip)),
+        ],
+      ),
+      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: c.ink, letterSpacing: -0.5),
     );
     if (trailing == null) return Row(children: [Expanded(child: title)]);
     // 큰 글꼴에서 제목과 오른쪽 글이 한 줄에 안 들어가면 오른쪽 글을 아랫줄로 보낸다.
