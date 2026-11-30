@@ -1,19 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../data/models.dart';
 import '../data/repository.dart';
+import '../data/shared_notices.dart';
+import '../share/share_inbox.dart';
+import '../share/share_prepare.dart';
 import 'agent_data.dart';
 import 'agent_flow.dart';
 import 'common.dart';
 import 'components.dart';
 import 'credits_screen.dart';
 import 'format.dart';
+import 'share_flow.dart' show ShareConsentScreen;
 import 'skeleton.dart';
 import 'theme.dart';
 
 // 외부 공고 찾기 (D-047, docs/agent-privacy-spec.md §2.3·§12.1):
 // 조건(모두 선택) → (처음만) 동의 화면 → 웹에서 찾는 중 → 결과 카드.
 // 결과가 있을 때만 크레딧 2개가 차감된다. 결과는 서버에도 앱에도 저장하지 않고, 화면을 닫으면 사라진다.
+// 학생이 카드의 '저장'을 누른 결과만 넘긴 공고(D-058, 입력 방법 paste)로 저장한다(11/30 팀장 A안).
 
 /// 외부 공고 찾기에서 고를 수 있는 공고 분류 (사전 순서 그대로 보인다)
 const _externalCategories = {
@@ -46,10 +52,22 @@ class _Choices {
 }
 
 class ExternalSearchScreen extends StatefulWidget {
-  const ExternalSearchScreen({super.key, required this.repository, required this.openUrl});
+  const ExternalSearchScreen({
+    super.key,
+    required this.repository,
+    required this.openUrl,
+    this.shareConsent,
+    this.today,
+  });
 
   final NoticeRepository repository;
   final OpenUrl openUrl;
+
+  /// 넘긴 공고 동의 기록(D-058). 이것과 넘긴 공고 API가 있어야 결과 카드에 '저장'이 보인다
+  final ShareConsentStore? shareConsent;
+
+  /// 졸업 예정 안내의 기준일. 없으면 오늘
+  final DateTime? today;
 
   @override
   State<ExternalSearchScreen> createState() => _ExternalSearchScreenState();
@@ -60,9 +78,6 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
   final _query = TextEditingController();
 
   String? _category;
-
-  /// 고른 분류 이름. 찾는 중·결과 화면 머리 문구에 쓴다(11/30 팀장: 분류와 상관없이 '공모전·대외활동'으로 고정돼 보임)
-  String? _categoryName;
   final Set<String> _interests = {};
   String? _period;
   final Set<String> _regions = {};
@@ -74,6 +89,10 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
 
   /// 지금 요청의 id. 재시도 때만 그대로 쓰고, 찾기를 새로 누르면 새로 만든다.
   String? _requestId;
+
+  /// 넘긴 공고로 저장한 결과(원문 주소). 이 화면에서만 기억한다
+  final Set<String> _saved = {};
+  String? _saving;
 
   @override
   void dispose() {
@@ -211,6 +230,58 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
       ..showSnackBar(SnackBar(content: Text(keepAll('원문을 열지 못했습니다.'))));
   }
 
+  /// 넘긴 공고로 저장할 수 있는지(넘긴 공고 API와 동의 기록이 있을 때만)
+  bool get _canSave => widget.shareConsent != null && sharedApiOf(widget.repository) != null;
+
+  /// 결과 한 건을 넘긴 공고로 저장한다(11/30 팀장 A안). 처음이면 넘긴 공고 동의부터 받는다.
+  /// 같은 글을 다시 보내면 서버가 기존 항목을 돌려준다(새로 저장하지 않음).
+  Future<void> _save(ExternalSearchItem item) async {
+    final api = sharedApiOf(widget.repository);
+    final consent = widget.shareConsent;
+    if (api == null || consent == null || _saving != null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    setState(() => _saving = item.url);
+    try {
+      if (await consent.readVersion() != shareConsentVersion) {
+        if (!mounted) return;
+        final agreed = await navigator.push<bool>(gwRoute(context, (_) => const ShareConsentScreen()));
+        if (agreed != true) return;
+        await consent.writeVersion(shareConsentVersion);
+      }
+      final result = await api.submitShared(
+        text: prepareShare(externalShareText(item)).masked,
+        input: ShareInput.paste,
+      );
+      if (!mounted) return;
+      if (result.item == null) {
+        _toast(messenger, '이 결과는 저장하지 못했습니다.');
+        return;
+      }
+      setState(() => _saved.add(item.url));
+      _toast(messenger, '저장함의 넘긴 공고에 저장했습니다.');
+    } catch (e) {
+      if (e is RepositoryException && e.kind == RepositoryErrorKind.consentRequired) {
+        await consent.clear(); // 동의 문구 버전이 달라졌다. 다음에 다시 묻는다
+      }
+      if (mounted) _toast(messenger, errorMessage(e));
+    } finally {
+      if (mounted) setState(() => _saving = null);
+    }
+  }
+
+  Future<void> _copyLink(ExternalSearchItem item) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await Clipboard.setData(ClipboardData(text: item.url));
+    if (mounted) _toast(messenger, '링크를 복사했습니다.');
+  }
+
+  void _toast(ScaffoldMessengerState messenger, String text) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(keepAll(text)), duration: const Duration(seconds: 2)));
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -240,11 +311,8 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            keepAll(
-              _phase == _Phase.form || _categoryName == null
-                  ? 'AI가 웹에서 학생 조건에 맞는 공모전·대외활동을 찾습니다.'
-                  : 'AI가 웹에서 학생 조건에 맞는 $_categoryName 공고를 찾습니다.',
-            ),
+            // 조건·찾는 중·결과 화면 모두 같은 문장(11/30 팀장)
+            keepAll('AI가 웹에서 맞춤 기회를 찾습니다.'),
             style: TextStyle(fontSize: 15, height: 1.6, color: c.sub),
           ),
         ],
@@ -264,119 +332,129 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
           return MessageView.error(snapshot.error!, onRetry: () => setState(() => _future = _load()));
         }
         final choices = snapshot.data!;
-        return Stack(
+        // 찾기 버튼은 목록 아래 따로 둔다. 목록 위에 겹쳐 두면 큰 글자·키보드에서 '한 줄로 직접 적기' 입력 칸을
+        // 가린다(11/30 팀장). 키보드가 뜨면 화면이 줄어 버튼이 키보드 위로 올라가고, 목록만 스크롤된다
+        return Column(
           children: [
-            ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 150),
-              children: [
-                _header(context),
-                _Group(
-                  title: '공고 분류',
-                  hint: '하나 선택',
-                  items: choices.categories,
-                  isSelected: (id) => _category == id,
-                  onTap: (id) => setState(() {
-                    _category = _category == id ? null : id;
-                    _categoryName = _category == null
-                        ? null
-                        : choices.categories.where((i) => i.id == id).map((i) => i.name).firstOrNull;
-                  }),
-                ),
-                _Group(
-                  title: '관심 분야',
-                  hint: '최대 $_maxInterests개',
-                  items: choices.interests,
-                  isSelected: _interests.contains,
-                  onTap: _toggleInterest,
-                ),
-                _Group(
-                  title: '가능한 시기',
-                  hint: '하나 선택',
-                  items: choices.period,
-                  isSelected: (id) => _period == id,
-                  onTap: (id) => setState(() => _period = _period == id ? null : id),
-                ),
-                _Group(
-                  title: '갈 수 있는 지역',
-                  hint: '여러 개 선택',
-                  items: choices.regions,
-                  isSelected: _regions.contains,
-                  onTap: _toggleRegion,
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 26, 4, 0),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
+            Expanded(
+              child: Stack(
+                children: [
+                  ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          '한 줄로 직접 적기',
-                          style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.5, color: c.ink),
+                      _header(context),
+                      _Group(
+                        title: '공고 분류',
+                        hint: '하나 선택',
+                        items: choices.categories,
+                        isSelected: (id) => _category == id,
+                        onTap: (id) => setState(() => _category = _category == id ? null : id),
+                      ),
+                      _Group(
+                        title: '관심 분야',
+                        hint: '최대 $_maxInterests개',
+                        items: choices.interests,
+                        isSelected: _interests.contains,
+                        onTap: _toggleInterest,
+                      ),
+                      _Group(
+                        title: '가능한 시기',
+                        hint: '하나 선택',
+                        items: choices.period,
+                        isSelected: (id) => _period == id,
+                        onTap: (id) => setState(() => _period = _period == id ? null : id),
+                      ),
+                      _Group(
+                        title: '갈 수 있는 지역',
+                        hint: '여러 개 선택',
+                        items: choices.regions,
+                        isSelected: _regions.contains,
+                        onTap: _toggleRegion,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 26, 4, 0),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Semantics(
+                              header: true,
+                              child: Text(
+                                '한 줄로 직접 적기',
+                                style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.5, color: c.ink),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text('선택', style: TextStyle(fontSize: 13, color: c.muted)),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Text('선택', style: TextStyle(fontSize: 13, color: c.muted)),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _query,
-                  maxLength: externalQueryMax,
-                  textInputAction: TextInputAction.done,
-                  style: TextStyle(fontSize: 15, color: c.ink),
-                  decoration: InputDecoration(
-                    hintText: '예: 데이터 분석 공모전',
-                    hintStyle: TextStyle(fontSize: 15, color: c.muted),
-                    counterStyle: TextStyle(fontSize: 13, color: c.muted),
-                    filled: true,
-                    fillColor: c.card,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 2, 4, 0),
-                  child: Text(
-                    keepAll('적은 문장은 AI(DeepSeek)에 보내집니다. 이름·연락처 같은 개인정보는 적지 마십시오.'),
-                    style: captionStyle(context),
-                  ),
-                ),
-              ],
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: const Alignment(0, -0.2),
-                    colors: [c.bg.withValues(alpha: 0), c.bg],
-                  ),
-                ),
-                child: SafeArea(
-                  top: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          keepAll('결과가 있을 때만 크레딧이 차감됩니다.'),
-                          textAlign: TextAlign.center,
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _query,
+                        maxLength: externalQueryMax,
+                        textInputAction: TextInputAction.done,
+                        style: TextStyle(fontSize: 15, color: c.ink),
+                        decoration: InputDecoration(
+                          hintText: '예: 데이터 분석 공모전',
+                          hintStyle: TextStyle(fontSize: 15, color: c.muted),
+                          counterStyle: TextStyle(fontSize: 13, color: c.muted),
+                          filled: true,
+                          fillColor: c.card,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 2, 4, 0),
+                        child: Text(
+                          keepAll('적은 문장은 AI(DeepSeek)에 보내집니다. 이름·연락처 같은 개인정보는 적지 마십시오.'),
                           style: captionStyle(context),
                         ),
-                        const SizedBox(height: 10),
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton(onPressed: _start, child: const Text('찾기 · 크레딧 2개')),
+                      ),
+                    ],
+                  ),
+                  // 목록 끝이 아래 버튼 칸으로 부드럽게 사라지게(누르기는 막지 않는다)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    height: 20,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [c.bg.withValues(alpha: 0), c.bg],
+                          ),
                         ),
-                      ],
+                      ),
                     ),
+                  ),
+                ],
+              ),
+            ),
+            ColoredBox(
+              color: c.bg,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        keepAll('결과가 있을 때만 크레딧이 차감됩니다.'),
+                        textAlign: TextAlign.center,
+                        style: captionStyle(context),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton(onPressed: _start, child: const Text('찾기 · 크레딧 2개')),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -468,7 +546,15 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
           ),
         ),
         for (final item in result.items) ...[
-          _ResultCard(item: item, onTap: () => _open(item)),
+          _ResultCard(
+            item: item,
+            today: widget.today ?? DateTime.now(),
+            onTap: () => _open(item),
+            saved: _saved.contains(item.url),
+            saving: _saving == item.url,
+            onSave: _canSave ? () => _save(item) : null,
+            onCopy: () => _copyLink(item),
+          ),
           const SizedBox(height: 10),
         ],
         const SizedBox(height: 10),
@@ -588,16 +674,71 @@ class _Group extends StatelessWidget {
   }
 }
 
-/// 결과 한 건. 누르면 원문을 연다.
+/// 응모 대상 원문 인용 앞의 글머리 기호. 떼서 '응모 대상 · ·'가 되지 않게(서버도 떼지만 예전 응답 대비)
+final _leadMark = RegExp(r'^[\s·•∙ㆍ\-*–—]+');
+
+/// 응모 대상에서 글머리 기호를 뗀 문장. 남는 글이 없으면 null
+String? externalTarget(ExternalSearchItem item) {
+  final t = item.target?.replaceFirst(_leadMark, '').trim();
+  return t == null || t.isEmpty ? null : t;
+}
+
+final _graduatingRe = RegExp(r'졸업\s*예정');
+final _graduatingWhenRe = RegExp(r'(20\d{2})\s*년\s*(\d{1,2})\s*월\s*졸업\s*예정');
+
+/// 응모 대상이 졸업 예정자인 '확인 필요' 결과에 붙이는 안내(11/30 팀장). 판정은 확인 필요 그대로 둔다(D-046).
+/// 원문에 'YYYY년 M월 졸업 예정'이 있으면 그 날짜, 없으면 다가오는 2월 졸업. 해당이 없으면 null
+String? graduatingNote(ExternalSearchItem item, DateTime today) {
+  final target = externalTarget(item);
+  if (item.verdict != 'needs_check' || target == null || !_graduatingRe.hasMatch(target)) return null;
+  final m = _graduatingWhenRe.firstMatch(target);
+  final year = m?.group(1) ?? '${today.month >= 3 ? today.year + 1 : today.year}';
+  final month = m == null ? '2' : '${int.parse(m.group(2)!)}';
+  return '졸업 예정자 대상: $year년 $month월 졸업 예정이면 지원할 수 있습니다.';
+}
+
+/// 넘긴 공고로 저장할 글. 서버가 이 글을 넘긴 공고처럼 분석해 제목·마감·지원 조건 판정을 붙인다.
+/// 첫 줄이 제목, 원문 주소는 마지막 줄
+String externalShareText(ExternalSearchItem item) {
+  final target = externalTarget(item);
+  final deadline = item.deadline == null ? null : DateTime.tryParse(item.deadline!);
+  return [
+    item.title,
+    if (item.organizer != null) '주최: ${item.organizer}',
+    if (target != null) '응모 대상: $target',
+    if (deadline != null) '신청 마감: ${deadline.year}년 ${deadline.month}월 ${deadline.day}일까지',
+    item.reason,
+    '원문: ${item.url}',
+  ].join('\n');
+}
+
+/// 결과 한 건. 누르면 원문을 연다. 아래에 저장·링크 복사
 class _ResultCard extends StatelessWidget {
-  const _ResultCard({required this.item, required this.onTap});
+  const _ResultCard({
+    required this.item,
+    required this.today,
+    required this.onTap,
+    required this.onCopy,
+    this.onSave,
+    this.saved = false,
+    this.saving = false,
+  });
 
   final ExternalSearchItem item;
+  final DateTime today;
   final VoidCallback onTap;
+  final VoidCallback onCopy;
+
+  /// 넘긴 공고로 저장. null이면(넘긴 공고를 못 쓰는 저장소) 버튼이 없다
+  final VoidCallback? onSave;
+  final bool saved;
+  final bool saving;
 
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
+    final target = externalTarget(item);
+    final graduating = graduatingNote(item, today);
     return GwCard(
       onTap: onTap,
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
@@ -633,12 +774,30 @@ class _ResultCard extends StatelessWidget {
               Pill(item.deadline == null ? '마감 원문 확인' : '마감 ${item.deadline}', tone: PillTone.neutral),
             ],
           ),
-          if (item.target != null) ...[
+          if (target != null) ...[
             const SizedBox(height: 10),
             Text(
-              // 원문 인용 앞의 글머리 기호는 떼서 '· ·'가 되지 않게(서버도 떼지만 예전 응답 대비)
-              keepAll('응모 대상 · ${item.target!.replaceFirst(RegExp(r'^[\s·•∙ㆍ\-*]+'), '')}'),
+              keepAll('응모 대상 · $target'),
               style: TextStyle(fontSize: 14, height: 1.55, fontWeight: FontWeight.w600, color: c.sub),
+            ),
+          ],
+          if (graduating != null) ...[
+            const SizedBox(height: 6),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(Icons.info_outline_rounded, size: 16, color: c.check),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    keepAll(graduating),
+                    style: TextStyle(fontSize: 14, height: 1.55, color: c.check),
+                  ),
+                ),
+              ],
             ),
           ],
           const SizedBox(height: 6),
@@ -648,7 +807,50 @@ class _ResultCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           Text(keepAll(item.reason), style: TextStyle(fontSize: 15, height: 1.65, color: c.body)),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (onSave != null)
+                _CardAction(
+                  icon: saved ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+                  label: saved ? '저장됨' : '저장',
+                  onPressed: saved || saving ? null : onSave,
+                ),
+              _CardAction(icon: Icons.link_rounded, label: '링크 복사', onPressed: onCopy),
+            ],
+          ),
         ],
+      ),
+    );
+  }
+}
+
+/// 결과 카드 아래 작은 버튼(저장·링크 복사)
+class _CardAction extends StatelessWidget {
+  const _CardAction({required this.icon, required this.label, required this.onPressed});
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return TextButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 18),
+      label: Text(label),
+      style: TextButton.styleFrom(
+        backgroundColor: c.cardSoft,
+        foregroundColor: c.ink,
+        disabledForegroundColor: c.sub,
+        disabledBackgroundColor: c.cardSoft,
+        minimumSize: const Size(0, 40),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        shape: const StadiumBorder(),
+        textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
       ),
     );
   }

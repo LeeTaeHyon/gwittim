@@ -216,3 +216,24 @@ def test_reason_sentence_with_other_deadline_is_dropped():
     assert drop_conflicting_dates("활동 기간은 12월 20일부터입니다.", "2026-12-04") == "활동 기간은 12월 20일부터입니다."  # 마감 낱말 없음
     assert drop_conflicting_dates(reason, None) == reason
 
+
+# ---------- 11/30: 졸업 예정자 대상은 충족 뒤로 ----------
+
+def test_graduating_target_needs_check_goes_after_met_and_other_checks():
+    text = answer_read(
+        entry(URL_A, "대학 졸업예정자 및 졸업생"),
+        entry(URL_B, "전국 대학생 누구나", open_to_all=True),
+        entry(URL_C, "대학생(만 29세 이하)", limits=("만 29세 이하",)),
+    )
+    out, _ = judge_items([base(URL_A), base(URL_B), base(URL_C)], text, [URL_A, URL_B, URL_C], STUDENT, TODAY)
+    assert [(i["url"], i["verdict"]) for i in out] == [
+        (URL_B, "met"), (URL_C, "needs_check"), (URL_A, "needs_check")]
+
+
+def test_graduating_only_is_needs_check_with_graduating_target():
+    from backend.agent.external import graduating_only
+    assert graduating_only({"verdict": "needs_check", "target": "2027년 2월 졸업 예정자"})
+    assert not graduating_only({"verdict": "met", "target": "재학생 또는 졸업예정자"})
+    assert not graduating_only({"verdict": "needs_check", "target": "대학생"})
+    assert not graduating_only({"verdict": None, "target": None})
+

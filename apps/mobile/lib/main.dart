@@ -555,6 +555,7 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
                   repository: widget.repository,
                   openUrl: widget.openUrl,
                   today: widget.today,
+                  shareConsent: widget.share?.consent,
                 ),
               ),
               _page(

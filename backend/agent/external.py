@@ -276,6 +276,11 @@ def eligibility_from_page(entry: dict) -> dict:
     }
 
 
+def graduating_only(item: dict) -> bool:
+    """응모 대상이 졸업 예정자를 말하는 '확인 필요' 결과. 앱이 졸업 예정 안내를 붙이고 목록 뒤로 보낸다."""
+    return item.get("verdict") == "needs_check" and bool(_GRADUATING.search(item.get("target") or ""))
+
+
 def judge_items(items: list[dict], text: str, read_urls: list[str], profile: dict, today: date) -> tuple[list[dict], dict]:
     """원문 읽기 결과로 판정·마감·주최를 붙인다. (결과, 집계 {'read', 'excluded_not_met', 'dropped_past'})."""
     try:
@@ -314,8 +319,9 @@ def judge_items(items: list[dict], text: str, read_urls: list[str], profile: dic
                 continue
             item["verdict"] = verdict
         out.append(item)
-    # 원문을 읽고 판정한 것(충족 → 확인 필요) → 읽지 못한 출처 확인 결과 → 출처 확인 안 된 결과
-    out.sort(key=lambda i: (not i["verified"], not i["read"], VERDICT_ORDER.get(i["verdict"], 2)))
+    # 원문을 읽고 판정한 것(충족 → 확인 필요 → 졸업 예정자 대상 확인 필요) → 읽지 못한 출처 확인 결과
+    # → 출처 확인 안 된 결과. 졸업 예정자 대상은 판정은 확인 필요 그대로 두고(D-046) 순서만 뒤로(11/30 팀장)
+    out.sort(key=lambda i: (not i["verified"], not i["read"], graduating_only(i), VERDICT_ORDER.get(i["verdict"], 2)))
     return out, stats
 
 

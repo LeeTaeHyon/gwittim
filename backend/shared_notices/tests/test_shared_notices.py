@@ -489,3 +489,32 @@ def test_old_ocr_document_url_is_hidden_on_read(client, deps):
     assert schema_errors("shared_notice_list_response", listed) == []
     assert listed["items"][0]["notice"]["apply_url"] is None
     assert deps.shared.list("alice")[0]["notice"]["apply_url"] == "https://synth.mjc.ac.kr/apply"  # 저장 문서는 고치지 않는다
+
+
+# ---------- 11/30: 학교 밖 찾기 결과 저장(넘긴 글의 웹 주소를 원문 링크로) ----------
+
+EXTERNAL_TEXT = (
+    "합성 데이터 분석 공모전\n"
+    "주최: 합성 기관\n"
+    "응모 대상: 전국 대학생\n"
+    "신청 마감: 2026년 12월 20일까지\n"
+    "합성 예시입니다. 데이터 분석 결과를 제출하는 공모전입니다.\n"
+    "원문: https://contest.example.invalid/view/7?id=3."
+)
+
+
+def test_pasted_web_url_becomes_source_link(client):
+    item = post(client, body(text=EXTERNAL_TEXT)).json()
+    assert schema_errors("shared_notice_response", item) == []
+    assert item["notice"]["apply_url"] == "https://contest.example.invalid/view/7?id=3"  # 끝 마침표는 뗀다
+    assert item["notice"]["title"] == "합성 데이터 분석 공모전"
+
+
+def test_school_site_wins_and_ocr_still_has_no_link():
+    from backend.shared_notices.service import shared_notice
+    text = "안내\nhttps://other.example.invalid/a 와 https://synth.mjc.ac.kr/apply"
+    assert shared_notice({"apply_url": "https://synth.mjc.ac.kr/apply"}, text, "paste")["apply_url"] == "https://synth.mjc.ac.kr/apply"
+    assert shared_notice({"apply_url": None}, text, "share_text")["apply_url"] == "https://other.example.invalid/a"
+    assert shared_notice({"apply_url": None}, text, "share_image_ocr")["apply_url"] is None
+    assert shared_notice({"apply_url": None}, "주소 없는 글", "paste")["apply_url"] is None
+
