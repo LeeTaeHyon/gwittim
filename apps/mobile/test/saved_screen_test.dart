@@ -192,7 +192,7 @@ void main() {
     testWidgets('묶음 제목, 마감 변경 말풍선, 마감·삭제 상태를 보인다', (tester) async {
       await pump(tester);
 
-      expect(find.text('4개'), findsOneWidget);
+      expect(find.text('4건'), findsOneWidget);
       expect(find.text('이번 주 마감'), findsOneWidget);
       expect(find.text('마감일 없음'), findsOneWidget);
       expect(find.text('끝난 지원'), findsOneWidget);
@@ -221,7 +221,7 @@ void main() {
       expect(repo.deleted, ['removed']);
       expect(find.text('학교 공지에서 삭제됨'), findsNothing);
       expect(find.text('목록에서 삭제되었습니다.'), findsOneWidget);
-      expect(find.text('3개'), findsOneWidget);
+      expect(find.text('3건'), findsOneWidget);
     });
 
     testWidgets('북마크로 저장을 끄고 켜며 짧게 알린다', (tester) async {
@@ -234,13 +234,13 @@ void main() {
       expect(find.text('저장이 취소되었습니다.'), findsOneWidget);
       expect(findText('공고 first'), findsOneWidget); // 바로 지우지 않고 다시 켤 수 있게 둔다
       expect(find.byTooltip('저장'), findsOneWidget);
-      expect(find.text('3개'), findsOneWidget);
+      expect(find.text('3건'), findsOneWidget);
 
       await tester.tap(bookmark);
       await tester.pumpAndSettle();
       expect(repo.savedAgain, ['first']);
       expect(find.text('공고가 저장되었습니다.'), findsOneWidget);
-      expect(find.text('4개'), findsOneWidget);
+      expect(find.text('4건'), findsOneWidget);
     });
 
     testWidgets('다크 테마에서도 같은 내용', (tester) async {

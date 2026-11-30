@@ -80,10 +80,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened.single.toString(), 'https://example.com/n');
 
-    await tester.tap(find.widgetWithText(TextButton, '신청함'));
+    await tester.tap(find.widgetWithText(TextButton, '신청 완료 표시'));
     await tester.pumpAndSettle();
     expect(store['a']!.state, CaseState.applied);
-    expect(find.text('신청함으로 표시했습니다.'), findsOneWidget);
+    expect(find.text('신청 완료로 표시했습니다.'), findsOneWidget);
     expect(find.text('준비 시작'), findsNothing);
 
     await tester.tap(find.widgetWithText(SnackBarAction, '되돌리기'));
@@ -159,9 +159,9 @@ void main() {
     );
     await tester.tap(find.text('준비 시작'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(TextButton, '신청함'));
+    await tester.tap(find.widgetWithText(TextButton, '신청 완료 표시'));
     await tester.pumpAndSettle();
-    expect(find.text('신청함으로 표시했습니다.'), findsOneWidget);
+    expect(find.text('신청 완료로 표시했습니다.'), findsOneWidget);
     // 바로 되돌린 뒤 이번엔 안 함: 앞 알림 대신 새 알림이 곧바로 보인다
     await tester.tap(find.widgetWithText(SnackBarAction, '되돌리기'));
     await tester.pumpAndSettle();
@@ -169,7 +169,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('이번엔 안 함으로 표시했습니다.'), findsOneWidget);
-    expect(find.text('신청함으로 표시했습니다.'), findsNothing);
+    expect(find.text('신청 완료로 표시했습니다.'), findsNothing);
     // 10초 뒤에는 저절로 닫혀 있다
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
@@ -195,8 +195,8 @@ void main() {
     expect(heightOf('이번엔 안 함'), 44);
     await tester.tap(find.text('준비 시작'));
     await tester.pumpAndSettle();
-    // 준비 중: 원문 열기(채움)·신청함(연한 바탕)·이번엔 안 함(글자)
-    for (final t in ['원문 열기', '신청함', '이번엔 안 함']) {
+    // 준비 중: 원문 열기(채움)·신청 완료 표시(연한 바탕)·이번엔 안 함(글자)
+    for (final t in ['원문 열기', '신청 완료 표시', '이번엔 안 함']) {
       expect(heightOf(t), 44, reason: t);
     }
     await store.markSkipped('a');

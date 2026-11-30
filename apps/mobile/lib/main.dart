@@ -28,6 +28,7 @@ import 'ui/report_screen.dart';
 import 'share/share_inbox.dart';
 import 'share/share_services.dart';
 import 'ui/saved_screen.dart';
+import 'ui/shell_nav.dart';
 import 'ui/share_flow.dart';
 import 'ui/theme.dart';
 
@@ -48,7 +49,7 @@ Future<void> main() async {
   // 카카오톡 공유 받기 (D-058). 콜드 스타트로 받은 공유를 로그인 뒤 이어 처리하려고 먼저 가져온다
   final inbox = ShareInbox();
   await inbox.start();
-  final share = ShareServices(inbox: inbox);
+  final share = ShareServices(inbox: inbox, accountName: FirebaseAuthService.currentDisplayName);
   // 기기 마감 알림(D-061). 준비만 하고 권한은 처음 저장할 때 묻는다
   final notifier = LocalNotifier();
   await notifier.init();
@@ -144,6 +145,39 @@ Future<bool> _openExternal(Uri url) => launchUrl(url, mode: LaunchMode.externalA
 /// 화면 배율(디스플레이 크기)은 막을 수 없어 좁은 폭에서도 넘치지 않게 만든다.
 const maxTextScale = 1.3;
 
+/// 화면이 [maxContentWidth]보다 넓으면(태블릿·가로 화면) 앱 전체를 가운데 정렬한 그 너비 안에 가둔다.
+/// Navigator 안팎 모두(탭 바·팝업·바텀시트·스낵바 포함) 같은 너비가 되고, 바깥 띠는 앱 배경색으로 채운다.
+/// 그보다 좁은 화면(폰)에서는 아무것도 감싸지 않아 지금과 같다.
+class MaxWidthFrame extends StatelessWidget {
+  const MaxWidthFrame({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    if (media.size.width <= maxContentWidth) return child;
+    // 안쪽 화면이 바깥 너비·좌우 여백(노치 등)을 읽지 않도록 MediaQuery를 줄어든 너비로 맞춘다.
+    return ColoredBox(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: Center(
+        child: SizedBox(
+          width: maxContentWidth,
+          child: MediaQuery(
+            data: media.copyWith(
+              size: Size(maxContentWidth, media.size.height),
+              padding: media.padding.copyWith(left: 0, right: 0),
+              viewPadding: media.viewPadding.copyWith(left: 0, right: 0),
+              viewInsets: media.viewInsets.copyWith(left: 0, right: 0),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 라이트·다크 테마와 고른 화면 설정(themeMode)을 연결한 MaterialApp.
 class GwMaterialApp extends StatelessWidget {
   const GwMaterialApp({super.key, required this.themeController, required this.home});
@@ -161,7 +195,10 @@ class GwMaterialApp extends StatelessWidget {
         darkTheme: gwittimTheme(Brightness.dark),
         themeMode: mode,
         // 팝업·스낵바까지 모든 화면에 걸리도록 Navigator 바깥에서 막는다.
-        builder: (context, child) => MediaQuery.withClampedTextScaling(maxScaleFactor: maxTextScale, child: child!),
+        builder: (context, child) => MediaQuery.withClampedTextScaling(
+          maxScaleFactor: maxTextScale,
+          child: MaxWidthFrame(child: child!),
+        ),
         home: child,
       ),
       child: home,
@@ -236,6 +273,9 @@ class _GwittimAppState extends State<GwittimApp> {
     afterSave: () => widget.reminders?.afterSave(),
   );
 
+  /// 공고 상세에서 탭 화면(달력)으로 돌아가는 손잡이. 상세는 HomeShell의 형제 경로라 Navigator 위에 둔다.
+  final _shellNav = ShellNav();
+
   ThemeController get _theme => widget.themeController ?? (_ownTheme ??= ThemeController());
 
   @override
@@ -271,7 +311,9 @@ class _GwittimAppState extends State<GwittimApp> {
     Widget wrap(Widget child) => reminders == null ? child : ReminderScope(notifier: reminders, child: child);
     return ApplicationCaseScope(
       notifier: _cases,
-      child: wrap(GuestScope(
+      child: wrap(ShellNavScope(
+        nav: _shellNav,
+        child: GuestScope(
         guest: widget.guest,
         displayName: widget.displayName,
         child: GwMaterialApp(
@@ -287,6 +329,7 @@ class _GwittimAppState extends State<GwittimApp> {
             share: widget.share,
           ),
         ),
+      ),
       )),
     );
   }
@@ -368,9 +411,17 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
   /// 두 화면을 겹쳐 흐리게 하면 GPU 그리기가 프레임당 30~50ms까지 늘어 끊긴다(S25 Ultra 측정).
   late final _switch = AnimationController(vsync: this, duration: const Duration(milliseconds: 320), value: 1);
 
-  void _select(int i) {
-    // 저장 상태가 다른 탭에서 바뀔 수 있어 다시 받는다.
-    if (i == 2) _calendarKey.currentState?.reload();
+  void _select(int i, {String? focusNoticeId}) {
+    // 다른 탭으로 가면 달력의 새 마감 형광펜은 사라진다
+    if (_tab == 2 && i != 2) _calendarKey.currentState?.clearFresh();
+    _calendarKey.currentState?.setActive(i == 2);
+    // 저장 상태가 다른 탭에서 바뀔 수 있어 다시 받는다. 탭이 바뀌면 전환(320ms)이 끝난 뒤 형광펜을 긋는다.
+    if (i == 2) {
+      _calendarKey.currentState?.reload(
+        focusNoticeId: focusNoticeId,
+        transition: i == _tab ? Duration.zero : const Duration(milliseconds: 320),
+      );
+    }
     if (i == 3) _savedKey.currentState?.reload();
     if (i == _tab) return;
     final animate = MediaQuery.maybeDisableAnimationsOf(context) != true;
@@ -379,6 +430,24 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
       _tab = i;
     });
     if (animate) _switch.forward(from: 0);
+  }
+
+  ShellNav? _nav;
+
+  /// '달력에서 보기': 쌓인 화면을 모두 닫고 달력 탭에서 그 공고의 마감일을 고른다.
+  void _showCalendarFor(String noticeId) {
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    _select(2, focusNoticeId: noticeId);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nav = ShellNavScope.maybeOf(context);
+    if (nav == _nav) return;
+    _nav?.detach(_showCalendarFor);
+    _nav = nav?..attach(showCalendarFor: _showCalendarFor, isRoot: () => mounted && (ModalRoute.of(context)?.isFirst ?? false));
   }
 
   @override
@@ -398,6 +467,7 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
 
   @override
   void dispose() {
+    _nav?.detach(_showCalendarFor);
     WidgetsBinding.instance.removeObserver(this);
     _notificationTaps?.cancel();
     _midnight?.cancel();
@@ -537,6 +607,9 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
                   // 샘플·개발 토큰 모드에서는 자동으로 띄우지 않는다.
                   onSetupProfile: widget.onSignOut == null ? null : _setupProfile,
                   onShowAll: () => _select(1),
+                  onShowSaved: () => _select(3),
+                  share: widget.share,
+                  onShareDone: () => _savedKey.currentState?.reload(),
                 ),
               ),
               _page(
@@ -555,6 +628,7 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
                   repository: widget.repository,
                   openUrl: widget.openUrl,
                   today: widget.today,
+                  active: _tab == 2,
                 ),
               ),
               _page(

@@ -4,15 +4,21 @@ import '../data/application_case.dart';
 import '../data/cached_repository.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
+import '../data/shared_notices.dart';
+import '../share/clipboard_suggest.dart';
+import '../share/share_prepare.dart';
+import '../share/share_services.dart';
 import 'briefing_data.dart';
 import 'briefing_screen.dart';
 import 'common.dart';
 import 'components.dart';
 import 'format.dart';
 import 'home_sections.dart';
+import 'home_widgets.dart';
 import 'icons.dart';
-import 'notices_screen.dart';
 import 'report_screen.dart';
+import 'share_flow.dart';
+import 'shell_nav.dart';
 import 'skeleton.dart';
 import 'theme.dart';
 
@@ -50,6 +56,9 @@ class HomeScreen extends StatefulWidget {
     this.onOpenProfile,
     this.onSetupProfile,
     this.onShowAll,
+    this.onShowSaved,
+    this.share,
+    this.onShareDone,
   });
 
   final NoticeRepository repository;
@@ -66,11 +75,20 @@ class HomeScreen extends StatefulWidget {
   /// '마감이 먼 맞춤 공고' 전체 보기 (공고 탭)
   final VoidCallback? onShowAll;
 
+  /// '저장함에서 모두 보기' (저장함 탭)
+  final VoidCallback? onShowSaved;
+
+  /// 카톡 공고 넘기기 도구(D-058). 없거나 저장소가 지원하지 않으면(샘플 자료) 진입 카드가 없다.
+  final ShareServices? share;
+
+  /// 넘기기 화면을 모두 닫은 뒤 불린다(저장함이 넘긴 공고를 다시 받는다)
+  final VoidCallback? onShareDone;
+
   @override
   State<HomeScreen> createState() => HomeScreenState();
 }
 
-class HomeScreenState extends State<HomeScreen> {
+class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   HomeData? _data;
   Object? _error;
   bool _briefingChecked = false;
@@ -79,15 +97,124 @@ class HomeScreenState extends State<HomeScreen> {
   bool _profileMissing = false;
   bool _setupChecked = false;
 
-  /// 이번 주 마감 카드를 펼쳤는지. 화면 상태로만 가진다(새로 고침·탭 이동에는 유지, 앱을 다시 켜면 접힘).
-  bool _weekExpanded = false;
-
   DateTime get _today => widget.today ?? DateTime.now();
+
+  /// 복사한 글 제안 (D-062). 앱을 열 때·다시 앞으로 올 때 한 번만 본다.
+  ClipSuggestion? _clip;
+  bool _clipBusy = false;
+  // iOS: 내용을 읽지 않은 제안을 닫으면 같은 글인지 알 수 없어, 앱을 다시 시작할 때까지 묻지 않는다
+  bool _unreadClosed = false;
+
+  /// 처음 안내 카드를 닫았는지(기기 기록). 읽기 전(null)에는 카드를 그리지 않아 깜빡이지 않는다.
+  bool? _guideDismissed;
+
+  bool get _canShare => widget.share != null && sharedApiOf(widget.repository) != null;
+
+  Future<void> _loadGuide() async {
+    final share = widget.share;
+    var dismissed = false;
+    if (share != null) {
+      try {
+        dismissed = await share.guide.dismissed();
+      } catch (_) {
+        // 읽지 못하면 안내를 보인다
+      }
+    }
+    if (mounted) setState(() => _guideDismissed = dismissed);
+  }
+
+  /// 안내 카드를 닫고 기기에 남긴다. [notify]면 다시 여는 길을 짧게 알린다(직접 닫은 경우만).
+  Future<void> _dismissGuide({bool notify = false}) async {
+    if (_guideDismissed == true) return;
+    setState(() => _guideDismissed = true);
+    if (notify) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(keepAll("복사한 글이 있을 때만 홈에 표시합니다. 오른쪽 위 공유 아이콘으로 언제든 열 수 있습니다."))),
+        );
+    }
+    try {
+      await widget.share?.guide.markDismissed();
+    } catch (_) {
+      // 기기 저장소를 못 쓰면 다음에 안내가 한 번 더 보일 수 있다
+    }
+  }
+
+  /// 넘기기 흐름이 끝난 뒤. 전송에 성공했을 때만 안내 카드를 닫은 것으로 본다.
+  void _afterShare(bool sent) {
+    if (sent && mounted) _dismissGuide();
+    widget.onShareDone?.call();
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     reload();
+    _loadGuide();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkClip());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _checkClip(delay: true);
+  }
+
+  Future<void> _checkClip({bool delay = false}) async {
+    if (!_canShare || _clipBusy || _clip != null || _unreadClosed) return;
+    _clipBusy = true;
+    try {
+      // 다시 앞으로 온 직후에는 창 포커스가 없어 클립보드를 못 읽을 수 있다
+      if (delay) await Future<void>.delayed(const Duration(milliseconds: 400));
+      final s = await widget.share!.suggester.check();
+      if (mounted && s != null) setState(() => _clip = s);
+    } finally {
+      _clipBusy = false;
+    }
+  }
+
+  Future<void> _closeClip() async {
+    final c = _clip;
+    if (c == null) return;
+    setState(() => _clip = null);
+    final hash = c.hash;
+    if (hash == null) {
+      _unreadClosed = true;
+      return;
+    }
+    await widget.share!.suggester.remember(hash);
+  }
+
+  Future<void> _loadClip() async {
+    final c = _clip;
+    if (c == null) return;
+    setState(() => _clip = null);
+    _clipBusy = true; // 확인 화면에서 돌아올 때 다시 읽지 않는다
+    try {
+      final suggester = widget.share!.suggester;
+      final text = await suggester.readFor(c);
+      if (text == null) return;
+      await suggester.remember(c.hash ?? clipHash(prepareShare(text).masked));
+      if (!mounted) return;
+      final sent = await runShareFlow(
+        context,
+        repository: widget.repository,
+        openUrl: widget.openUrl,
+        share: widget.share!,
+        initialPasteText: text,
+        today: widget.today,
+      );
+      _afterShare(sent);
+    } finally {
+      _clipBusy = false;
+    }
   }
 
   Future<HomeData> _load() async {
@@ -122,6 +249,8 @@ class HomeScreenState extends State<HomeScreen> {
   /// 당겨서 새로 고침: 탭끼리 나눠 쓰는 응답도 버리고 서버에서 다시 받는다.
   Future<void> refresh() {
     forgetCached(widget.repository);
+    _reasonAsked.clear(); // 실패했던 추천 이유 조회도 다시 시도한다
+    _names = null;
     return reload();
   }
 
@@ -265,6 +394,131 @@ class HomeScreenState extends State<HomeScreen> {
     reload();
   }
 
+  Future<void> _paste() async {
+    final sent = await runShareFlow(
+      context,
+      repository: widget.repository,
+      openUrl: widget.openUrl,
+      share: widget.share!,
+      today: widget.today,
+    );
+    _afterShare(sent);
+  }
+
+  Future<void> _pickImage() async {
+    final sent = await runShareImagePick(
+      context,
+      repository: widget.repository,
+      openUrl: widget.openUrl,
+      share: widget.share!,
+      today: widget.today,
+    );
+    _afterShare(sent);
+  }
+
+  /// 머리줄 '넘기기': 클립보드와 상관없이 늘 열 수 있는 진입(바텀시트).
+  Future<void> _openShareSheet() async {
+    final action = await showModalBottomSheet<VoidCallback>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheet) => ShareEntrySheet(
+        onPickImage: () => Navigator.of(sheet).pop(_pickImage),
+        onPaste: () => Navigator.of(sheet).pop(_paste),
+      ),
+    );
+    if (action != null && mounted) action();
+  }
+
+  // ── 커버 카드 추천 이유 (§6.2) ──
+  // 처음에는 homeReason, 홈이 그려진 뒤 공고 상세를 받아 실제로 맞은 프로필 정보로 바꾼다.
+  // 조회는 홈 불러오기를 기다리게 하지 않고, 실패·null·5초 넘김이면 처음 문구를 그대로 둔다(오류 표시·반복 시도 없음).
+  final _reasons = <String, String>{};
+  final _posters = <String, String>{};
+  final _sources = <String, String>{};
+  final _reasonAsked = <String>{};
+  Future<Map<String, Map<String, String>>>? _names;
+  final _saving = <String>{};
+
+  static String _reasonKey(NoticeSummary n) => '${n.noticeId}:${n.noticeVersion}';
+
+  Future<Map<String, Map<String, String>>> _loadNames() async => {
+    for (final d in const ['interests', 'roles', 'majors']) d: {for (final i in await widget.repository.dictionary(d)) i.id: i.name},
+  };
+
+  /// 공고 상세를 받아 추천 이유와 포스터 주소를 얻는다(커버 카드·썸네일 줄이 만들어진 뒤).
+  Future<void> _needReason(HomeRow r) async {
+    final data = _data;
+    if (data == null || !_reasonAsked.add(_reasonKey(r.notice))) return;
+    final key = _reasonKey(r.notice);
+    try {
+      final (text, poster, source) = await (() async {
+        final notice = await widget.repository.getNotice(r.id);
+        if (notice == null || notice.summary.noticeVersion != r.notice.noticeVersion) return (null, null, null);
+        String? reason;
+        if (data.list.personalized) {
+          try {
+            reason = detailedReason(r.recommendation, notice, data.profile, await (_names ??= _loadNames()));
+          } catch (_) {
+            _names = null; // 사전을 못 받았으면 이유만 처음 문구로 두고, 포스터는 쓴다
+          }
+        }
+        return (reason, notice.posterUrl, notice.sourceId);
+      })().timeout(const Duration(seconds: 5));
+      if (!mounted || (text == null && poster == null && source == null)) return;
+      // 그 사이 공고가 바뀌었거나 목록에서 사라졌으면 버린다
+      final now = _data;
+      if (now == null || !now.list.items.any((e) => _reasonKey(e.notice) == key)) return;
+      setState(() {
+        if (text != null) _reasons[key] = text;
+        if (poster != null) _posters[key] = poster;
+        if (source != null) _sources[key] = source;
+      });
+    } catch (_) {
+      _names = null; // 사전을 못 받았으면 다음 새로 고침에서 다시
+    }
+  }
+
+  Future<void> _openLink(String url) async {
+    final ok = await widget.openUrl(Uri.parse(url));
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('원문을 열지 못했습니다.')));
+    }
+  }
+
+  /// 커버 카드의 저장 버튼. 저장하면 그 공고는 '지금 할 일'로 옮겨 간다.
+  Future<void> _saveFromCover(HomeRow r) async {
+    if (!_saving.add(r.id)) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final shellNav = ShellNavScope.maybeOf(context);
+    try {
+      await widget.repository.saveNotice(r.id);
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: const Text('공고가 저장되었습니다.'),
+            persist: false,
+            action: r.notice.applicationDeadline != null && shellNav != null && shellNav.attached
+                ? SnackBarAction(
+                    label: '달력에서 보기',
+                    onPressed: () {
+                      messenger.hideCurrentSnackBar();
+                      shellNav.showCalendarFor(r.id);
+                    },
+                  )
+                : null,
+          ),
+        );
+      await reload();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(errorMessage(e))));
+    } finally {
+      _saving.remove(r.id);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _data;
@@ -287,105 +541,154 @@ class HomeScreenState extends State<HomeScreen> {
     final c = context.gw;
     final caption = captionStyle(context);
     final list = data.list;
+    final personalized = list.personalized;
     final store = ApplicationCaseScope.maybeOf(context);
-    final built = buildHomeSections(
+    final home = buildHomeSections(
       list,
       data.saved,
       _today,
       picks: data.picks,
       majorId: data.profile?.majorId,
       cases: _caseMap(store),
-      emphasizedEarlier: store == null ? null : (id) => store.emphasizedEarlier(id, _today),
     );
-    // 말풍선 건수에 들어간 지원 건은 오늘 강조한 것으로 기록한다(하루 1번)
-    final counted = built.nudge?.caseIds ?? const <String>{};
-    if (store != null && counted.any((id) => !store.emphasizedOn(id, _today))) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => store.markEmphasized(counted, _today));
-    }
-    // 펼친 동안은 아래 구역에서 마감 카드와 겹치는 줄·마감 변경 카드를 숨긴다. 말풍선 건수는 그대로.
-    final more = built.moreCount;
-    final home = _weekExpanded ? built.expanded() : built;
+    final briefing = _briefing(data);
 
-    Widget line(HomeRow r, {required bool dated}) => _HomeLine(
-      row: r,
-      category: data.categories[r.notice.category] ?? r.notice.category,
+    Widget pad(Widget w) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: w);
+    Widget thumbs(List<HomeRow> rows) => pad(
+      HomeThumbCard(
+        children: [
+          for (final r in rows)
+            HomeThumbRow(
+              row: r,
+              categories: data.categories,
+              today: _today,
+              personalized: personalized,
+              poster: _posters[_reasonKey(r.notice)],
+              onNeedDetail: _needReason,
+              onTap: () => _openNotice(r.notice, r.recommendation),
+            ),
+        ],
+      ),
+    );
+    Widget strip(List<HomeRow> rows, {VoidCallback? onMore}) => CoverStrip(
+      rows: rows,
       today: _today,
-      personalized: list.personalized,
-      dated: dated,
-      onTap: () => _openNotice(r.notice, r.recommendation),
+      categories: data.categories,
+      personalized: personalized,
+      reasonOf: (r) => _reasons[_reasonKey(r.notice)],
+      posterOf: (r) => _posters[_reasonKey(r.notice)],
+      sourceOf: (r) => _sources[_reasonKey(r.notice)],
+      onNeedReason: _needReason,
+      onOpen: (r) => _openNotice(r.notice, r.recommendation),
+      onSave: _saveFromCover,
+      onMore: onMore,
     );
-
-    Widget rows(List<Widget> children) => GwCard(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
-    );
-
-    final deadlineTrailing = Text(home.isNext ? '앞으로 2주' : '앞으로 7일', style: caption);
-    final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
+    // 구역: 위 구역과 24 간격, 제목과 내용 사이 10
+    final weekTitle = personalized ? '이번 주 맞춤 기회' : '곧 마감되는 공고';
+    final sections = <List<Widget>>[
+      if (home.nowFirst != null && store != null)
+        [
+          pad(
+            NowCard(
+              row: home.nowFirst!,
+              others: home.now.skip(1).toList(),
+              today: _today,
+              categories: data.categories,
+              personalized: personalized,
+              onOpen: (r) => _openNotice(r.notice, r.recommendation),
+              onOpenLink: _openLink,
+              posterOf: (r) => _posters[_reasonKey(r.notice)],
+              onNeedDetail: _needReason,
+              onShowSaved: widget.onShowSaved,
+            ),
+          ),
+        ],
+      if (home.week.isNotEmpty)
+        [
+          pad(
+            SectionTitle(
+              weekTitle,
+              count: home.week.length,
+              trailing: widget.onShowAll == null
+                  ? Text('앞으로 7일 · ${home.week.length}건', style: caption)
+                  : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
+            ),
+          ),
+          const SizedBox(height: 10),
+          strip(home.weekShown, onMore: home.weekHasMore ? widget.onShowAll : null),
+        ]
+      else if (home.next != null)
+        [
+          pad(SectionTitle('다음 마감', trailing: Text('앞으로 2주', style: caption))),
+          const SizedBox(height: 10),
+          strip([home.next!]),
+        ]
+      else
+        [
+          pad(SectionTitle(weekTitle, trailing: Text('앞으로 2주', style: caption))),
+          const SizedBox(height: 10),
+          pad(
+            GwCard(
+              child: Text(
+                keepAll(personalized ? '맞춤 공고 중 앞으로 2주 안에 마감되는 공고가 없습니다.' : '앞으로 2주 안에 마감되는 공고가 없습니다.'),
+                style: TextStyle(fontSize: 15, color: c.sub),
+              ),
+            ),
+          ),
+        ],
+      if (home.fresh.isNotEmpty)
+        [
+          pad(SectionTitle('새 맞춤 공고', trailing: Text('최근 3일', style: caption))),
+          const SizedBox(height: 10),
+          thumbs(home.fresh),
+        ],
+      if (home.later.isNotEmpty)
+        [
+          pad(
+            SectionTitle(
+              '마감이 먼 맞춤 공고',
+              trailing: widget.onShowAll == null ? null : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
+            ),
+          ),
+          const SizedBox(height: 10),
+          thumbs(home.later),
+        ],
+    ];
 
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+      padding: const EdgeInsets.fromLTRB(0, 8, 0, 32),
       children: [
-        _Header(profile: data.profile, majors: data.majors, today: _today, onOpenProfile: widget.onOpenProfile),
-        const SizedBox(height: 16),
-        if (!list.personalized) ...[_ProfilePrompt(onOpenProfile: widget.onOpenProfile), const SizedBox(height: 12)],
-        // 학교를 고르지 않으면 서버가 교외 공고만 준다 (rank-0.8, D-043)
-        if (data.profile?.universityId == null) ...[const SchoolHint(), const SizedBox(height: 12)],
-        if (home.nudge case final nudge?) ...[
-          _Nudge(nudge: nudge, onOpen: () => _openBriefing(_briefing(data))),
-          const SizedBox(height: 28),
-        ],
-        SectionTitle(home.isNext ? '다음 마감' : (list.personalized ? '이번 주 마감' : '곧 마감되는 공고'), trailing: deadlineTrailing),
-        const SizedBox(height: 12),
-        GwCard(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          // 펼치고 접을 때 카드 높이가 부드럽게 바뀐다(ui-style §4 '목록 높이 변화'). 애니메이션 줄이기면 바로.
-          child: AnimatedSize(
-            duration: still ? Duration.zero : const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (home.deadlines.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: Text(
-                      keepAll(list.personalized ? '맞춤 공고 중 앞으로 2주 안에 마감되는 공고가 없습니다.' : '앞으로 2주 안에 마감되는 공고가 없습니다.'),
-                      style: TextStyle(fontSize: 15, color: c.sub),
-                    ),
-                  ),
-                for (final r in home.deadlines) line(r, dated: true),
-                if (more > 0)
-                  _MoreToggle(
-                    expanded: _weekExpanded,
-                    more: more,
-                    onTap: () => setState(() => _weekExpanded = !_weekExpanded),
-                  ),
-              ],
-            ),
+        pad(
+          _Header(
+            profile: data.profile,
+            majors: data.majors,
+            onOpenProfile: widget.onOpenProfile,
+            onShare: _canShare ? _openShareSheet : null,
           ),
         ),
-        if (home.fresh.isNotEmpty) ...[
-          const SizedBox(height: 28),
-          SectionTitle('새 공고', trailing: Text('최근 3일', style: caption)),
-          const SizedBox(height: 12),
-          rows([for (final r in home.fresh) line(r, dated: false)]),
-        ],
-        if (home.later.isNotEmpty) ...[
-          const SizedBox(height: 28),
-          SectionTitle(
-            '마감이 먼 맞춤 공고',
-            trailing: widget.onShowAll == null ? null : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
+        const SizedBox(height: 16),
+        // 처음에는 안내 카드(+복사한 글 제안), 닫은 뒤에는 복사한 글이 있을 때만 제안 카드
+        if (_canShare && (_guideDismissed == false || (_guideDismissed == true && _clip != null))) ...[
+          pad(
+            ShareEntryCard(
+              onPaste: _paste,
+              onPickImage: _pickImage,
+              clipPreview: _clip == null ? null : (_clip!.firstLine ?? '복사한 글이 있습니다'),
+              onLoadClip: _loadClip,
+              onCloseClip: _closeClip,
+              onCloseGuide: _guideDismissed == false ? () => _dismissGuide(notify: true) : null,
+              suggestOnly: _guideDismissed == true,
+            ),
           ),
           const SizedBox(height: 12),
-          rows([for (final r in home.later) line(r, dated: false)]),
         ],
-        for (final (i, s) in home.changed.indexed) ...[
-          SizedBox(height: i == 0 ? 28 : 8),
-          _ChangedCard(entry: s, onTap: () => _openNotice(s.notice, null)),
-        ],
+        if (!personalized) ...[pad(_ProfilePrompt(onOpenProfile: widget.onOpenProfile)), const SizedBox(height: 12)],
+        // 학교를 고르지 않으면 서버가 교외 공고만 준다 (rank-0.8, D-043)
+        if (data.profile?.universityId == null) ...[pad(const SchoolHint()), const SizedBox(height: 12)],
+        // 브리핑 한 줄: 오늘 마감(전체 현황)과 새 소식(새로 안내할 것)
+        pad(HomeBriefCapsule(nudge: home.nudge, onOpen: briefing.isEmpty ? null : () => _openBriefing(briefing))),
+        for (final s in sections) ...[const SizedBox(height: 24), ...s],
       ],
     );
   }
@@ -417,52 +720,17 @@ class _ShowAll extends StatelessWidget {
   }
 }
 
-/// 이번 주 마감 카드 맨 아래 펼침 줄: 'N건 더 보기 ∨' / '접기 ∧'. 리포트 체크리스트의 '○개 더 보기'와 같은 모양.
-/// 공고 줄(오른쪽 화살표, 리포트 열기)과 달리 가운데 맞춘 글자와 아래·위 화살표로 '그 자리에서 펼침'을 보인다.
-class _MoreToggle extends StatelessWidget {
-  const _MoreToggle({required this.expanded, required this.more, required this.onTap});
-
-  final bool expanded;
-  final int more;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.gw;
-    return Semantics(
-      button: true,
-      expanded: expanded,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Flexible(
-                child: Text(
-                  expanded ? '접기' : '$more건 더 보기',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub),
-                ),
-              ),
-              Icon(expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: c.sub),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _Header extends StatelessWidget {
-  const _Header({required this.profile, required this.majors, required this.today, this.onOpenProfile});
+  const _Header({required this.profile, required this.majors, this.onOpenProfile, this.onShare});
 
   final UserProfile? profile;
   final Map<String, String> majors;
-  final DateTime today;
   final VoidCallback? onOpenProfile;
+
+  /// 카톡 공고 넘기기 진입(바텀시트). 없으면 버튼도 없다.
+  final VoidCallback? onShare;
+
+  static const _whoStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
 
   @override
   Widget build(BuildContext context) {
@@ -474,30 +742,68 @@ class _Header extends StatelessWidget {
       if (p?.enrollmentStatus == 'graduated') '졸업' else if (p?.grade case final g?) '$g학년',
     ].where((s) => s.isNotEmpty).join(' ');
     return Row(
-      children: [
-        const GwBadge(),
-        const SizedBox(width: 8),
-        Text(
-          shortDay(today),
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.muted),
+          children: [
+            const GwBadge(),
+            const SizedBox(width: 10),
+            // 날짜는 뺐다(11/30 팀장: 머리줄 요소가 많아 첫인상이 빡빡함). 학과·학년만 로고 옆에
+            Expanded(
+              child: Text(
+                who,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _whoStyle.copyWith(color: c.sub),
+              ),
+            ),
+            // 카톡 공고 넘기기: 아이콘만(2026-11-29 팀장). 접근성 라벨은 tooltip
+            if (onShare != null)
+              IconButton(
+                key: const ValueKey('home-share'),
+                tooltip: '카톡 공고 넘기기',
+                onPressed: onShare,
+                icon: Icon(Icons.ios_share_rounded, size: 22, color: c.sub),
+              ),
+            if (onOpenProfile != null)
+              IconButton(
+                tooltip: '내 정보',
+                onPressed: onOpenProfile,
+                icon: GwIcon(GwGlyph.profile, color: c.ink),
+              ),
+          ],
+        );
+  }
+}
+
+/// 홈 머리줄 '넘기기'를 누르면 열리는 바텀시트: 제목, 안내 한 줄, [캡처 고르기] [붙여넣기].
+class ShareEntrySheet extends StatelessWidget {
+  const ShareEntrySheet({super.key, required this.onPickImage, required this.onPaste});
+
+  final VoidCallback onPickImage;
+  final VoidCallback onPaste;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                '카톡 공고 넘기기',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.6, color: c.ink),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(keepAll(shareEntryGuide), style: captionStyle(context)),
+            const SizedBox(height: 16),
+            ShareEntryButtons(keyPrefix: 'sheet', onPickImage: onPickImage, onPaste: onPaste),
+          ],
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            who,
-            textAlign: TextAlign.end,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub),
-          ),
-        ),
-        if (onOpenProfile != null)
-          IconButton(
-            tooltip: '내 정보',
-            onPressed: onOpenProfile,
-            icon: GwIcon(GwGlyph.profile, color: c.ink),
-          ),
-      ],
+      ),
     );
   }
 }
@@ -531,359 +837,3 @@ class _ProfilePrompt extends StatelessWidget {
   }
 }
 
-/// 오늘의 귀띔 말풍선 (D-050): `hero` 면 한 줄에 달라진 것의 건수만. '오늘 마감 2건 · 새 공고 1건 >'.
-/// 공고 제목·라임·버튼·움직임은 두지 않는다. 누르면 브리핑이 도착 장면 없이 열린다.
-class _Nudge extends StatelessWidget {
-  const _Nudge({required this.nudge, required this.onOpen});
-
-  final HomeNudge nudge;
-  final VoidCallback onOpen;
-
-  static const _noBreak = '\u00A0';
-
-  /// 안내 말풍선(`TipBubble`)과 같은 모양. 꼬리는 왼쪽 아래.
-  static const _radius = BorderRadius.only(
-    topLeft: Radius.circular(22),
-    topRight: Radius.circular(22),
-    bottomRight: Radius.circular(22),
-    bottomLeft: Radius.circular(6),
-  );
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.gw;
-    final parts = [
-      if (nudge.dueToday > 0) (name: '오늘 마감', count: nudge.dueToday, color: c.heroUrgent),
-      if (nudge.startToday > 0) (name: '신청 시작', count: nudge.startToday, color: c.loginInk),
-      if (nudge.changed > 0) (name: '마감 변경', count: nudge.changed, color: c.loginInk),
-      if (nudge.fresh > 0) (name: '새 공고', count: nudge.fresh, color: c.loginInk),
-    ];
-    return Semantics(
-      label: ['오늘의 귀띔', for (final p in parts) '${p.name} ${p.count}건', '브리핑 열기'].join(', '),
-      button: true,
-      onTap: onOpen,
-      excludeSemantics: true,
-      child: Material(
-        color: c.hero,
-        borderRadius: _radius,
-        child: InkWell(
-          borderRadius: _radius,
-          onTap: onOpen,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          for (final (i, p) in parts.indexed) ...[
-                            // '오늘 마감 2건'은 한 덩어리로: 이름과 건수 사이는 줄바꿈 없는 공백이라 덩어리 앞에서만 줄이 바뀐다.
-                            TextSpan(text: '${keepTogether(p.name)}$_noBreak'),
-                            TextSpan(
-                              text: keepTogether('${p.count}건'),
-                              style: TextStyle(fontWeight: FontWeight.w700, color: p.color),
-                            ),
-                            // 가운뎃점은 앞 덩어리 뒤에 붙인다: 줄이 바뀌어도 다음 줄 맨 앞에 오지 않는다.
-                            if (i < parts.length - 1) const TextSpan(text: '$_noBreak· '),
-                          ],
-                        ],
-                      ),
-                      style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w600, color: c.loginInk),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Icon(Icons.chevron_right_rounded, size: 20, color: c.loginSub),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 홈 목록 줄 (D-050). 누르면 공고 리포트가 열린다.
-/// [dated]면 마감 줄(이번 주 마감·다음 마감): 왼쪽 날짜 블록, 제목 위 표시, 메타 'D-N · 분류 · 변경 문구 또는 추천 이유'.
-/// 아니면 아이콘 줄(새 공고·마감이 먼 맞춤 공고): 왼쪽 분류 아이콘, 메타 '마감 표기 · 변경 문구 또는 추천 이유'.
-class _HomeLine extends StatelessWidget {
-  const _HomeLine({
-    required this.row,
-    required this.category,
-    required this.today,
-    required this.personalized,
-    required this.dated,
-    required this.onTap,
-  });
-
-  final HomeRow row;
-  final String category;
-  final DateTime today;
-  final bool personalized;
-  final bool dated;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.gw;
-    final n = row.notice;
-    // 조건 상태 원. 최신 모드(비교할 프로필 없음)와 추천 정보가 없는 저장 공고에는 두지 않는다.
-    final status = personalized ? row.recommendation?.eligibilityStatus : null;
-    final marks = [
-      if (dated) ...[
-        if (row.majorPick) const MajorPickLabel(),
-        if (row.view?.stateLabel case final label?)
-          Pill(label, tone: row.view!.ended ? PillTone.neutral : PillTone.chip)
-        else if (row.saved != null)
-          const Pill('저장한 공고', tone: PillTone.neutral),
-        if (row.fresh) const Pill('새 공고', tone: PillTone.neutral),
-      ],
-      // 추천 이유는 메타 끝의 작은 글자 대신 제목 위 칩으로 (2026-11-25 실기기 확인 후 팀장 요청)
-      if (_reason case final reason when reason.isNotEmpty) _ReasonChip(reason),
-    ];
-    // 줄 전체가 리포트를 여는 버튼이다. 오른쪽 끝 화살표로 누를 곳을 보이고, 화살표는 화면 읽기에서 뺀다.
-    return Semantics(
-      button: true,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            children: [
-              dated ? _dateBlock(c, n) : _categoryIcon(c, n),
-              const SizedBox(width: 12),
-              // 위에서부터 표시(이유 칩 포함) → 제목 → 메타. 상태 원은 오른쪽 끝 화살표 옆에 세로 가운데로 둔다.
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (marks.isNotEmpty) ...[
-                      Wrap(spacing: 6, runSpacing: 4, children: marks),
-                      const SizedBox(height: 6),
-                    ],
-                    Text(
-                      keepTitle(n.title),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.body, height: 1.4),
-                    ),
-                    const SizedBox(height: 2),
-                    Text.rich(
-                      TextSpan(children: dated ? _datedMeta(c, n) : _iconMeta(c, n)),
-                      style: TextStyle(fontSize: 13, color: c.muted),
-                    ),
-                  ],
-                ),
-              ),
-              if (status != null) ...[const SizedBox(width: 8), EligibilityDot(status)],
-              const SizedBox(width: 4),
-              ExcludeSemantics(child: Icon(Icons.chevron_right_rounded, size: 20, color: c.faint)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 날짜 블록 (D-049): 큰 날짜와 요일(2주 안이라 월은 두지 않는다). 7일 안이면 빨강.
-  /// 줄 글자에 D-day가 있어 화면 읽기에서는 뺀다.
-  Widget _dateBlock(GwColors c, NoticeSummary n) {
-    final day = n.applicationDeadline!.day;
-    final urgent = daysLeft(n, today)! <= urgentDays;
-    return ExcludeSemantics(
-      child: Container(
-        width: 44,
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        decoration: BoxDecoration(color: urgent ? c.urgentSoft : c.neutral, borderRadius: BorderRadius.circular(12)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              '${day.day}',
-              style: TextStyle(
-                fontSize: 19,
-                height: 1.2,
-                fontWeight: FontWeight.w700,
-                color: urgent ? c.urgent : c.ink,
-              ),
-            ),
-            Text(
-              weekdayName(day),
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.3,
-                fontWeight: FontWeight.w600,
-                color: urgent ? c.urgent : c.muted,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 분류 아이콘(가이드 §3). 알림톡 공고는 공고 카드와 같은 말풍선 아이콘.
-  Widget _categoryIcon(GwColors c, NoticeSummary n) => SizedBox(
-    width: 44,
-    child: Center(
-      child: n.isKakao
-          ? GwIcon(GwGlyph.today, size: 26, color: c.muted, semanticLabel: '카카오톡 알림톡')
-          : Icon(categoryIcon(n.category), size: 26, color: c.category(n.category), semanticLabel: category),
-    ),
-  );
-
-  String get _reason => homeReason(row.recommendation, personalized: personalized);
-
-  /// 메타의 라벨 앞 가운뎃점. 가운뎃점을 라벨에 붙여 줄이 바뀌면 가운뎃점 앞에서 바뀐다(줄 끝에 홀로 남지 않음).
-  static String _then(String label) => ' ·\u00A0${keepTogether(label)}';
-
-  /// 메타 마지막: 저장 후 마감 변경 문구, 아니면 지원 건의 다음 할 일(마감 줄·아이콘 줄 공통). 추천 이유는 제목 위 칩.
-  List<InlineSpan> _last(GwColors c) {
-    if (row.deadlineChanged) {
-      return [
-        TextSpan(
-          text: _then(deadlineChangeText(row.saved!)),
-          style: TextStyle(fontWeight: FontWeight.w600, color: c.sub),
-        ),
-      ];
-    }
-    // 지원 건이면 다음 할 일 (D-052)
-    if (row.view?.next case final next?) {
-      return [
-        TextSpan(
-          text: _then(next.text),
-          style: TextStyle(fontWeight: FontWeight.w500, color: c.accent),
-        ),
-      ];
-    }
-    return const [];
-  }
-
-  /// 'D-3 · 17:00 마감 · 공모전 · 관심 분야'. 마지막은 저장 후 마감 변경 문구가 이유보다 앞선다.
-  /// 큰 글자에서 줄이 넘어가도 '마감 3일 연/장'처럼 라벨 중간에서 끊기지 않게 한다.
-  List<InlineSpan> _datedMeta(GwColors c, NoticeSummary n) {
-    final deadline = n.applicationDeadline!;
-    final left = daysLeft(n, today)!;
-    return [
-      TextSpan(
-        // 지원 건이면 남은 날은 모든 화면과 같은 문구 (D-052)
-        text: row.view != null
-            ? keepAll(row.view!.remaining)
-            : keepTogether(left == 0 ? '오늘 마감' : 'D-$left') + (deadline.hasTime ? _then('${deadline.time} 마감') : ''),
-        style: TextStyle(fontWeight: FontWeight.w600, color: left <= urgentDays ? c.urgent : c.sub),
-      ),
-      TextSpan(text: _then(category)),
-      ..._last(c),
-    ];
-  }
-
-  /// 공고 카드 첫 줄과 같은 마감 표기('12월 20일 마감 · D-27', 마감일이 없으면 '마감일 없음' 또는 원문 설명)
-  /// · 변경 문구 또는 추천 이유(마감 줄과 같은 규칙).
-  List<InlineSpan> _iconMeta(GwColors c, NoticeSummary n) {
-    final deadline = n.applicationDeadline;
-    final left = daysLeft(n, today);
-    final soon = left != null && left <= urgentDays;
-    if (row.view != null) {
-      return [
-        TextSpan(
-          text: keepAll(row.view!.remaining),
-          style: TextStyle(fontWeight: FontWeight.w600, color: soon ? c.urgent : c.sub),
-        ),
-        ..._last(c),
-      ];
-    }
-    return [
-      if (deadline != null) ...[
-        TextSpan(
-          text: '${deadline.day.month}월 ${deadline.day.day}일${deadline.hasTime ? ' ${deadline.time}' : ''} 마감',
-          style: TextStyle(fontWeight: FontWeight.w600, color: soon ? c.urgent : c.sub),
-        ),
-        if (left != null) TextSpan(text: _then(left == 0 ? '오늘' : 'D-$left')),
-      ] else
-        TextSpan(text: keepAll(n.deadlineNote ?? '마감일 없음')),
-      ..._last(c),
-    ];
-  }
-}
-
-/// 홈 줄 제목 위 추천 이유 칩: 별 아이콘 + '관심 분야'·'관심·전공'. 리포트 결론 카드의 '추천' 줄과 같은 별 아이콘.
-/// 지원 건 상태 칩(네이비 글자)과 구분되게 글자는 accent.
-class _ReasonChip extends StatelessWidget {
-  const _ReasonChip(this.reason);
-
-  final String reason;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.gw;
-    return Container(
-      height: 26,
-      padding: const EdgeInsets.only(left: 8, right: 10),
-      decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(13)),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ExcludeSemantics(
-            child: Icon(Icons.star_rounded, size: MediaQuery.textScalerOf(context).scale(14), color: c.accent),
-          ),
-          const SizedBox(width: 4),
-          Text(
-            reason,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.accent),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ChangedCard extends StatelessWidget {
-  const _ChangedCard({required this.entry, required this.onTap});
-
-  final SavedEntry entry;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final now = entry.notice.applicationDeadline;
-    final c = context.gw;
-    return Material(
-      color: c.chip,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Icon(Icons.alarm_rounded, color: c.urgent),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '저장한 공고의 ${deadlineChangeText(entry)}',
-                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.body),
-                    ),
-                    Text(
-                      keepTitle('${entry.notice.title}${now == null ? '' : ' · 이제 ${shortDate(now)}까지'}'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, color: c.sub),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}

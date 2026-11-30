@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 
 from backend.collectors.common import content_hash
+from backend.sources import source_config
 
 from .parser import parse_detail, parse_list
 
@@ -164,7 +165,7 @@ def to_raw_notice(board: Board, data_idx: str, url: str, row, detail, collected_
         "source_fields": {
             "posted_date": posted,
             "author_department": detail.author or row.author or None,
-            **({"poster_url": detail.poster_url} if detail.poster_url else {}),
+            **({"poster_url": detail.poster_url} if detail.poster_url and source_config(board.source_id).poster else {}),
             "board_menu_idx": board.menu_idx,
             "bbs_mst_idx": row.bbs_mst_idx,
             "body_image_count": detail.body_image_count,

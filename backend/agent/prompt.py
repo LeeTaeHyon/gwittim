@@ -263,6 +263,7 @@ def split_long_lines(report: dict) -> tuple[dict, int]:
 # ---------- 근거 맞추기 (역량·할 일) ----------
 
 SKILLS_UNKNOWN = "제공된 공고 정보에서 요구 역량을 확인하기 어렵습니다."
+FIT_UNKNOWN = "확인 필요: 공고 자료만으로는 해 본 것과 이어지는 점을 확인하기 어렵습니다."
 TODO_NONE = "이번 모집은 지원 전에 할 일이 없습니다."
 PREFERRED_NOTE = "우대 사항"  # unresolved_condition.note (backend.analysis.rules.PREFERRED_NOTE와 같은 값)
 NO_LIMIT_NOTE = "항목 제한 없음"  # 한 항목에만 제한이 없다는 문구. 확인할 조건이 아니다 (rules.NO_LIMIT_NOTE와 같은 값, D-056)
@@ -300,14 +301,92 @@ def _best_evidence(line: str, evidence: list[dict], preferred: bool = False) -> 
     return best if score >= SKILL_MATCH else None
 
 
-def ground_report(report: dict, notice: dict, status: str, today: date) -> tuple[dict, dict]:
-    """받은 리포트의 역량·할 일을 공고 자료에 맞춘다. (리포트, 바꾼 내용 {'skills_dropped': n, 'todo': 사유}).
+_QUOTE = re.compile(r"['‘’]([^'‘’]+)['‘’]")
+
+
+def ground_fit_links(report: dict, notice: dict, payload: dict) -> tuple[dict, int]:
+    """'fit' 줄 중 작은따옴표 인용('…')이 있는 줄을 근거로 걸러 낸다. (리포트, 뺀 줄 수). 경험·우대 조건 잇기(report-reminder-spec §3.2).
+
+    남기는 조건: 인용이 이 공고의 '우대 사항' 원문에 있고(공백·기호를 뺀 뒤 문자열로),
+    줄에 학생이 이번에 고른 '해 본 것' 이름이 있어야 한다. 아니면 그 줄을 뺀다. 인용이 없는 줄은 건드리지 않는다.
+    줄이 모두 빠지면 칸이 비므로 원문 확인이 필요하다는 고정 문장을 둔다.
+    """
+    text = report.get("fit")
+    if not isinstance(text, str):
+        return report, 0
+    unresolved = (notice.get("eligibility") or {}).get("unresolved_conditions") or []
+    preferred = [_NOT_TEXT.sub("", u.get("evidence") or "") for u in unresolved if u.get("note") == PREFERRED_NOTE]
+    chips = [_NOT_TEXT.sub("", EXPERIENCE_CHIPS[c]) for c in (payload or {}).get("experience") or [] if c in EXPERIENCE_CHIPS]
+    kept, dropped = [], 0
+    for line in text.split(BR):
+        quotes = _QUOTE.findall(line) if "우대" in line else []  # 우대 연결 줄만 검사. 다른 인용은 건드리지 않음
+        if quotes:
+            flat = _NOT_TEXT.sub("", line)
+            cited = [_NOT_TEXT.sub("", q) for q in quotes]
+            grounded = all(q and any(q in ev for ev in preferred) for q in cited)
+            if not (grounded and any(chip and chip in flat for chip in chips)):
+                dropped += 1
+                continue
+        kept.append(line)
+    if not dropped:
+        return report, 0
+    out = dict(report)
+    out["fit"] = BR.join(kept) if any(k.strip() for k in kept) else FIT_UNKNOWN
+    return out, dropped
+
+
+# '맞음:'인데 단정하지 않고 끝나는 줄. 예: "~이어지는지 확인할 수 있습니다", "~일 수 있습니다"
+_FIT_HEDGE = re.compile(r"지\s*(?:확인|살펴|알아)|확인할\s*수\s*있|알\s*수\s*없|확인이\s*필요")
+# '~일 수 있습니다'는 어절 단위로 본다. '경험일'(이다)은 추측이지만 '줄일'·'높일'(동사 '-이다')은 단정이다.
+# 어절 전체가 목록과 같아야 동사로 본다('홍보일'은 '보일'이 아님)
+_IL_WORD = re.compile(r"(\S*일)\s*수\s*있")
+_VERB_IL = frozenset(("줄일", "늘일", "높일", "보일", "쓰일", "모일", "쌓일", "붙일", "들일", "기울일", "움직일", "녹일"))
+
+
+def _is_hedged(line: str) -> bool:
+    """결론(마지막 쉼표 뒤 절)이 추측으로 끝나는지. 앞 절의 '확인이 필요하지만,' 같은 단서는 보지 않는다."""
+    tail = re.split(r"[,，]", line)[-1]
+    return bool(_FIT_HEDGE.search(tail)) or any(w not in _VERB_IL for w in _IL_WORD.findall(tail))
+
+
+FIT_MET, FIT_CHECK = "맞음:", "확인 필요:"
+
+
+def relabel_hedged_fit(report: dict) -> tuple[dict, int]:
+    """'fit'에서 '맞음:'으로 시작하지만 단정하지 않는 줄을 '확인 필요:'로 바꾼다. (리포트, 바꾼 줄 수)."""
+    text = report.get("fit")
+    if not isinstance(text, str):
+        return report, 0
+    lines, n = [], 0
+    for line in text.split(BR):
+        s = line.lstrip()
+        if s.startswith(FIT_MET) and _is_hedged(s):
+            line, n = FIT_CHECK + s[len(FIT_MET):], n + 1
+        lines.append(line)
+    if not n:
+        return report, 0
+    return {**report, "fit": BR.join(lines)}, n
+
+
+def ground_report(report: dict, notice: dict, status: str, today: date, payload: dict | None = None) -> tuple[dict, dict]:
+    """받은 리포트의 역량·할 일을 공고 자료에 맞춘다. (리포트, 바꾼 내용 {'skills_dropped': n, 'todo': 사유, 'fit_link_dropped': n, 'fit_hedge_relabeled': n}).
+
+    - 단정 확인: '맞음:'인데 '~인지 확인할 수 있습니다'처럼 끝나는 줄은 '확인 필요:'로 바꾼다(relabel_hedged_fit).
+
+    - 경험 잇기: payload(학생이 고른 칩)를 주면 'fit'의 따옴표 인용 줄을 ground_fit_links로 거른다.
 
     - 역량: 공고의 '원문에서 확인할 조건' 원문에 근거가 있는 줄만 남긴다. '(우대)'는 모델 표시가 아니라 원문 구분으로 붙인다.
       남는 줄이 없으면 '확인하기 어렵습니다' 문장.
     - 할 일: 마감이 지났으면 고정 문장. 미충족이면 지원서·근거 없는 일정 줄을 빼고, 남는 줄이 없으면 고정 문장.
     """
     out, changes = dict(report), {}
+    out, hedged = relabel_hedged_fit(out)
+    if hedged:
+        changes["fit_hedge_relabeled"] = hedged
+    if payload is not None:
+        out, fit_dropped = ground_fit_links(out, notice, payload)
+        if fit_dropped:
+            changes["fit_link_dropped"] = fit_dropped
     evidence = (notice.get("eligibility") or {}).get("unresolved_conditions") or []
 
     skills = [ln.strip() for ln in str(report.get("skills", "")).split(BR) if ln.strip()]

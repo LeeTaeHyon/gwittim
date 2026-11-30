@@ -54,7 +54,7 @@ void main() {
       ]);
     });
 
-    test('마감 2일 전 09:00 할 일 남음, 마감 당일 09:00 시각 있음·미상', () {
+    test('마감 2일 전 09:00 할 일 남음, 마감 당일 09:00 시각 있음·없음', () {
       final timed = summaryOf('a', title: 'A', deadline: seoul('2026-12-05', '18:00'));
       final plan = planReminders([input(timed, todo: 2)], now);
       expect(plan.map((p) => (p.at, p.body)), [
@@ -63,7 +63,7 @@ void main() {
       ]);
       final dateOnlyN = summaryOf('b', title: 'B', deadline: dateOnly('2026-12-05'));
       final p2 = planReminders([input(dateOnlyN)], now);
-      expect(p2.map((p) => p.body), ['마감 2일 전', '오늘 마감 · 시각 미상']); // 시각을 지어내지 않음
+      expect(p2.map((p) => p.body), ['마감 2일 전', '오늘 마감']); // 시각을 지어내지 않음(11/30: '시각 미상' 문구는 뺌)
     });
 
     test('마감 시각이 10:00 이전이면 전날 20:00', () {

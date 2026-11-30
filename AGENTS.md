@@ -30,6 +30,12 @@
 4. 필요 시 `schema_version`을 올리고, 주요 합의는 `docs/decisions.md`에 날짜·결정·이유를 남깁니다.
 5. 소비자 쪽까지 검증한 결과를 PR에 기록합니다.
 
+## 커밋 작성자
+
+- 커밋 작성자·커미터는 저장소에 설정된 사람 계정 그대로 씁니다. `git -c user.name=…`, `--author`, `GIT_AUTHOR_*`·`GIT_COMMITTER_*` 환경변수로 바꾸지 않습니다.
+- `Co-Authored-By: Claude`, `Generated with Claude Code` 같은 꼬리말을 넣지 않습니다.
+- 신원 설정이 없어 커밋이 실패하면 지어내지 말고 사람에게 묻습니다.
+
 ## 4. 비밀정보 커밋 금지
 
 다음은 절대 커밋하지 않습니다.

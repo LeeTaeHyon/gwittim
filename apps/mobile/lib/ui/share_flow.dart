@@ -21,12 +21,14 @@ import 'theme.dart';
 // 원본 이미지는 기기 안에서 글자 인식만 하고 버린다. 서버에는 가린 글만 보낸다.
 
 /// 공유로 받은 것(없으면 붙여넣기)을 확인 화면으로 연다. 저장소가 넘기기를 지원하지 않으면 안내만 한다.
-Future<void> runShareFlow(
+/// 전송에 성공해 결과 화면으로 넘어갔을 때만 true. 뒤로 가기·동의 거부·개인 알림·전송 실패는 false.
+Future<bool> runShareFlow(
   BuildContext context, {
   required NoticeRepository repository,
   required OpenUrl openUrl,
   required ShareServices share,
   SharedPayload? payload,
+  String initialPasteText = '',
   DateTime? today,
 }) async {
   if (sharedApiOf(repository) == null) {
@@ -37,16 +39,16 @@ Future<void> runShareFlow(
       ..showSnackBar(
         SnackBar(content: Text(keepAll('이 실행에서는 카카오톡 공고 넘기기를 쓸 수 없습니다.'))),
       );
-    return;
+    return false;
   }
-  await Navigator.of(context).push(
+  final sent = await Navigator.of(context).push<bool>(
     gwRoute(
       context,
       (_) => ShareConfirmScreen(
         repository: repository,
         openUrl: openUrl,
         share: share,
-        initialText: payload is SharedText ? payload.text : '',
+        initialText: payload is SharedText ? payload.text : initialPasteText,
         imagePath: payload is SharedImage ? payload.path : null,
         input: switch (payload) {
           SharedText() => ShareInput.text,
@@ -56,6 +58,51 @@ Future<void> runShareFlow(
         today: today,
       ),
     ),
+  );
+  return sent == true;
+}
+
+/// 캡처 이미지를 앱 안에서 골라 확인 화면으로 연다. 선택을 취소하면 아무것도 하지 않는다.
+/// 전송에 성공해 결과 화면으로 넘어갔을 때만 true.
+Future<bool> runShareImagePick(
+  BuildContext context, {
+  required NoticeRepository repository,
+  required OpenUrl openUrl,
+  required ShareServices share,
+  DateTime? today,
+}) async {
+  if (sharedApiOf(repository) == null) {
+    return runShareFlow(
+      context,
+      repository: repository,
+      openUrl: openUrl,
+      share: share,
+    );
+  }
+  String? path;
+  try {
+    path = await share.picker.pick();
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(keepAll('이미지를 가져오지 못했습니다.'))),
+        );
+    }
+    return false;
+  }
+  if (path == null || !context.mounted) {
+    if (path != null) await deleteShareFile(path);
+    return false;
+  }
+  return runShareFlow(
+    context,
+    repository: repository,
+    openUrl: openUrl,
+    share: share,
+    payload: SharedImage(path),
+    today: today,
   );
 }
 
@@ -85,6 +132,9 @@ class ShareConfirmScreen extends StatefulWidget {
   @override
   State<ShareConfirmScreen> createState() => _ShareConfirmScreenState();
 }
+
+/// 확인 화면 글 속 주소(캡처 입력 주소 안내용)
+final _urlPattern = RegExp(r'https?://|www\.', caseSensitive: false);
 
 class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
   late final TextEditingController _controller = TextEditingController(
@@ -177,8 +227,10 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
         setState(() => _notice = '개인 알림이라 분류하지 않습니다.');
         return;
       }
-      await navigator.pushReplacement(
-        gwRoute(
+      // 확인 화면을 부른 쪽에는 '전송 성공'(true)이 돌아간다
+      await navigator.pushReplacement<bool, bool>(
+        result: true,
+        gwRoute<bool>(
           context,
           (_) => ReportScreen(
             repository: widget.repository,
@@ -207,7 +259,7 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
-    final prep = prepareShare(_controller.text);
+    final prep = prepareShare(_controller.text, accountName: widget.share.accountName?.call());
     final empty = _controller.text.trim().isEmpty;
     final ocr = widget.input == ShareInput.imageOcr;
     final String? problem = empty || _recognizing
@@ -300,6 +352,16 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
                 ),
               ),
             ),
+            // 캡처에서 읽은 주소는 l/I/1 등이 섞여 틀리기 쉽다. 캡처 입력에서 글에 주소가 있을 때만 보인다 (D-068)
+            if (ocr && _urlPattern.hasMatch(_controller.text))
+              Padding(
+                padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
+                child: Text(
+                  keepAll('캡처에서 읽은 주소는 틀릴 수 있습니다. 원문에서 확인하십시오.'),
+                  key: const ValueKey('share-ocr-url-note'),
+                  style: captionStyle(context).copyWith(color: c.check),
+                ),
+              ),
             if (widget.input == ShareInput.paste)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -327,9 +389,7 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                prep.maskedCount == 0
-                    ? '가려진 개인정보가 없습니다.'
-                    : '학번·휴대폰·교수 이름·받는 사람 이름 ${prep.maskedCount}곳을 가렸습니다.',
+                prep.maskedSummaryText,
                 key: const ValueKey('share-mask-count'),
                 style: captionStyle(context),
               ),
@@ -516,18 +576,166 @@ class ShareConsentScreen extends StatelessWidget {
   }
 }
 
-/// 저장 탭 위쪽: '카톡 공고 넘기기' 진입(붙여넣기 + 공유 방법 안내 한 줄)과 '카톡에서 넘긴 공고' 묶음(삭제).
+/// '카톡 공고 넘기기' 진입 카드: [캡처 고르기] [붙여넣기]. 홈·저장함이 같이 쓴다.
+/// [clipPreview]가 있으면(홈, 복사한 글 제안) 위쪽에 '복사한 알림톡' 한 줄과 [불러오기] [닫기]가 같은 카드 안에 붙는다.
+/// [onCloseGuide]가 있으면(홈 처음 안내) 오른쪽 위에 [안내 닫기]가 붙는다.
+/// [suggestOnly]면(안내를 닫은 뒤의 홈) 제안 줄만 보이고 안내 문구·[캡처 고르기]·[붙여넣기]는 없다.
+class ShareEntryCard extends StatelessWidget {
+  const ShareEntryCard({
+    super.key,
+    required this.onPaste,
+    required this.onPickImage,
+    this.clipPreview,
+    this.onLoadClip,
+    this.onCloseClip,
+    this.onCloseGuide,
+    this.suggestOnly = false,
+  });
+
+  final VoidCallback onPaste;
+  final VoidCallback onPickImage;
+  final String? clipPreview;
+  final VoidCallback? onLoadClip;
+  final VoidCallback? onCloseClip;
+  final VoidCallback? onCloseGuide;
+  final bool suggestOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    final clip = clipPreview;
+    final showGuide = !suggestOnly;
+    return GwCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(right: onCloseGuide == null ? 0 : 36),
+            child: SizedBox(
+              width: double.infinity,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (showGuide)
+                    Padding(
+                      // 닫기 버튼(높이 48)과 제목 줄 높이를 맞춘다
+                      padding: EdgeInsets.symmetric(vertical: onCloseGuide == null ? 0 : 9),
+                      child: Text(
+                        '카톡 공고 넘기기',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.ink),
+                      ),
+                    ),
+                  if (clip != null) ...[
+                    if (showGuide) const SizedBox(height: 10),
+                    Text(
+                      '복사한 알림톡',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.muted),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      clip,
+                      key: const ValueKey('clip-preview'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 15, height: 1.5, color: c.body),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        SoftButton(
+                          key: const ValueKey('clip-load'),
+                          label: '불러오기',
+                          icon: null,
+                          onPressed: onLoadClip ?? () {},
+                        ),
+                        SoftButton(
+                          key: const ValueKey('clip-close'),
+                          label: '닫기',
+                          icon: null,
+                          onPressed: onCloseClip ?? () {},
+                        ),
+                      ],
+                    ),
+                    if (showGuide) ...[const SizedBox(height: 12), Divider(height: 1, color: c.line)],
+                  ],
+                  if (showGuide) ...[
+                    const SizedBox(height: 8),
+                    Text(keepAll(shareEntryGuide), style: captionStyle(context)),
+                    const SizedBox(height: 10),
+                    ShareEntryButtons(onPickImage: onPickImage, onPaste: onPaste),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (onCloseGuide != null)
+            Positioned(
+              top: -14,
+              right: -12,
+              child: IconButton(
+                key: const ValueKey('share-guide-close'),
+                tooltip: '안내 닫기',
+                onPressed: onCloseGuide,
+                icon: Icon(Icons.close_rounded, size: 20, color: c.muted),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 진입 카드·홈 바텀시트가 같이 쓰는 안내 한 줄
+const shareEntryGuide = "알림톡은 화면을 캡처한 뒤 '캡처 고르기'로, 일반 메시지는 복사해 '붙여넣기'로 넘깁니다.";
+
+/// [캡처 고르기] [붙여넣기] 버튼 줄. 키는 자리마다 달라야 해서 [keyPrefix]를 받는다.
+class ShareEntryButtons extends StatelessWidget {
+  const ShareEntryButtons({super.key, required this.onPickImage, required this.onPaste, this.keyPrefix = 'share'});
+
+  final VoidCallback onPickImage;
+  final VoidCallback onPaste;
+  final String keyPrefix;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        SoftButton(
+          key: ValueKey('$keyPrefix-pick-image'),
+          label: '캡처 고르기',
+          icon: Icons.image_outlined,
+          onPressed: onPickImage,
+        ),
+        SoftButton(
+          key: ValueKey('$keyPrefix-paste'),
+          label: '붙여넣기',
+          icon: Icons.content_paste_rounded,
+          onPressed: onPaste,
+        ),
+      ],
+    );
+  }
+}
+
+/// 저장 탭 위쪽: '카톡 공고 넘기기' 진입(붙여넣기·캡처 이미지 고르기 + 공유 방법 안내 한 줄)과 '카톡에서 넘긴 공고' 묶음(삭제).
 class SharedNoticesSection extends StatelessWidget {
   const SharedNoticesSection({
     super.key,
     required this.items,
     required this.onPaste,
+    required this.onPickImage,
     required this.onOpen,
     required this.onDelete,
   });
 
   final List<SharedNoticeItem> items;
   final VoidCallback onPaste;
+  final VoidCallback onPickImage;
   final void Function(SharedNoticeItem) onOpen;
   final void Function(SharedNoticeItem) onDelete;
 
@@ -539,11 +747,7 @@ class SharedNoticesSection extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: TipBubble(
-            title: '카톡 공고 넘기기',
-            detail: '카카오톡 메시지를 길게 눌러 공유에서 귀띔을 고르거나, 복사한 글을 붙여넣습니다.',
-            onTap: onPaste,
-          ),
+          child: ShareEntryCard(onPaste: onPaste, onPickImage: onPickImage),
         ),
         if (items.isNotEmpty)
           Container(
@@ -582,6 +786,8 @@ class SharedNoticesSection extends StatelessWidget {
                               children: [
                                 Text(
                                   keepTitle(item.notice.summary.title),
+                                  maxLines: 2, // 긴 메시지·캡처 글자도 2줄에서 자름(11/30 팀장)
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 16,
                                     height: 1.45,
@@ -632,6 +838,8 @@ class SharedNoticesSection extends StatelessWidget {
         ? '지난 행사'
         : event != null
         ? eventDayText(event)
+        : item.isInfo
+        ? '안내 글'
         : '마감일 없음';
     return '$head · ${at.month}월 ${at.day}일 넘김';
   }

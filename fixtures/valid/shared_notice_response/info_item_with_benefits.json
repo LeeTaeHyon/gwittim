@@ -1,0 +1,51 @@
+{
+  "id": "synthetic-share-0004",
+  "created_at": "2026-11-26T03:05:00Z",
+  "input": "share_image_ocr",
+  "notice": {
+    "schema_version": "1.0",
+    "notice_id": "n_synthetic_share_0004",
+    "source_id": "user_share",
+    "source_url": null,
+    "title": "[합성 샘플] 합성 상담센터 마음건강 설문 안내",
+    "summary": null,
+    "category": "event",
+    "interest_tags": [],
+    "related_majors": [],
+    "related_roles": [],
+    "published": {
+      "date": "2026-11-26",
+      "time": null,
+      "timezone": null,
+      "precision": "date",
+      "evidence": "카카오톡에서 넘긴 날 2026-11-26"
+    },
+    "application_start": null,
+    "application_deadline": null,
+    "deadline_note": null,
+    "activity_period": null,
+    "eligibility": {
+      "conditions": [],
+      "unresolved_conditions": [],
+      "extraction_complete": true,
+      "explicitly_unrestricted": false,
+      "unrestricted_evidence": null
+    },
+    "lifecycle_status": "unknown",
+    "publication_status": "published",
+    "notice_version": 1,
+    "analysis_version": "rule-0.12+kakao-0.3+kdate-0.1+kmatch-0.1",
+    "last_collected_at": "2026-11-26T03:05:00Z",
+    "last_verified_at": "2026-11-26T03:05:00Z",
+    "changed_fields": [],
+    "apply_url": null
+  },
+  "eligibility": {
+    "eligibility_status": "met",
+    "condition_results": []
+  },
+  "notice_kind": "info",
+  "benefits": [
+    "선착순 500명 2,000원 쿠폰 증정"
+  ]
+}

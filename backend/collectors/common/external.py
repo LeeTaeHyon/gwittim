@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from backend.sources import source_config
+
 from .audience import audience_verdict
 from .http_polite import FetchError, Stop
 from .identity import content_hash
@@ -130,6 +132,58 @@ class SeenLog:
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self.path.write_text(json.dumps(self.excluded, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+# ---------- 포스터 주소 (D-069) ----------
+
+POSTER_MAX_CHARS = 2048
+
+
+class _OgImage(HTMLParser):
+    """<meta property="og:image" content="...">의 첫 값. og:image:alt 같은 하위 속성은 읽지 않는다."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.value: str | None = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta" and self.value is None:
+            a = dict(attrs)
+            if (a.get("property") or a.get("name") or "").strip().lower() == "og:image":
+                self.value = a.get("content")
+
+
+def clean_poster_url(url: str | None, allow: re.Pattern[str]) -> str | None:
+    """https 절대 주소만, 공백·따옴표 없이 2,048자 이하, 출처의 허용 모양(allow)에 맞는 것만 돌려준다.
+
+    http는 https로 올리고 기본 포트 ':443'은 뺀다. 사이트 공통 로고·기본 이미지는 allow에 안 맞아 걸러진다.
+    """
+    if not url:
+        return None
+    url = url.strip()
+    if url.startswith("http://"):
+        url = "https://" + url[len("http://"):]
+    url = re.sub(r"^(https://[^/?#]+?):443(?=[/?#]|$)", r"\1", url)
+    if len(url) > POSTER_MAX_CHARS or not url.startswith("https://") or re.search(r"[\s'\"<>]", url):
+        return None
+    return url if allow.fullmatch(url) else None
+
+
+def og_poster(html: str, allow: re.Pattern[str]) -> str | None:
+    """상세 HTML의 og:image에서 대표 포스터 주소를 꺼낸다. 못 찾으면 None. 이미지 파일은 받지 않는다."""
+    if not html:
+        return None
+    p = _OgImage()
+    try:
+        p.feed(html)
+    except Exception:  # 깨진 HTML은 포스터 없음으로 본다
+        return None
+    return clean_poster_url(p.value, allow)
+
+
+def poster_fields(source_id: str, poster: str | None) -> dict:
+    """출처 스위치(SourceConfig.poster)가 꺼져 있거나 주소가 없으면 빈 dict. 켜져 있으면 {"poster_url": 주소}."""
+    return {"poster_url": poster} if poster and source_config(source_id).poster else {}
 
 
 BACKFILL_MAX_PAGES = 300  # 백필의 목록 페이지 안전 상한(사이트가 끝을 알리지 않을 때)

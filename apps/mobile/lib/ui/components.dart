@@ -3,14 +3,25 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/application_case.dart';
 import '../data/models.dart';
+import 'case_view.dart';
 import 'format.dart';
 import 'icons.dart';
 import 'logo.dart';
 import 'theme.dart';
 
 /// 칩 색 조합. 색은 테마 토큰에서 고른다.
-enum PillTone { chip, neutral, point, urgent, check }
+enum PillTone { chip, neutral, point, urgent, check, done }
+
+/// 지원 건 상태 이름 → 칩 색. 홈 진행 막대와 같은 단계 색: 저장 남색, 준비 중 주황, 신청함 초록 (11/30 팀장).
+/// 신청함도 '끝난 건'이지만 회색으로 두지 않는다(저장과 구분이 안 됨). 이번엔 안 함·마감 지남·모집 끝남만 회색
+PillTone caseStateTone(String label) => switch (label) {
+  final s when s == stateLabels[CaseState.saved] => PillTone.chip,
+  final s when s == stateLabels[CaseState.preparing] => PillTone.check,
+  final s when s == stateLabels[CaseState.applied] => PillTone.done,
+  _ => PillTone.neutral,
+};
 
 /// 둥근 칩 (분류·상태·D-day)
 class Pill extends StatelessWidget {
@@ -28,6 +39,11 @@ class Pill extends StatelessWidget {
       PillTone.point => (c.point, c.onPoint),
       PillTone.urgent => (c.urgentSoft, c.urgent),
       PillTone.check => (c.checkSoft, c.check),
+      // 신청함: 진행 막대의 초록(장학 분류색 값)을 카드 면에 옅게 섞은 면
+      PillTone.done => (
+        Color.alphaBlend(c.category('scholarship').withValues(alpha: 0.14), c.card),
+        c.category('scholarship'),
+      ),
     };
     return Container(
       height: 26,
@@ -96,7 +112,15 @@ class GwBadge extends StatelessWidget {
 /// 형광펜: 글자 아래쪽 58%만 칠한다. animate면 왼쪽에서 오른쪽으로 그어진다(애니메이션 줄이기 설정을 따름).
 /// 색을 주지 않으면 테마의 형광펜 색(다크는 투명한 라임)을 쓴다.
 class Marker extends StatelessWidget {
-  const Marker(this.text, {super.key, this.style, this.color, this.animate = false, this.delay = Duration.zero});
+  const Marker(
+    this.text, {
+    super.key,
+    this.style,
+    this.color,
+    this.animate = false,
+    this.delay = Duration.zero,
+    this.progress,
+  });
 
   final String text;
   final TextStyle? style;
@@ -104,10 +128,14 @@ class Marker extends StatelessWidget {
   final bool animate;
   final Duration delay;
 
+  /// 주면 그 진행도(0~1)로 바로 그린다. 바깥 시간표가 긋는 때를 정할 때 쓴다(animate·delay는 무시).
+  final double? progress;
+
   @override
   Widget build(BuildContext context) {
     final color = this.color ?? context.gw.marker;
     final child = Text(text, style: style);
+    if (progress != null) return CustomPaint(painter: _MarkerPainter(color, progress!), child: child);
     if (!animate || MediaQuery.maybeDisableAnimationsOf(context) == true) {
       return CustomPaint(painter: _MarkerPainter(color, 1), child: child);
     }
@@ -144,6 +172,33 @@ InlineSpan markSpan(String text, TextStyle style, {Color? color}) => WidgetSpan(
   baseline: TextBaseline.alphabetic,
   child: Marker(text, style: style, color: color),
 );
+
+/// 섹션이 차례로 올라온다. 애니메이션 줄이기 설정이면 바로 보인다.
+/// [started]가 false인 동안(도착 장면)은 숨어서 기다리고, true가 되면 그때부터 올라온다.
+class GwRise extends StatelessWidget {
+  const GwRise({super.key, required this.delay, required this.child, this.started = true});
+
+  final int delay;
+  final Widget child;
+  final bool started;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return child;
+    if (!started) return Opacity(opacity: 0, child: child);
+    final total = delay + 600;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: total),
+      curve: Interval(delay / total, 1, curve: Curves.easeOutCubic),
+      builder: (_, t, c) => Opacity(
+        opacity: t,
+        child: Transform.translate(offset: Offset(0, 16 * (1 - t)), child: c),
+      ),
+      child: child,
+    );
+  }
+}
 
 /// 카드. bubble이면 말풍선 모양.
 class GwCard extends StatelessWidget {
@@ -332,16 +387,25 @@ class AnswerChipWrap extends StatelessWidget {
 }
 
 class SectionTitle extends StatelessWidget {
-  const SectionTitle(this.text, {super.key, this.trailing});
+  const SectionTitle(this.text, {super.key, this.trailing, this.count});
 
   final String text;
   final Widget? trailing;
 
+  /// 제목 옆 건수(남색 굵은 숫자, 11/30 팀장: '이번 주 맞춤 기회 11'). 바로 아래 목록의 공고 수와 같아야 한다.
+  final int? count;
+
   @override
   Widget build(BuildContext context) {
-    final title = Text(
-      text,
-      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: context.gw.ink, letterSpacing: -0.5),
+    final c = context.gw;
+    final title = Text.rich(
+      TextSpan(
+        text: text,
+        children: [
+          if (count case final n?) TextSpan(text: ' $n', style: TextStyle(color: c.onChip)),
+        ],
+      ),
+      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: c.ink, letterSpacing: -0.5),
     );
     if (trailing == null) return Row(children: [Expanded(child: title)]);
     // 큰 글꼴에서 제목과 오른쪽 글이 한 줄에 안 들어가면 오른쪽 글을 아랫줄로 보낸다.
@@ -761,6 +825,64 @@ class _GwTopBarState extends State<GwTopBar> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 진행 단계: 저장 → 준비 중 → 신청함
+const caseSteps = [CaseState.saved, CaseState.preparing, CaseState.applied];
+
+/// 지금 단계까지 막대를 채우고 지금 단계 이름만 진하게. 이름은 모든 화면의 상태 이름과 같다.
+/// 리포트 '내 지원' 카드와 홈 '지금 할 일' 카드가 함께 쓴다 (home-v2-spec §5.2).
+class CaseSteps extends StatelessWidget {
+  const CaseSteps({super.key, required this.current});
+
+  final int current;
+
+  /// 단계마다 다른 색 (11/30 팀장: 한 색이면 단계가 구분되지 않음). 저장 남색, 준비 중 주황(확인 필요와 같은 값),
+  /// 신청함 초록(장학 분류색 값을 빌려 씀). 지나온 단계도 제 색을 유지해 어디까지 왔는지 보인다.
+  static Color colorOf(GwColors c, int step) => switch (step) {
+    0 => c.point,
+    1 => c.check,
+    _ => c.category('scholarship'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return Semantics(
+      label: '진행 ${current + 1}/${caseSteps.length}단계, ${stateLabels[caseSteps[current]]}',
+      excludeSemantics: true,
+      child: Row(
+        children: [
+          for (final (i, s) in caseSteps.indexed) ...[
+            if (i > 0) const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: i <= current ? colorOf(c, i) : c.chip,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    stateLabels[s]!,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: i == current ? FontWeight.w700 : FontWeight.w500,
+                      color: i == current ? colorOf(c, i) : c.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

@@ -259,3 +259,233 @@ def test_account_lines_are_masked_before_store(client, deps):
     assert "123456" not in stored and "홍길동" not in stored
     assert "<계좌>" in stored and "30,000원" in stored
     assert "123456" not in str(resp.json())
+
+
+# ── 안내 글 구분 (D-068, docs/kakao-capture-ocr-spec.md §4) ──
+
+INFO_TEXT = (
+    "[합성 샘플] 합성학과 학생회장 선거 결과 안내\n"
+    "학생회장 찬반 투표 결과 찬성 40표, 반대 5표로 선출안이 승인되었습니다.\n"
+    "투표에 참여해 주신 모든 학우 여러분께 감사드립니다.\n"
+    "제1대 합성학과 학생회"
+)
+
+
+@pytest.mark.parametrize(
+    "notice, text, kind",
+    [
+        ({}, "투표 결과를 알려 드립니다. 감사합니다.", "info"),  # 신청 말·마감 없음
+        ({"application_deadline": {"date": "2026-12-03"}}, "행사 안내입니다. 12월 3일까지 회신 바랍니다.", "application"),  # 마감만
+        ({"application_start": {"date": "2026-12-01"}}, "행사 안내입니다.", "application"),  # 신청 시작만
+        ({}, "선착순으로 접수합니다.", "application"),  # 신청 말만
+        ({}, "합성대학 교수학습지원 채널에서 안내드립니다. 내일 특강이 진행됩니다.", "info"),  # '지원' 단독은 세지 않음
+        ({}, "지원센터 방문 시 지원금 안내를 받으실 수 있습니다.", "info"),
+        ({}, "지원 자격: 재학생", "application"),
+        ({}, "지원방법은 아래 링크", "application"),
+        ({}, "많이 지원하세요!", "application"),
+        ({}, "신청하신 분들께 장소를 안내드립니다.", "application"),  # 신청자 안내는 신청 글로 남는다(알려진 한계)
+    ],
+)
+def test_notice_kind_rules(notice, text, kind):
+    from backend.shared_notices.service import notice_kind
+
+    assert notice_kind(notice, text) == kind
+
+
+def test_info_notice_is_stored_and_returned_with_eligibility(client, deps):
+    item = post(client, body(text=INFO_TEXT)).json()
+    assert schema_errors("shared_notice_response", item) == []
+    assert item["notice_kind"] == "info"
+    assert "eligibility" in item and "condition_results" in item["eligibility"]  # 조건 결과는 그대로 준다
+    [stored] = deps.shared.list("alice")
+    assert stored["notice_kind"] == "info"
+    listed = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert schema_errors("shared_notice_list_response", listed) == []
+    assert listed["items"][0]["notice_kind"] == "info"
+
+
+def test_application_notice_kind(client):
+    assert post(client, body()).json()["notice_kind"] == "application"
+
+
+def test_year_end_assembly_stays_application(client):
+    """후속 명세 §7 종강총회형 합성 글: 신청 말은 없지만 입금 마감이 있어 신청 글로 남는다."""
+    text = (
+        "[합성 샘플] 합성학과 연합종강총회 안내\n"
+        "일시: 12월 14일(월) 18시\n"
+        "참가비 30,000원, 11월 27일 18시까지 입금 바랍니다.\n"
+        "입금계좌: 국민은행 123456-78-901234 (홍길동)"
+    )
+    item = post(client, body(text=text)).json()
+    assert item["notice"]["application_deadline"] is not None
+    assert item["notice_kind"] == "application"
+
+
+def test_old_document_without_kind_is_computed_on_read(client, deps):
+    item = post(client, body(text=INFO_TEXT)).json()
+    for doc in deps.shared.list("alice"):
+        doc.pop("notice_kind")  # 예전 문서 흉내: 값 없이 저장됨
+    assert "notice_kind" not in deps.shared.list("alice")[0]
+    listed = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert listed["items"][0]["id"] == item["id"] and listed["items"][0]["notice_kind"] == "info"
+    again = post(client, body(text=INFO_TEXT)).json()  # 같은 글 다시 넘기기도 예전 문서에서 계산
+    assert again["notice_kind"] == "info"
+
+
+def test_shared_title_bracket_line():
+    from backend.collectors.mjc_kakao.parser import title_of
+    from backend.shared_notices.service import shared_title
+
+    nl = chr(10)
+    rest = nl + "안녕하세요. 합성 대학입니다." + nl + "- 신청 기간: 12월 3일까지"
+    assert shared_title("[2027학년도 합성학생회 임원 선거 결과 안내]" + rest) == "2027학년도 합성학생회 임원 선거 결과 안내"
+    assert shared_title(nl + "  [합성 취업특강 신청]" + rest) == "합성 취업특강 신청"
+    # 짧은 기관 태그는 기존 title_of 동작
+    assert shared_title("[명지전문대학]" + rest) == title_of("[명지전문대학]" + rest, "")
+    assert shared_title("[명지전문대학 상담센터]" + nl + "합성 상담 프로그램 참여자 명단") == "합성 상담 프로그램 참여자 명단"
+    assert shared_title("[" + "가" * 100 + "]") == "가" * 80
+
+
+# ── 혜택 표시와 deadline_note 정리 (D-068 후속, 넘긴 공고만) ──
+
+SURVEY_TEXT = (
+    "[합성 샘플] 합성 상담센터 마음건강 설문 안내\n"
+    "합성 대학 학생 여러분의 마음건강 실태를 알아보는 설문입니다.\n"
+    "참여 혜택: 선착순 500명 2,000원 쿠폰 증정\n"
+    "참여하기: https://survey.invalid/abc\n"
+    "문의: 합성 상담센터"
+)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("행사 안내\n참여 혜택: 선착순 500명 2,000원 쿠폰 증정", ["선착순 500명 2,000원 쿠폰 증정"]),  # 한 줄
+        ("행사 안내\n○ 참여혜택 : 참여 학생에게 기프티콘 증정", ["참여 학생에게 기프티콘 증정"]),  # 글머리·붙여 쓴 이름
+        ("🎁 이벤트 혜택： 추첨 10명 상품권", ["추첨 10명 상품권"]),  # 이모지·전각 콜론
+        ("참가자혜택 : 이수 시 참가비 환급", ["이수 시 참가비 환급"]),
+        (
+            "1. 일시: 12월 3일\n4. 혜택:\n- 참여자 전원 초대권 증정\n• 마일리지 120점\n  (부분 참여 시 일부)\n○ 수료증 발급\n\n- 다른 항목",
+            ["참여자 전원 초대권 증정", "마일리지 120점", "수료증 발급"],
+        ),  # 콜론 뒤가 빈 항목형: 빈 줄 전까지 글머리 줄만
+        ("4. 혜택:\n- 초대권 증정\n5. 문의: 합성 센터\n- 다른 항목", ["초대권 증정"]),  # 다음 번호 항목에서 멈춤
+        ("혜택:\n- 간식 제공\n장소: 본관\n- 다른 항목", ["간식 제공"]),  # 다음 '항목명:' 줄에서 멈춤
+        ("혜택:\n- 1등: 상품권 10만원\n- 2등: 상품권 5만원", ["1등: 상품권 10만원", "2등: 상품권 5만원"]),  # 글머리 줄의 콜론은 혜택 안
+        ("참여혜택: 대상 상금 1명 500,000원,\n마일리지 포인트 등\n문의: 합성 센터", ["대상 상금 1명 500,000원, 마일리지 포인트 등"]),  # 쉼표로 이어진 줄
+        (
+            "1. 특강 A\n-혜택: 마일리지 50점\n2. 특강 B\n-혜택: 마일리지 30점\n3. 특강 C\n-혜택: 마일리지 50점\n"
+            "4. 특강 D\n-혜택: 기프티콘\n5. 특강 E\n-혜택: 수료증",
+            ["마일리지 50점", "마일리지 30점", "기프티콘"],
+        ),  # 여러 프로그램: 같은 내용은 하나, 본문 순서로 3개까지
+        ("합성닥의 특별한 의료복지 혜택을 만나보세요\n대상 50만원 등 시상 및 참여 마일리지 혜택이 있습니다", []),  # 문장 중간 '혜택'
+        ("혜택 안내\n혜택은 추후 공지", []),  # 콜론 없음
+        ("4. 혜택:\n\n- 초대권", []),  # 콜론 뒤도 아래 항목도 없음
+    ],
+)
+def test_benefit_rules(text, expected):
+    from backend.shared_notices.service import benefits
+
+    assert benefits(text) == expected
+
+
+def test_benefit_is_clipped_to_80_chars():
+    from backend.shared_notices.service import benefits
+
+    [b] = benefits("혜택: " + "가" * 120)
+    assert len(b) == 80 and b.endswith("…")
+
+
+def test_benefit_line_is_not_deadline_note(client, deps):
+    item = post(client, body(text=SURVEY_TEXT)).json()
+    assert schema_errors("shared_notice_response", item) == []
+    assert item["benefits"] == ["선착순 500명 2,000원 쿠폰 증정"]
+    assert item["notice"]["deadline_note"] is None  # rules.py는 '선착순'으로 잡지만 혜택 줄이라 지운다
+    [stored] = deps.shared.list("alice")
+    assert stored["benefits"] == ["선착순 500명 2,000원 쿠폰 증정"] and stored["notice"]["deadline_note"] is None
+
+
+def test_bullet_benefit_under_label_is_not_deadline_note():
+    from backend.shared_notices.service import shared_notice
+
+    text = "4. 혜택:\n- 선착순 100명 커피 쿠폰\n5. 문의: 합성 센터"
+    assert shared_notice({"deadline_note": "- 선착순 100명 커피 쿠폰"}, text)["deadline_note"] is None
+    assert shared_notice({"deadline_note": "참여 혜택 : 선착순 쿠폰"}, "")["deadline_note"] is None  # 혜택이 항목 이름인 줄
+
+
+def test_real_first_come_deadline_note_is_kept(client):
+    text = (
+        "[합성 샘플] 합성 진로 특강 참가자 모집\n"
+        "- 모집 인원: 30명, 선착순 마감\n"
+        "- 혜택: 마일리지 50점\n"
+        "- 신청 방법: 합성 학교 사이트"
+    )
+    item = post(client, body(text=text)).json()
+    assert item["benefits"] == ["마일리지 50점"]
+    assert item["notice"]["deadline_note"] == "- 모집 인원: 30명, 선착순 마감"
+    from backend.shared_notices.service import shared_notice
+
+    assert shared_notice({"deadline_note": "예산 소진 시 조기 마감"}, "혜택: 쿠폰")["deadline_note"] == "예산 소진 시 조기 마감"
+
+
+def test_no_benefits_is_empty_list(client):
+    item = post(client, body()).json()
+    assert item["benefits"] == []
+    assert schema_errors("shared_notice_response", item) == []
+
+
+def test_old_document_without_benefits_is_computed_on_read(client, deps):
+    item = post(client, body(text=SURVEY_TEXT)).json()
+    old_note = "참여 혜택: 선착순 500명 2,000원 쿠폰 증정"
+    for doc in deps.shared.list("alice"):
+        doc.pop("benefits")  # 예전 문서 흉내: 혜택 값 없이, 분석 때 잡힌 deadline_note 그대로 저장됨
+        doc["notice"]["deadline_note"] = old_note
+    listed = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert schema_errors("shared_notice_list_response", listed) == []
+    [got] = listed["items"]
+    assert got["id"] == item["id"] and got["benefits"] == ["선착순 500명 2,000원 쿠폰 증정"]
+    assert got["notice"]["deadline_note"] is None
+    assert deps.shared.list("alice")[0]["notice"]["deadline_note"] == old_note  # 저장된 문서는 고치지 않는다
+    again = post(client, body(text=SURVEY_TEXT)).json()  # 같은 글 다시 넘기기도 예전 문서에서 계산
+    assert again["benefits"] == ["선착순 500명 2,000원 쿠폰 증정"] and again["notice"]["deadline_note"] is None
+
+
+# ── PR #198 검토: 머리표 첫 줄 제목, 캡처 주소 ──
+
+@pytest.mark.parametrize("tag", ["[공지]", "[안내]", "[모집]", "[ 결과 ]", "[필독 공지]", "[긴급 모집 안내]", "[중요 공지사항]"])
+def test_shared_title_tag_line_uses_next_line(tag):
+    from backend.shared_notices.service import shared_title
+
+    text = tag + "\n2026 합성 취업 특강 참가자 모집\n- 신청 기간: 12월 3일까지"
+    assert shared_title(text) == "2026 합성 취업 특강 참가자 모집"
+
+
+def test_shared_title_long_bracket_title_is_kept():
+    from backend.shared_notices.service import shared_title
+
+    # 머리표 낱말만 있지 않고 6자 넘으면 괄호 안이 제목
+    assert shared_title("[합성 특강 안내]\n안녕하세요. 합성 대학입니다.") == "합성 특강 안내"
+    assert shared_title("[2026 합성 공모전 결과]\n본문입니다.") == "2026 합성 공모전 결과"
+
+
+URL_TEXT = TEXT + "\n- 신청 사이트: https://synth.mjc.ac.kr/apply"
+
+
+def test_ocr_capture_url_is_not_returned_or_stored(client, deps):
+    pasted = post(client, body(text=URL_TEXT)).json()
+    assert pasted["notice"]["apply_url"] == "https://synth.mjc.ac.kr/apply"  # 붙여넣기·공유 글은 그대로
+
+    item = post(client, body(text=URL_TEXT + "\n- 문의: 합성 창구", input="share_image_ocr", ocr_edited=False)).json()
+    assert schema_errors("shared_notice_response", item) == []
+    assert item["input"] == "share_image_ocr" and item["notice"]["apply_url"] is None
+    stored = next(d for d in deps.shared.list("alice") if d["input"] == "share_image_ocr")
+    assert stored["notice"]["apply_url"] is None
+
+
+def test_old_ocr_document_url_is_hidden_on_read(client, deps):
+    post(client, body(text=URL_TEXT, input="share_image_ocr", ocr_edited=True))
+    [doc] = deps.shared.list("alice")
+    doc["notice"]["apply_url"] = "https://synth.mjc.ac.kr/apply"  # 예전 문서 흉내: 주소가 저장됨
+    listed = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert schema_errors("shared_notice_list_response", listed) == []
+    assert listed["items"][0]["notice"]["apply_url"] is None
+    assert deps.shared.list("alice")[0]["notice"]["apply_url"] == "https://synth.mjc.ac.kr/apply"  # 저장 문서는 고치지 않는다

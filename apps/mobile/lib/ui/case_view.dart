@@ -144,7 +144,8 @@ String remainingText(NoticeSummary n, DateTime now) {
   if (d == null) return '마감일 미상';
   if (deadlinePassed(d, now)) return '마감 지남';
   final days = DateTime(d.day.year, d.day.month, d.day.day).difference(_today(now)).inDays;
-  if (days == 0) return d.hasTime ? '오늘 ${d.time} 마감' : '오늘 마감 · 시각 미상';
+  // 시각을 모르면 '오늘 마감'만(11/30 팀장: '시각 미상'은 빈칸 처리가 드러남). 시각 확인은 지금 할 일 카드의 '다음:'이 안내
+  if (days == 0) return d.hasTime ? '오늘 ${d.time} 마감' : '오늘 마감';
   if (days == 1 && deadlineInstant(d) != null && d.time!.compareTo('12:00') < 0) return '내일 ${d.time} 마감';
   return 'D-$days · ${_monthDay(d)} 마감';
 }

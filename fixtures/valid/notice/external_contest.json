@@ -3,6 +3,7 @@
   "notice_id": "n_synthetic_0101",
   "source_id": "wevity_contest",
   "source_url": "https://www.wevity.com/?c=find&s=1&gub=1&gbn=viewok&ix=999990001",
+  "poster_url": "https://www.wevity.com/upload/contest/20261116224229_00017d41.jpg",
   "title": "[합성 샘플] 대학생 아이디어 공모전",
   "summary": null,
   "category": "contest",
@@ -31,7 +32,8 @@
     "unresolved_conditions": [],
     "extraction_complete": false,
     "explicitly_unrestricted": false,
-    "unrestricted_evidence": null
+    "unrestricted_evidence": null,
+    "image_unread": true
   },
   "lifecycle_status": "open",
   "publication_status": "published",

@@ -1,0 +1,1129 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../data/application_case.dart';
+import 'briefing_data.dart';
+import 'case_view.dart';
+import 'components.dart';
+import 'format.dart';
+import 'home_sections.dart';
+import 'icons.dart';
+import 'notices_screen.dart' show categoryIcon;
+import 'report_screen.dart' show sourceNames;
+import 'theme.dart';
+import '../data/models.dart';
+
+// 홈 위젯 (D-067, home-v2-spec): 브리핑 한 줄 캡슐, 지금 할 일 카드, 커버 카드 가로 목록, 색 썸네일 줄.
+// 색은 테마 토큰과 분류색만 쓴다. 계산은 home_sections.dart에 있다.
+
+/// 알림톡 공고의 분류 이름
+const kakaoCategoryName = '카카오톡 알림톡';
+
+/// 7일 안이면 급한 마감
+bool _soon(NoticeSummary n, DateTime today) {
+  final left = daysLeft(n, today);
+  return left != null && left <= urgentDays;
+}
+
+/// 공고를 낸 학교 (포스터가 없는 학교 공지의 커버 선택에 씀)
+enum School {
+  mjc('명지전문대학', 'assets/school/mjc_symbol_white.png'),
+  sewu('숭의여대', 'assets/school/sewu_emblem_white.png');
+
+  const School(this.name, this.symbol);
+
+  /// 커버 왼쪽 아래 글에 붙는 학교 이름
+  final String name;
+
+  /// 흰 심볼 이미지
+  final String symbol;
+
+  Color get face => this == mjc ? GwColors.mjcFace : GwColors.sewuFace;
+}
+
+/// 학교를 공고 원문 주소로 가린다. 알림톡(원문 주소 없음, 명지 채널 D-019)과 주소가 mjc.ac.kr로 끝나면 명지,
+/// sewu.ac.kr로 끝나면 숭의. 교외 공고와 학교를 모르는 공고는 null.
+School? schoolOf(NoticeSummary n) {
+  if (n.isKakao) return School.mjc;
+  final host = Uri.tryParse(n.sourceUrl!)?.host.toLowerCase() ?? '';
+  bool under(String d) => host == d || host.endsWith('.$d');
+  if (under('mjc.ac.kr')) return School.mjc;
+  if (under('sewu.ac.kr')) return School.sewu;
+  return null;
+}
+
+/// 커버·썸네일 면. 학교 공지는 학교 대표색, 나머지는 분류색의 라이트 값(두 테마 모두).
+Color coverFaceOf(GwColors c, NoticeSummary n) => schoolOf(n)?.face ?? GwColors.coverFace(n.category);
+
+/// 커버·썸네일에 얹는 그림. 학교 공지는 학교 흰 심볼([schoolOpacity]만큼 투명), 나머지는 분류 아이콘.
+Widget coverGlyph(NoticeSummary n, {required double size, required Color color, double schoolOpacity = 1}) {
+  final school = schoolOf(n);
+  if (school == null) return Icon(categoryIcon(n.category), size: size, color: color);
+  return ExcludeSemantics(
+    child: Image.asset(
+      school.symbol,
+      width: size,
+      height: size,
+      fit: BoxFit.contain,
+      opacity: AlwaysStoppedAnimation(schoolOpacity),
+      errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+    ),
+  );
+}
+
+/// 포스터 윗부분으로 채우는 층 (§6.1). 이미지가 오면 200ms 흐려지며 나타나고(애니메이션 줄이기면 바로),
+/// 못 받으면 아무것도 그리지 않아 아래 색 면이 그대로 보인다. 화면 읽기에서는 뺀다.
+class PosterFill extends StatelessWidget {
+  const PosterFill({super.key, required this.url, required this.width, this.onError});
+
+  final String url;
+
+  /// 이미지를 못 받았을 때(다음 프레임에 한 번). 공고 탭은 썸네일 자리를 없앤다.
+  final VoidCallback? onError;
+
+  /// 보이는 폭(논리 픽셀). 기기 픽셀 비율을 곱해 디코드 크기를 줄인다(1~2MB 원본 PNG 대비).
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
+    final cacheWidth = (width * MediaQuery.devicePixelRatioOf(context)).ceil();
+    return ExcludeSemantics(
+      child: Image.network(
+        url,
+        cacheWidth: cacheWidth,
+        fit: BoxFit.cover,
+        alignment: Alignment.topCenter,
+        frameBuilder: (context, child, frame, sync) => still || sync
+            ? child
+            : AnimatedOpacity(
+                opacity: frame == null ? 0 : 1,
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOut,
+                child: child,
+              ),
+        errorBuilder: (context, error, stack) {
+          final report = onError;
+          if (report != null) WidgetsBinding.instance.addPostFrameCallback((_) => report());
+          return const SizedBox.shrink();
+        },
+      ),
+    );
+  }
+}
+
+String _categoryLabel(Map<String, String> categories, NoticeSummary n) =>
+    n.isKakao ? kakaoCategoryName : (categories[n.category] ?? n.category);
+
+/// 커버 왼쪽 아래 글: 학교 공지는 '명지전문대학 · 공모전', 나머지는 분류 이름
+String _coverLabel(Map<String, String> categories, NoticeSummary n, String? sourceId) {
+  final school = schoolOf(n);
+  final base = categories[n.category] ?? n.category;
+  if (school != null) return '${school.name} · $base';
+  // 교외 공고: 상세를 받은 뒤에만 출처 이름을 붙인다(못 받으면 분류 이름만)
+  final source = school == null && sourceId != null ? sourceNames[sourceId] : null;
+  return source == null ? _categoryLabel(categories, n) : '$source · $base';
+}
+
+/// 조건 상태의 알약 색 (충족 chip, 확인 필요 checkSoft, 미충족 urgentSoft)
+({String label, Color bg, Color fg}) eligibilityLook(GwColors c, String status) => switch (status) {
+  'met' => (label: '조건 충족', bg: c.chip, fg: c.onChip),
+  'not_met' => (label: '조건 미충족', bg: c.urgentSoft, fg: c.urgent),
+  _ => (label: '확인 필요', bg: c.checkSoft, fg: c.check),
+};
+
+// ───────────────────────── 브리핑 한 줄 (§4) ─────────────────────────
+
+/// 머리줄 아래 흰 캡슐: [오늘의 귀띔] 오늘 마감 N · 새 소식 K ›. [onOpen]이 null이면 브리핑이 비어 있어 글로만 보인다.
+class HomeBriefCapsule extends StatelessWidget {
+  const HomeBriefCapsule({super.key, required this.nudge, required this.onOpen});
+
+  final HomeNudge nudge;
+  final VoidCallback? onOpen;
+
+  static const _noBreak = ' ';
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    final due = nudge.dueToday;
+    final news = nudge.news;
+    final dueSpoken = due > 0 ? '오늘 마감 $due건' : '오늘 마감 없음';
+    final newsSpoken = news > 0 ? '새 소식 $news건' : '새 소식 없음';
+    final base = TextStyle(fontSize: 14, height: 1.3, fontWeight: FontWeight.w600, color: c.body);
+    final text = Text.rich(
+      TextSpan(
+        children: [
+          if (due > 0) ...[
+            TextSpan(text: '오늘$_noBreak마감$_noBreak'),
+            TextSpan(
+              text: '$due건',
+              style: TextStyle(fontWeight: FontWeight.w700, color: c.urgent),
+            ),
+          ] else
+            TextSpan(text: '오늘$_noBreak마감$_noBreak없음'),
+          const TextSpan(text: '$_noBreak· '),
+          if (news > 0) ...[
+            TextSpan(text: '새$_noBreak소식$_noBreak'),
+            TextSpan(text: '$news건', style: const TextStyle(fontWeight: FontWeight.w700)),
+          ] else
+            TextSpan(text: '새$_noBreak소식$_noBreak없음'),
+        ],
+      ),
+      style: base,
+    );
+    final badge = Container(
+      constraints: const BoxConstraints(minHeight: 22),
+      padding: const EdgeInsets.symmetric(horizontal: 9),
+      // 라임 면 + 남색 글자(브랜드 표식, 라임은 면으로만)
+      decoration: BoxDecoration(color: c.lime, borderRadius: BorderRadius.circular(11)),
+      alignment: Alignment.center,
+      child: Text(
+        '오늘의 귀띔',
+        style: TextStyle(fontSize: 12, height: 1.2, fontWeight: FontWeight.w700, color: c.limeInk),
+      ),
+    );
+    final capsule = Material(
+      color: c.card,
+      shape: const StadiumBorder(),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 40),
+        padding: EdgeInsets.only(left: 10, right: onOpen == null ? 14 : 12),
+        // 폭은 화면 가득(11/30 팀장: 내용만큼이면 오른쪽 빈 곳이 어색함), › 는 오른쪽 끝
+        child: Row(
+          children: [
+            badge,
+            const SizedBox(width: 8),
+            Expanded(child: text),
+            if (onOpen != null) ...[
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right_rounded, size: 18, color: c.sub),
+            ],
+          ],
+        ),
+      ),
+    );
+    final label = ['오늘의 귀띔', dueSpoken, newsSpoken, if (onOpen != null) '브리핑 열기'].join(', ');
+    if (onOpen == null) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Semantics(label: label, excludeSemantics: true, child: capsule),
+      );
+    }
+    // 보이는 높이는 40이고 누르는 영역은 48이다(위아래 4씩)
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Semantics(
+        label: label,
+        button: true,
+        onTap: onOpen,
+        excludeSemantics: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onOpen,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Stack(
+              children: [
+                capsule,
+                Positioned.fill(
+                  child: InkWell(customBorder: const StadiumBorder(), onTap: onOpen),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ───────────────────────── 지금 할 일 (§5) ─────────────────────────
+
+/// 지금 할 일 색 띠 카드. [row]는 카드에 오르는 1건, [others]는 그 외 챙기는 공고(마감 순).
+class NowCard extends StatefulWidget {
+  const NowCard({
+    super.key,
+    required this.row,
+    required this.others,
+    required this.today,
+    required this.categories,
+    required this.personalized,
+    required this.onOpen,
+    required this.onOpenLink,
+    this.posterOf,
+    this.onNeedDetail,
+    this.onShowSaved,
+  });
+
+  final HomeRow row;
+  final List<HomeRow> others;
+  final DateTime today;
+  final Map<String, String> categories;
+  final bool personalized;
+  final void Function(HomeRow row) onOpen;
+  final void Function(String url) onOpenLink;
+
+  /// 그 외 챙기는 공고 썸네일의 포스터 주소·상세 부탁(없으면 색 면만)
+  final String? Function(HomeRow row)? posterOf;
+  final void Function(HomeRow row)? onNeedDetail;
+
+  /// '저장함에서 모두 보기'. 없으면 그 줄이 없다.
+  final VoidCallback? onShowSaved;
+
+  @override
+  State<NowCard> createState() => _NowCardState();
+}
+
+class _NowCardState extends State<NowCard> {
+  bool _expanded = false;
+
+  Future<void> _act(Future<bool> Function(String) action, {String? done}) async {
+    final store = ApplicationCaseScope.read(context);
+    if (store == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final id = widget.row.id;
+    final ok = await action(id);
+    if (!ok || done == null) return;
+    // 리포트 '내 지원' 카드와 같은 알림: 저절로 닫히고, 앞 알림은 바로 닫는다
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(done),
+          persist: false,
+          action: SnackBarAction(label: '되돌리기', onPressed: () => store.undo(id)),
+        ),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    final store = ApplicationCaseScope.maybeOf(context);
+    final row = widget.row;
+    final n = row.notice;
+    final view = row.view;
+    final kase = store?[row.id];
+    final state = row.saved == null ? CaseState.saved : stateOfSaved(row.saved!, kase, widget.today);
+    final urgent = _soon(n, widget.today);
+    final remaining = view?.remaining ?? remainingText(n, widget.today);
+    final changed = row.deadlineChanged ? ' · ${deadlineChangeText(row.saved!)}' : '';
+    final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
+    final next = view?.next;
+    // 오늘 마감인데 시각을 모르면 다음 할 일로 시각 확인을 안내한다(시각을 지어내지 않음, 11/30 팀장)
+    final deadline = n.applicationDeadline;
+    final timeUnknownToday = deadline != null && !deadline.hasTime && daysLeft(n, widget.today) == 0;
+    final nextText = timeUnknownToday ? '원문에서 마감 시각 확인' : next?.text;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // '다음:' 칸: 라임을 카드 면에 옅게 섞은 면(라이트 약 #F4FCD6)
+    final nextFill = Color.alphaBlend(c.lime.withValues(alpha: dark ? 0.16 : 0.28), c.card);
+    final openUrl = state == CaseState.preparing ? next?.url : null;
+    final others = widget.others;
+
+    final step = math.max(0, caseSteps.indexOf(state));
+    final label = Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0);
+    Widget primary(String text, VoidCallback onPressed) => FilledButton(
+      onPressed: onPressed,
+      style: FilledButton.styleFrom(
+        minimumSize: const Size(double.infinity, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        textStyle: label,
+      ),
+      child: Text(text),
+    );
+    Widget buttons() {
+      if (state == CaseState.saved) {
+        return primary('준비 시작', () => _act(store!.startPreparing));
+      }
+      const doneText = '신청 완료 표시';
+      void applied() => _act(store!.markApplied, done: '신청 완료로 표시했습니다.');
+      if (openUrl == null) return primary(doneText, applied);
+      final openText = openUrl == kase?.applyUrl ? '신청 사이트 열기' : '원문 열기';
+      final open = primary(openText, () => widget.onOpenLink(openUrl));
+      final soft = SoftButton(label: doneText, onPressed: applied, icon: null);
+      return LayoutBuilder(
+        builder: (context, box) {
+          // 1:1로 나눈 폭에 두 글자가 들어가지 않으면(큰 글자) 위아래로 쌓는다
+          final scaler = MediaQuery.textScalerOf(context);
+          double width(String t) {
+            final p = TextPainter(
+              text: TextSpan(text: t, style: label),
+              textDirection: TextDirection.ltr,
+              textScaler: scaler,
+              maxLines: 1,
+            )..layout();
+            return p.width;
+          }
+
+          final half = (box.maxWidth - 8) / 2;
+          final fits = width(openText) + 36 <= half && width(doneText) + 32 <= half;
+          if (!fits) {
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [open, const SizedBox(height: 8), soft]);
+          }
+          return Row(children: [Expanded(child: open), const SizedBox(width: 8), Expanded(child: soft)]);
+        },
+      );
+    }
+
+    // 맨 아래 '그 외 챙기는 공고 N건 · 다음 마감 12월 2일'
+    final nextOther = others.where((r) => r.notice.applicationDeadline != null).firstOrNull;
+    Widget? moreToggle;
+    if (others.isNotEmpty) {
+      final sub = TextStyle(fontSize: 13, height: 1.3, fontWeight: FontWeight.w600, color: c.sub);
+      final d = nextOther?.notice.applicationDeadline?.day;
+      moreToggle = Semantics(
+        button: true,
+        expanded: _expanded,
+        child: InkWell(
+          onTap: () => setState(() => _expanded = !_expanded),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        style: sub,
+                        children: [
+                          TextSpan(text: keepAll('그 외 챙기는 공고 ${others.length}건')),
+                          if (_expanded)
+                            const TextSpan(text: ' · 접기')
+                          else if (d != null) ...[
+                            const TextSpan(text: ' · 다음 마감 '),
+                            TextSpan(
+                              text: '${d.month}월 ${d.day}일',
+                              style: TextStyle(color: _soon(nextOther!.notice, widget.today) ? c.urgent : c.sub),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  Icon(_expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: c.sub),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return AnimatedSize(
+      duration: still ? Duration.zero : const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: Material(
+        color: c.card,
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // 머리줄: 남색 '지금 할 일' + 남은 날 배지(7일 안이면 연빨강). 11/30 팀장: 빨간 띠는 경고창 같아 낮춤.
+                  // 상태 이름은 아래 진행 막대가 보여 준다
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          '지금 할 일',
+                          style: TextStyle(fontSize: 13, height: 1.3, fontWeight: FontWeight.w700, color: c.onChip),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 24),
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: urgent ? c.urgentSoft : c.chip,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              keepAll('$remaining$changed'),
+                              textAlign: TextAlign.end,
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.3,
+                                fontWeight: FontWeight.w700,
+                                color: urgent ? c.urgent : c.onChip,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Semantics(
+                    button: true,
+                    child: InkWell(
+                      onTap: () => widget.onOpen(row),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Text(
+                        keepTitle(n.title),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 19, height: 1.35, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: c.ink),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  CaseSteps(current: step),
+                  if (nextText != null) ...[
+                    const SizedBox(height: 12),
+                    // 다음 할 일은 연라임 칸으로 감싼다(11/30 팀장: 카드 안 구획)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(color: nextFill, borderRadius: BorderRadius.circular(12)),
+                      child: Row(
+                        children: [
+                          ExcludeSemantics(child: Icon(Icons.schedule_rounded, size: 18, color: c.ink)),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              keepAll('다음: $nextText'),
+                              style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w600, color: c.ink),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (store != null) ...[const SizedBox(height: 10), buttons()],
+                ],
+              ),
+            ),
+            if (moreToggle != null) ...[Divider(height: 1, thickness: 1, color: c.line), moreToggle],
+            if (_expanded && others.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final r in others.take(homeCaseMoreMax))
+                      HomeThumbRow(
+                        row: r,
+                        categories: widget.categories,
+                        today: widget.today,
+                        personalized: widget.personalized,
+                        caseMeta: true,
+                        poster: widget.posterOf?.call(r),
+                        onNeedDetail: widget.onNeedDetail,
+                        onTap: () => widget.onOpen(r),
+                      ),
+                    if (others.length > homeCaseMoreMax && widget.onShowSaved != null)
+                      _TextLink(label: '저장함에서 모두 보기', onTap: widget.onShowSaved!),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TextLink extends StatelessWidget {
+  const _TextLink({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return Semantics(
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(label, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub)),
+              ),
+              Icon(Icons.chevron_right_rounded, size: 18, color: c.sub),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ───────────────────────── 이번 주 맞춤 기회: 커버 카드 (§6) ─────────────────────────
+
+/// 커버 카드 한 장의 높이(글자 배율 반영). 가로 목록 높이와 '더 보기' 카드가 같이 쓴다.
+double coverCardHeight(TextScaler scaler) {
+  final title = scaler.scale(15) * 1.4 * 2 + 2;
+  return homeCoverHeight + 12 + title + 8 + scaler.scale(22) + 14;
+}
+
+/// 가로로 넘기는 커버 카드 목록. 카드 사이 12, 양옆 여백 16, 스크롤바 없음.
+class CoverStrip extends StatelessWidget {
+  const CoverStrip({
+    super.key,
+    required this.rows,
+    required this.today,
+    required this.categories,
+    required this.personalized,
+    required this.reasonOf,
+    required this.posterOf,
+    required this.sourceOf,
+    required this.onNeedReason,
+    required this.onOpen,
+    required this.onSave,
+    this.onMore,
+  });
+
+  final List<HomeRow> rows;
+  final DateTime today;
+  final Map<String, String> categories;
+  final bool personalized;
+
+  /// 상세 조회로 얻은 구체 추천 이유. 아직 없거나 실패했으면 null(처음 문구를 그대로 둔다).
+  final String? Function(HomeRow row) reasonOf;
+
+  /// 상세 조회로 얻은 포스터 주소. 없으면 null(색 면 그대로).
+  final String? Function(HomeRow row) posterOf;
+
+  /// 상세 조회로 얻은 출처 sourceId. 없으면 null.
+  final String? Function(HomeRow row) sourceOf;
+
+  /// 카드가 화면에 만들어졌을 때(첫 프레임 뒤) 상세 조회를 부탁한다.
+  final void Function(HomeRow row) onNeedReason;
+  final void Function(HomeRow row) onOpen;
+  final void Function(HomeRow row) onSave;
+
+  /// 끝의 '공고 탭에서 더 보기' 카드. null이면 카드가 없다.
+  final VoidCallback? onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    final height = coverCardHeight(MediaQuery.textScalerOf(context));
+    final count = rows.length + (onMore == null ? 0 : 1);
+    return SizedBox(
+      height: height,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        itemCount: count,
+        separatorBuilder: (_, _) => const SizedBox(width: 12),
+        itemBuilder: (context, i) {
+          if (i >= rows.length) return _MoreCard(onTap: onMore!);
+          final r = rows[i];
+          return CoverCard(
+            key: ValueKey('cover-${r.id}'),
+            row: r,
+            today: today,
+            categories: categories,
+            personalized: personalized,
+            reason: reasonOf(r),
+            poster: posterOf(r),
+            sourceId: sourceOf(r),
+            onNeedReason: () => onNeedReason(r),
+            onOpen: () => onOpen(r),
+            onSave: () => onSave(r),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _MoreCard extends StatelessWidget {
+  const _MoreCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return SizedBox(
+      width: homeCoverWidth,
+      child: Material(
+        color: c.card,
+        borderRadius: BorderRadius.circular(20),
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: onTap,
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('공고 탭에서 더 보기', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub)),
+                  Icon(Icons.chevron_right_rounded, size: 18, color: c.sub),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 자동 커버 카드: 위 분류색 면 + 큰 흰 아이콘, 아래 제목·조건 알약·추천 이유. 카드 전체가 리포트를 여는 버튼이다.
+class CoverCard extends StatefulWidget {
+  const CoverCard({
+    super.key,
+    required this.row,
+    required this.today,
+    required this.categories,
+    required this.personalized,
+    required this.reason,
+    this.poster,
+    this.sourceId,
+    required this.onNeedReason,
+    required this.onOpen,
+    required this.onSave,
+  });
+
+  final HomeRow row;
+  final DateTime today;
+  final Map<String, String> categories;
+  final bool personalized;
+  final String? reason;
+
+  /// 포스터 주소(공고 상세의 poster_url). 있으면 커버를 포스터 윗부분으로 채운다.
+  final String? poster;
+
+  /// 상세를 받은 뒤 알게 되는 출처(sourceId). 교외 공고 커버의 '{출처} · {분류}'에 쓴다.
+  final String? sourceId;
+  final VoidCallback onNeedReason;
+  final VoidCallback onOpen;
+  final VoidCallback onSave;
+
+  @override
+  State<CoverCard> createState() => _CoverCardState();
+}
+
+class _CoverCardState extends State<CoverCard> {
+  @override
+  void initState() {
+    super.initState();
+    _request();
+  }
+
+  @override
+  void didUpdateWidget(CoverCard old) {
+    super.didUpdateWidget(old);
+    if (widget.reason == null || widget.poster == null) _request();
+  }
+
+  /// 첫 프레임을 그린 뒤에 부탁한다(홈 그리기를 기다리게 하지 않음)
+  void _request() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && (widget.reason == null || widget.poster == null)) widget.onNeedReason();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    final row = widget.row;
+    final n = row.notice;
+    final scaler = MediaQuery.textScalerOf(context);
+    final face = coverFaceOf(c, n);
+    final category = _categoryLabel(widget.categories, n);
+    final left = daysLeft(n, widget.today);
+    final dday = left == null ? '마감일 없음' : (left == 0 ? '오늘 마감' : 'D-$left');
+    final soon = left != null && left <= urgentDays;
+    final status = widget.personalized ? row.recommendation?.eligibilityStatus : null;
+    final base = homeReason(row.recommendation, personalized: widget.personalized);
+    final reason = row.majorPick && base.isEmpty ? '졸업생 진로 추천' : (widget.reason ?? base);
+    final look = status == null ? null : eligibilityLook(c, status);
+    final spoken = [
+      n.title,
+      dday,
+      ?look?.label,
+      if (widget.personalized && reason.isNotEmpty) (row.majorPick && base.isEmpty ? reason : '$reason 관련'),
+      category,
+    ].join(', ');
+    final titleHeight = scaler.scale(15) * 1.4 * 2 + 2;
+
+    return SizedBox(
+      width: homeCoverWidth,
+      child: Material(
+        color: c.card,
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          children: [
+            Semantics(
+              button: true,
+              label: spoken,
+              excludeSemantics: true,
+              onTap: widget.onOpen,
+              child: InkWell(
+                onTap: widget.onOpen,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // 커버: 분류색 면, 오른쪽 아래로 잘리는 큰 흰 아이콘 22%
+                    SizedBox(
+                      height: homeCoverHeight,
+                      child: ClipRect(
+                        child: Stack(
+                          children: [
+                            Positioned.fill(child: ColoredBox(color: face)),
+                            if (widget.poster case final url?) ...[
+                              Positioned.fill(child: PosterFill(url: url, width: homeCoverWidth)),
+                              // 포스터 위 글이 읽히게 위·아래를 어둡게(포스터 글씨와 겹쳐도 마감 알약·학교/출처 이름이 읽히도록,
+                              // 11/30 에뮬레이터 확인 뒤 아래 띠를 길고 진하게)
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                top: 0,
+                                height: 48,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [Colors.black.withValues(alpha: 0.45), Colors.black.withValues(alpha: 0)],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                height: 64,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [Colors.black.withValues(alpha: 0), Colors.black.withValues(alpha: 0.75)],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ] else
+                              Positioned(
+                                right: -18,
+                                bottom: -22,
+                                  child: coverGlyph(
+                                  n,
+                                  size: 120,
+                                  color: GwColors.onCover.withValues(alpha: 0.22),
+                                  schoolOpacity: 0.3,
+                                ),
+                              ),
+                            Positioned(
+                              left: 12,
+                              top: 12,
+                              child: Container(
+                                constraints: BoxConstraints(minHeight: scaler.scale(24)),
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                                decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(12)),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  dday,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    height: 1.2,
+                                    fontWeight: FontWeight.w700,
+                                    color: soon ? c.urgent : c.ink,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              left: 14,
+                              bottom: 12,
+                              right: 14,
+                              child: Text(
+                                _coverLabel(widget.categories, n, widget.sourceId),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w600,
+                                  color: GwColors.onCover,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            height: titleHeight,
+                            child: Text(
+                              keepTitle(n.title),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: c.ink),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            height: scaler.scale(22),
+                            child: widget.personalized
+                                ? Row(
+                                    children: [
+                                      if (look != null)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                                          decoration: BoxDecoration(
+                                            color: look.bg,
+                                            borderRadius: BorderRadius.circular(11),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            look.label,
+                                            maxLines: 1,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              height: 1.2,
+                                              fontWeight: FontWeight.w700,
+                                              color: look.fg,
+                                            ),
+                                          ),
+                                        ),
+                                      if (look != null && reason.isNotEmpty) const SizedBox(width: 6),
+                                      if (reason.isNotEmpty)
+                                        Expanded(
+                                          child: Text(
+                                            reason,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontSize: 12, color: c.muted),
+                                          ),
+                                        ),
+                                    ],
+                                  )
+                                : Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(category, style: TextStyle(fontSize: 12, color: c.muted)),
+                                  ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            // 저장: 누르는 영역 48. 저장하면 이 공고는 '지금 할 일'로 옮겨 간다.
+            // 포스터 위에서는 반투명 검정 원을 깔아 흰 포스터에서도 보이게 한다(11/30 팀장)
+            Positioned(
+              top: 0,
+              right: 0,
+              child: IconButton(
+                tooltip: '저장',
+                onPressed: widget.onSave,
+                constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+                padding: EdgeInsets.zero,
+                icon: widget.poster == null
+                    ? const GwIcon(GwGlyph.saved, size: 20, color: GwColors.onCover)
+                    : Container(
+                        key: const ValueKey('cover-save-backdrop'),
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), shape: BoxShape.circle),
+                        alignment: Alignment.center,
+                        child: const GwIcon(GwGlyph.saved, size: 18, color: GwColors.onCover),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ───────────────────────── 색 썸네일 줄 (§7) ─────────────────────────
+
+/// 흰 카드 안에 줄을 쌓는 묶음 (반지름 20, 안쪽 여백 가로 14·세로 6)
+class HomeThumbCard extends StatelessWidget {
+  const HomeThumbCard({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => GwCard(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+  );
+}
+
+/// 색 썸네일 줄. 누르면 리포트가 열린다.
+/// [caseMeta]면 메타가 '남은 날 · 다음 할 일'(그 외 챙기는 공고 펼침).
+class HomeThumbRow extends StatefulWidget {
+  const HomeThumbRow({
+    super.key,
+    required this.row,
+    required this.categories,
+    required this.today,
+    required this.personalized,
+    required this.onTap,
+    this.caseMeta = false,
+    this.poster,
+    this.onNeedDetail,
+  });
+
+  final HomeRow row;
+  final Map<String, String> categories;
+  final DateTime today;
+  final bool personalized;
+  final VoidCallback onTap;
+  final bool caseMeta;
+
+  /// 포스터 주소. 있으면 썸네일을 포스터 윗부분으로 채운다(띠 없음).
+  final String? poster;
+
+  /// 줄이 화면에 만들어진 뒤 공고 상세(포스터)를 부탁한다.
+  final void Function(HomeRow row)? onNeedDetail;
+
+  @override
+  State<HomeThumbRow> createState() => _HomeThumbRowState();
+}
+
+class _HomeThumbRowState extends State<HomeThumbRow> {
+  @override
+  void initState() {
+    super.initState();
+    _request();
+  }
+
+  @override
+  void didUpdateWidget(HomeThumbRow old) {
+    super.didUpdateWidget(old);
+    if (widget.poster == null) _request();
+  }
+
+  void _request() {
+    final ask = widget.onNeedDetail;
+    if (ask == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.poster == null) ask(widget.row);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final row = widget.row;
+    final categories = widget.categories;
+    final today = widget.today;
+    final personalized = widget.personalized;
+    final onTap = widget.onTap;
+    final caseMeta = widget.caseMeta;
+    final c = context.gw;
+    final n = row.notice;
+    final category = _categoryLabel(categories, n);
+    final left = daysLeft(n, today);
+    final soon = left != null && left <= urgentDays;
+    final String when;
+    if (caseMeta && row.view != null) {
+      when = row.view!.remaining;
+    } else if (left == null) {
+      when = '마감일 없음';
+    } else if (left == 0) {
+      when = '오늘 마감';
+    } else if (left > 14) {
+      final d = n.applicationDeadline!.day;
+      when = '${d.month}월 ${d.day}일';
+    } else {
+      when = 'D-$left';
+    }
+    final reason = homeReason(row.recommendation, personalized: personalized);
+    final tail = caseMeta ? (row.view?.next?.text ?? '') : (reason.isNotEmpty ? reason : category);
+    final status = personalized ? row.recommendation?.eligibilityStatus : null;
+    final spoken = [
+      n.title,
+      when,
+      if (!caseMeta && reason.isNotEmpty) '$reason 관련',
+      if (caseMeta && tail.isNotEmpty) tail,
+      if (status != null) eligibilityLook(c, status).label,
+    ].join(', ');
+    return Semantics(
+      button: true,
+      label: spoken,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(color: coverFaceOf(c, n), borderRadius: BorderRadius.circular(14)),
+                alignment: Alignment.center,
+                child: widget.poster != null
+                    ? SizedBox.expand(child: PosterFill(url: widget.poster!, width: 52))
+                    : coverGlyph(n, size: schoolOf(n) == null ? 26 : 30, color: GwColors.onCover),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      keepTitle(n.title),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: c.ink),
+                    ),
+                    const SizedBox(height: 2),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: keepAll(when),
+                            style: TextStyle(fontWeight: FontWeight.w600, color: soon ? c.urgent : c.sub),
+                          ),
+                          if (tail.isNotEmpty)
+                            TextSpan(
+                              text: ' · ${keepAll(tail)}',
+                              style: caseMeta ? TextStyle(color: c.accent) : null,
+                            ),
+                        ],
+                      ),
+                      maxLines: caseMeta ? 2 : 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, height: 1.35, color: c.muted),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

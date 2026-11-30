@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -12,6 +13,8 @@ import 'credits_screen.dart';
 import 'format.dart';
 import 'guest_scope.dart';
 import 'report_marks.dart';
+import 'intro_motion.dart';
+import 'logo.dart';
 import 'skeleton.dart';
 import 'theme.dart';
 
@@ -37,6 +40,7 @@ Future<({AnalysisResponse response, AnalysisChips chips})?> runAnalysisFlow(
   required AgentChipStore store,
   required String noticeId,
   required String? title,
+  List<String> readingHints = const [],
 }) async {
   final messenger = ScaffoldMessenger.of(context);
   final navigator = Navigator.of(context);
@@ -76,6 +80,7 @@ Future<({AnalysisResponse response, AnalysisChips chips})?> runAnalysisFlow(
           title: title,
           chips: chips,
           requestId: newRequestId(),
+          readingHints: readingHints,
         ),
       ),
     );
@@ -621,6 +626,9 @@ class _RememberSwitch extends StatelessWidget {
 /// 분석을 요청하고 기다린다 (명세 §11.3). 단계 표시는 실제 진행이 아니라 시간 기준이며 마지막 단계에서 멈춘다.
 /// 성공하면 [AgentWaitResult.done]으로 닫힌다. 실패하면 이 화면에서 안내하고, 다시 시도는 같은 요청 id를 쓴다
 /// (서버가 같은 id로 두 번 차감하지 않는다). 화면을 나가도 서버는 분석을 끝까지 처리해 저장한다.
+///
+/// 움직임(motion-polish-spec §3): 머리 말풍선·진행 띠·단계별 '읽는 것' 칩. 진행 띠는 시간 기준 추정이며 응답 전에는 90%를 넘지 않고,
+/// 숫자·남은 시간은 보이지 않는다. 응답이 오면 단계 체크 → 띠 100% → '분석 완료' → 450ms 뒤 닫힌다(누르면 바로).
 class AgentWaitScreen extends StatefulWidget {
   const AgentWaitScreen({
     super.key,
@@ -629,6 +637,7 @@ class AgentWaitScreen extends StatefulWidget {
     required this.title,
     required this.chips,
     required this.requestId,
+    this.readingHints = const [],
   });
 
   final NoticeRepository repository;
@@ -636,6 +645,9 @@ class AgentWaitScreen extends StatefulWidget {
   final String? title;
   final AnalysisChips chips;
   final String requestId;
+
+  /// '공고 읽는 중' 단계에 보일 공고 조건 이름(체크리스트 이름표). 비면 칩 없이 단계 줄만 보인다.
+  final List<String> readingHints;
 
   @override
   State<AgentWaitScreen> createState() => _AgentWaitScreenState();
@@ -645,11 +657,42 @@ class AgentWaitScreen extends StatefulWidget {
 const _stepAt = [Duration(seconds: 9), Duration(seconds: 20)];
 const _steps = ['공고 읽는 중', '내 정보와 비교 중', '정리 중'];
 
-class _AgentWaitScreenState extends State<AgentWaitScreen> {
+/// 진행 띠가 90%에 다가가는 속도(초). 채움 = 0.9 × (1 − e^(−t/14))
+const _barSeconds = 14.0;
+
+/// 응답 뒤 체크 간격, 띠 채움, 완료 글자가 보이는 시간
+const _checkGap = Duration(milliseconds: 120);
+const _fillTime = Duration(milliseconds: 300);
+const _doneHold = Duration(milliseconds: 450);
+
+/// 리포트 칸 이름. 상세 분석 카드의 칩과 기다리는 화면의 뼈대 제목, 리포트 화면이 같은 이름을 쓴다.
+const analysisReportSections = ['나와 이 공고', '지원 자격', '지원 전 할 일', '필요한 역량'];
+
+class _AgentWaitScreenState extends State<AgentWaitScreen> with TickerProviderStateMixin {
   int _step = 0;
   Object? _error;
   final List<Timer> _timers = [];
   bool _started = false;
+
+  /// 화면을 연 뒤 지난 시간(진행 띠). 120초 동안 돌고 그 뒤로는 90%에 가까운 값에 머문다.
+  late final _clock = AnimationController(vsync: this, duration: const Duration(seconds: 120));
+  late final _fill = AnimationController(vsync: this, duration: _fillTime);
+  late final _dots = AnimationController(vsync: this, duration: const Duration(seconds: 1));
+  double _fillFrom = 0;
+
+  /// 응답을 받으면 채워진다. 닫히기 전 마무리 장면이 도는 동안만 있다.
+  AnalysisResponse? _response;
+  bool _complete = false;
+  bool _closed = false;
+
+  /// 질문 화면에서 고른 답의 이름. 사전을 읽기 전·읽지 못했으면 null
+  List<String>? _answerNames;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAnswerNames();
+  }
 
   @override
   void didChangeDependencies() {
@@ -664,23 +707,65 @@ class _AgentWaitScreenState extends State<AgentWaitScreen> {
     for (final t in _timers) {
       t.cancel();
     }
+    _clock.dispose();
+    _fill.dispose();
+    _dots.dispose();
     super.dispose();
   }
 
-  void _startSteps() {
+  /// 고른 답의 id를 질문 화면과 같은 사전 이름으로 바꾼다. 읽지 못하면 칩을 만들지 않는다(새 문구를 지어내지 않음).
+  Future<void> _loadAnswerNames() async {
+    final chips = widget.chips;
+    if (chips.isEmpty) return;
+    try {
+      final r = widget.repository;
+      Future<List<String>> names(String dictionary, Iterable<String> ids) async {
+        final items = await r.dictionary(dictionary);
+        return [for (final id in ids) ?items.where((i) => i.id == id).firstOrNull?.name];
+      }
+
+      final out = [
+        ...await names('experience_chips', chips.experience),
+        ...await names('period_chips', [?chips.period]),
+        ...await names('region_chips', chips.regions),
+      ];
+      if (mounted) setState(() => _answerNames = out);
+    } catch (_) {
+      // 이름을 못 읽으면 '내 정보와 비교 중' 단계에 칩이 없다.
+    }
+  }
+
+  void _stopTimers() {
     for (final t in _timers) {
       t.cancel();
     }
     _timers.clear();
+  }
+
+  void _startSteps() {
+    _stopTimers();
+    _response = null;
+    _complete = false;
     if (_still(context)) {
       // 애니메이션 줄이기: 움직이지 않고 마지막 단계로 고정
       _step = _steps.length - 1;
       return;
     }
     _step = 0;
+    _clock.forward(from: 0);
+    _dots.repeat();
     for (final (i, at) in _stepAt.indexed) {
       _timers.add(Timer(at, () => mounted ? setState(() => _step = i + 1) : null));
     }
+  }
+
+  /// 지금 진행 띠 값. 응답 전에는 시간 기준(최대 90%), 응답 뒤에는 그 값에서 100%로.
+  double get _progress {
+    if (_response != null) {
+      if (_fill.value >= 1) return 1;
+      return _fillFrom + (1 - _fillFrom) * Curves.easeOutCubic.transform(_fill.value);
+    }
+    return 0.9 * (1 - math.exp(-(_clock.value * 120) / _barSeconds));
   }
 
   /// [retry]이면 실패 안내를 걷고 같은 요청 id로 다시 보낸다.
@@ -699,13 +784,49 @@ class _AgentWaitScreenState extends State<AgentWaitScreen> {
         requestId: widget.requestId,
         chips: widget.chips,
       );
-      if (mounted) Navigator.of(context).pop(AgentWaitResult.done(response));
+      if (mounted) _onResponse(response);
     } catch (e) {
-      for (final t in _timers) {
-        t.cancel();
-      }
+      _stopTimers();
+      _clock.stop();
+      _dots.stop();
       if (mounted) setState(() => _error = e);
     }
+  }
+
+  /// 응답이 오면 남은 단계 체크(120ms 간격) → 띠 100%(300ms) → '분석 완료' → 450ms 뒤 닫힘.
+  void _onResponse(AnalysisResponse response) {
+    if (_still(context)) {
+      _close(response);
+      return;
+    }
+    _stopTimers();
+    final from = _progress;
+    _clock.stop();
+    setState(() {
+      _fillFrom = from;
+      _response = response;
+    });
+    final remaining = _steps.length - _step;
+    for (var i = 1; i <= remaining; i++) {
+      _timers.add(Timer(_checkGap * i, () => mounted ? setState(() => _step++) : null));
+    }
+    final checksEnd = _checkGap * remaining;
+    _timers.add(Timer(checksEnd, () => mounted ? _fill.forward(from: 0) : null));
+    _timers.add(
+      Timer(checksEnd + _fillTime, () {
+        if (!mounted) return;
+        _dots.stop();
+        setState(() => _complete = true);
+      }),
+    );
+    _timers.add(Timer(checksEnd + _fillTime + _doneHold, _close));
+  }
+
+  void _close([AnalysisResponse? response]) {
+    final done = response ?? _response;
+    if (_closed || done == null || !mounted) return;
+    _closed = true;
+    Navigator.of(context).pop(AgentWaitResult.done(done));
   }
 
   Widget _failure(Object error) {
@@ -747,49 +868,150 @@ class _AgentWaitScreenState extends State<AgentWaitScreen> {
     }
   }
 
+  /// '공고 읽는 중'에 보일 조건 이름: 중복을 뺀 앞 4개
+  List<String> get _hints => widget.readingHints.toSet().take(4).toList();
+
+  /// '내 정보와 비교 중'에 보일 칩. 고른 답이 모두 비었으면 '공고 요구 사항 기준' 하나
+  List<String> get _answers => widget.chips.isEmpty ? const ['공고 요구 사항 기준'] : (_answerNames ?? const []);
+
+  Widget _head(BuildContext context, bool still) {
+    final c = context.gw;
+    final text = _complete ? '분석 완료' : _steps[math.min(_step, _steps.length - 1)];
+    final style = TextStyle(fontSize: 21, height: 1.4, fontWeight: FontWeight.w700, letterSpacing: -0.5, color: c.ink);
+    final head = Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 14),
+      child: Row(
+        children: [
+          GwBubbleMark(height: 34, color: c.lime, dotColor: c.limeInk, dots: still ? null : _dots),
+          const SizedBox(width: 14),
+          Expanded(
+            child: AnimatedSwitcher(
+              duration: still ? Duration.zero : const Duration(milliseconds: 320),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeOutCubic,
+              layoutBuilder: (current, previous) =>
+                  Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
+              transitionBuilder: (child, animation) {
+                final incoming = child.key == ValueKey(text);
+                return AnimatedBuilder(
+                  animation: animation,
+                  builder: (_, child) => Opacity(
+                    opacity: animation.value,
+                    // 새 글자는 아래에서 올라오고, 앞 글자는 위로 올라가며 사라진다
+                    child: Transform.translate(
+                      offset: Offset(0, (incoming ? 8 : -8) * (1 - animation.value)),
+                      child: child,
+                    ),
+                  ),
+                  child: child,
+                );
+              },
+              child: Text(text, key: ValueKey(text), style: style),
+            ),
+          ),
+        ],
+      ),
+    );
+    // 단계 줄과 같은 말을 두 번 읽지 않는다. 완료 때만 '분석 완료'를 한 번 읽는다.
+    return _complete
+        ? Semantics(liveRegion: true, container: true, label: '분석 완료', excludeSemantics: true, child: head)
+        : ExcludeSemantics(child: head);
+  }
+
+  Widget _bar(BuildContext context) {
+    final c = context.gw;
+    return ExcludeSemantics(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(2),
+        child: Container(
+          key: const ValueKey('analysis-progress'),
+          height: 4,
+          color: c.neutral,
+          alignment: Alignment.centerLeft,
+          child: AnimatedBuilder(
+            animation: Listenable.merge([_clock, _fill]),
+            builder: (_, _) =>
+                FractionallySizedBox(widthFactor: _progress.clamp(0.0, 1.0), child: ColoredBox(color: c.cta)),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
+    final still = _still(context);
     return Scaffold(
       appBar: GwTopBar(title: widget.title),
       body: switch (_error) {
         final error? => _failure(error),
-        _ => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-          children: [
-            Semantics(
-              liveRegion: true,
-              container: true,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-                decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(20)),
-                child: Column(
+        _ => GestureDetector(
+          // 마무리 장면 중에 누르면 바로 넘어간다
+          behavior: _response == null ? HitTestBehavior.deferToChild : HitTestBehavior.opaque,
+          onTap: _response == null ? null : _close,
+          // 아래 시스템 바(제스처 막대) 높이만큼 더 비운다. 11/30 팀장: 맨 아래 안내 문장이 반쯤 잘림
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + MediaQuery.paddingOf(context).bottom),
+            children: [
+              // 애니메이션 줄이기: 머리 글자 없이 단계 줄만(같은 글자를 두 번 보이지 않음)
+              if (!still) _head(context, still),
+              if (!still) ...[_bar(context), const SizedBox(height: 16)],
+              Semantics(
+                liveRegion: true,
+                container: true,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                  decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(20)),
+                  child: Column(
+                    children: [
+                      for (final (i, label) in _steps.indexed)
+                        _StepLine(
+                          index: i,
+                          label: label,
+                          step: _step,
+                          last: i == _steps.length - 1,
+                          // 애니메이션 줄이기에서는 칩을 보이지 않는다(움직임으로만 나타나는 정보)
+                          chips: switch (i) {
+                            0 when !still && _hints.isNotEmpty => _StepChips(
+                              labels: _hints,
+                              interval: const Duration(milliseconds: 1200),
+                              marked: true,
+                              passed: _step > 0,
+                            ),
+                            1 when !still && _step >= 1 && _answers.isNotEmpty => _StepChips(
+                              labels: _answers,
+                              interval: const Duration(milliseconds: 400),
+                              marked: false,
+                              passed: _step > 1,
+                            ),
+                            _ => null,
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _ReportSkeletons(named: !still && _step >= _steps.length - 1),
+              Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (final (i, label) in _steps.indexed)
-                      _StepLine(index: i, label: label, step: _step, last: i == _steps.length - 1),
+                    ExcludeSemantics(child: Icon(Icons.info_rounded, size: 20, color: c.muted)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        keepAll('화면을 나가도 분석은 계속됩니다. 끝나면 이 공고에서 볼 수 있습니다.'),
+                        style: TextStyle(fontSize: 14, height: 1.7, color: c.sub),
+                      ),
+                    ),
                   ],
                 ),
               ),
-            ),
-            const SizedBox(height: 12),
-            const _ReportSkeletons(),
-            Padding(
-              padding: const EdgeInsets.only(top: 16),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ExcludeSemantics(child: Icon(Icons.info_rounded, size: 20, color: c.muted)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      keepAll('화면을 나가도 분석은 계속됩니다. 끝나면 이 공고에서 볼 수 있습니다.'),
-                      style: TextStyle(fontSize: 14, height: 1.7, color: c.sub),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       },
     );
@@ -797,51 +1019,137 @@ class _AgentWaitScreenState extends State<AgentWaitScreen> {
 }
 
 class _StepLine extends StatelessWidget {
-  const _StepLine({required this.index, required this.label, required this.step, required this.last});
+  const _StepLine({required this.index, required this.label, required this.step, required this.last, this.chips});
 
   final int index;
   final String label;
   final int step;
   final bool last;
 
+  /// 이 단계에서 읽는 것(꾸밈). 줄 아래에 붙고, 줄 높이가 늘면 부드럽게 밀린다.
+  final Widget? chips;
+
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
     final done = index < step;
     final now = index == step;
-    final change = _still(context) ? Duration.zero : const Duration(milliseconds: 320);
+    final still = _still(context);
+    final change = still ? Duration.zero : const Duration(milliseconds: 320);
     return Container(
-      constraints: const BoxConstraints(minHeight: 52),
       decoration: BoxDecoration(
         border: last ? null : Border(bottom: BorderSide(color: c.line)),
       ),
-      child: Row(
-        children: [
-          AnimatedContainer(
-            duration: change,
-            curve: Curves.easeOutCubic,
-            width: 26,
-            height: 26,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(shape: BoxShape.circle, color: now ? c.cta : (done ? c.chip : c.neutral)),
-            child: done
-                ? Icon(Icons.check_rounded, size: 17, color: c.onChip)
-                : Text(
-                    '${index + 1}',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: now ? c.onCta : c.muted),
+      child: AnimatedSize(
+        duration: still ? Duration.zero : const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        alignment: Alignment.topCenter,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 52),
+              child: Row(
+                children: [
+                  AnimatedContainer(
+                    duration: change,
+                    curve: Curves.easeOutCubic,
+                    width: 26,
+                    height: 26,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: now ? c.cta : (done ? c.chip : c.neutral)),
+                    child: done
+                        ? Icon(Icons.check_rounded, size: 17, color: c.onChip)
+                        : Text(
+                            '${index + 1}',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: now ? c.onCta : c.muted),
+                          ),
                   ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: now ? FontWeight.w700 : FontWeight.w400,
-                color: now ? c.ink : (done ? c.sub : c.muted),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: now ? FontWeight.w700 : FontWeight.w400,
+                        color: now ? c.ink : (done ? c.sub : c.muted),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
+            if (chips != null) Padding(padding: const EdgeInsets.only(left: 38, bottom: 12), child: chips),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 단계가 읽는 것을 칩으로 하나씩 보인다. 이 위젯이 만들어질 때(단계에 들어갈 때)부터 [interval] 간격으로 나타나고,
+/// 지난 단계의 칩은 흐리게 남는다. 글자는 공고·사용자 자료에서 온 말이라 그대로 보이고, 화면 읽기에서는 뺀다(꾸밈).
+class _StepChips extends StatefulWidget {
+  const _StepChips({required this.labels, required this.interval, required this.marked, required this.passed});
+
+  final List<String> labels;
+  final Duration interval;
+
+  /// 칩마다 형광펜이 그어지는지(공고 조건 이름)
+  final bool marked;
+  final bool passed;
+
+  @override
+  State<_StepChips> createState() => _StepChipsState();
+}
+
+class _StepChipsState extends State<_StepChips> {
+  int _shown = 1;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(widget.interval, (t) {
+      if (!mounted) return;
+      if (_shown >= widget.labels.length) {
+        t.cancel();
+        return;
+      }
+      setState(() => _shown++);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    final style = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: widget.passed ? c.muted : c.sub);
+    return ExcludeSemantics(
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          for (final label in widget.labels.take(_shown))
+            TweenAnimationBuilder<double>(
+              key: ValueKey(label),
+              tween: Tween(begin: 0, end: 1),
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+              builder: (_, t, child) => Opacity(opacity: t, child: child),
+              child: Container(
+                height: 28,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: c.neutral, borderRadius: BorderRadius.circular(14)),
+                child: widget.marked ? Marker(label, style: style, animate: !widget.passed) : Text(label, style: style),
+              ),
+            ),
         ],
       ),
     );
@@ -849,8 +1157,11 @@ class _StepLine extends StatelessWidget {
 }
 
 /// 리포트 칸 네 개 모양의 뼈대. 밝기만 은은하게 바뀌고, 애니메이션 줄이기이면 멈춘다.
+/// [named]이면(3단계 '정리 중') 제목 막대가 진짜 칸 이름으로 120ms 간격으로 차례로 바뀐다(흐려졌다 나타남 240ms).
 class _ReportSkeletons extends StatelessWidget {
-  const _ReportSkeletons();
+  const _ReportSkeletons({this.named = false});
+
+  final bool named;
 
   static const _shapes = [
     [0.92, 0.78, 0.6],
@@ -861,19 +1172,20 @@ class _ReportSkeletons extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.gw;
     return GwSkeleton(
       child: Column(
         children: [
-          for (final lines in _shapes)
+          for (final (i, lines) in _shapes.indexed)
             Container(
               width: double.infinity,
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(color: context.gw.card, borderRadius: BorderRadius.circular(20)),
+              decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(20)),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const FractionallySizedBox(widthFactor: 0.46, child: SkeletonBox(height: 18, radius: 8)),
+                  _SkeletonTitle(name: analysisReportSections[i], named: named, delayMs: i * 120),
                   for (final w in lines) ...[
                     const SizedBox(height: 10),
                     FractionallySizedBox(widthFactor: w, child: const SkeletonBox(height: 14, radius: 8)),
@@ -887,11 +1199,78 @@ class _ReportSkeletons extends StatelessWidget {
   }
 }
 
+/// 제목 막대 → 칸 이름. 막대가 흐려지고 이름이 나타난다.
+class _SkeletonTitle extends StatelessWidget {
+  const _SkeletonTitle({required this.name, required this.named, required this.delayMs});
+
+  final String name;
+  final bool named;
+  final int delayMs;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    const bar = FractionallySizedBox(widthFactor: 0.46, child: SkeletonBox(height: 18, radius: 8));
+    final label = Text(name, style: TextStyle(fontSize: 17, height: 1.4, fontWeight: FontWeight.w700, color: c.sub));
+    return SizedBox(
+      height: 24,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: named ? 1 : 0),
+        duration: Duration(milliseconds: 240 + delayMs),
+        curve: Interval(delayMs / (240 + delayMs), 1, curve: Curves.easeOutCubic),
+        builder: (_, t, _) => Stack(
+          alignment: Alignment.centerLeft,
+          children: [
+            if (t < 1) Opacity(opacity: (1 - t * 2).clamp(0.0, 1.0), child: bar),
+            if (t > 0) Opacity(opacity: (t * 2 - 1).clamp(0.0, 1.0), child: label),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 // ───────────────────────── 리포트 ─────────────────────────
+
+/// 한 번 재생되는 움직임의 진행값(0~1). [started] 전에는 0, 애니메이션 줄이기면 바로 1(마지막 모습).
+/// 곡선은 easeOutCubic. 투명도·이동·크기·색만 바꾸는 데 쓴다.
+class _Timed extends StatelessWidget {
+  const _Timed({
+    required this.delay,
+    required this.duration,
+    required this.started,
+    required this.builder,
+    this.curve = Curves.easeOutCubic,
+    this.child,
+  });
+
+  final int delay;
+  final int duration;
+  final bool started;
+  final Curve curve;
+  final Widget Function(BuildContext context, double t, Widget? child) builder;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_still(context)) return builder(context, 1, child);
+    if (!started) return builder(context, 0, child);
+    final total = delay + duration;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: total),
+      curve: Interval(delay / total, 1, curve: curve),
+      builder: builder,
+      child: child,
+    );
+  }
+}
 
 /// 상세 분석 리포트 (명세 §11.2): 나와 이 공고 → 지원 자격 → 지원 전 할 일 → 필요한 역량. 서버 판정이 미충족이면 지원 자격이 맨 위.
 /// 서버가 준 글을 그대로 보이고, 지원 자격을 앱이 다시 판정하지 않는다.
 /// 날짜·고른 '해 본 것'·작은따옴표 인용은 형광펜으로, '지원 전 할 일' 줄은 눌러서 체크한다(report-reminder-spec §4·§5.1).
+///
+/// [reveal]이면(방금 받은 분석) 화면 이동이 끝난 뒤 칸이 차례로 떠오른다(motion-polish-spec §4). 받은 분석 보기·애니메이션 줄이기는 바로 다 보인다.
 class AnalysisReportScreen extends StatefulWidget {
   const AnalysisReportScreen({
     super.key,
@@ -903,9 +1282,14 @@ class AnalysisReportScreen extends StatefulWidget {
     this.caseLineOf,
     this.repository,
     this.experienceNames = const [],
+    this.reveal = false,
+    this.source,
   });
 
   final AnalysisResponse response;
+
+  /// 맨 아래 원문 버튼('원문에서 확인하기' 등). 지원 전 할 일을 읽고 바로 원문을 열 수 있게(11/30 팀장). 없으면 버튼이 없다
+  final ({String label, VoidCallback onTap})? source;
 
   /// 저장한 공고(지원 건)면 '내 지원 · 상태 · 다음 할 일 · 남은 날' 한 줄. 리포트 카드와 같은 문구(D-052).
   /// 체크로 상태가 바뀌면 다시 읽도록 함수로 받는다.
@@ -930,11 +1314,42 @@ class AnalysisReportScreen extends StatefulWidget {
   /// '해 본 것'을 고르지 않고 분석했을 때만 맨 위에 안내한다 (명세 §5.2)
   final bool skippedExperience;
 
+  /// 방금 받은 분석이라 칸이 차례로 떠오르게 할지
+  final bool reveal;
+
   @override
   State<AnalysisReportScreen> createState() => _AnalysisReportScreenState();
 }
 
 class _AnalysisReportScreenState extends State<AnalysisReportScreen> {
+  /// 화면 이동이 끝나 칸이 떠오르기 시작해도 되는지
+  bool _started = false;
+  Animation<double>? _routeAnimation;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!widget.reveal || _started || _routeAnimation != null) return;
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null || animation.isCompleted) {
+      _started = true;
+      return;
+    }
+    _routeAnimation = animation..addStatusListener(_onRouteStatus);
+  }
+
+  void _onRouteStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed) return;
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    if (mounted) setState(() => _started = true);
+  }
+
+  @override
+  void dispose() {
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    super.dispose();
+  }
+
   bool _busy = false;
 
   String get _noticeId => widget.response.noticeId;
@@ -992,17 +1407,27 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
-    final r = widget.response.report;
+    final response = widget.response;
     final title = widget.title;
+    final r = response.report;
     final cases = ApplicationCaseScope.maybeOf(context); // 체크할 때마다 다시 그린다
     final caseLine = widget.caseLineOf?.call();
     final names = widget.experienceNames;
-    final eligibilityStatus = widget.eligibilityStatus;
-    final eligibilityCard = _ReportCard(title: '지원 자격', text: r.eligibility, style: _BodyStyle.bullets, names: names);
+    final cards = <(String, String, _BodyStyle)>[
+      (analysisReportSections[0], r.fit, _BodyStyle.bullets),
+      (analysisReportSections[1], r.eligibility, _BodyStyle.bullets),
+      (analysisReportSections[2], r.todo, _BodyStyle.todo),
+      (analysisReportSections[3], r.skills, _BodyStyle.chips),
+    ];
+    // 기본 순서: 나와 이 공고 → 지원 자격 → 지원 전 할 일 → 필요한 역량 (명세 §11.2). 미충족이면 지원 자격이 맨 위
+    if (widget.eligibilityStatus == 'not_met') cards.insert(0, cards.removeAt(1));
+    // 칸은 150ms부터 110ms 간격으로 떠오른다. 맨 아래 안내는 마지막 칸과 함께
+    int delayOf(int i) => 150 + i * 110;
+    final reveal = widget.reveal;
     return Scaffold(
       appBar: GwTopBar(title: title),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+        padding: EdgeInsets.fromLTRB(16, 4, 16, 32 + MediaQuery.paddingOf(context).bottom),
         children: [
           if (title != null)
             Padding(
@@ -1015,7 +1440,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 14),
             child: Text(
-              widget.response.fromCache
+              response.fromCache
                   ? (widget.receivedAt == null ? '받은 분석' : '받은 분석 · ${shortDateTime(widget.receivedAt!)}')
                   : '내 기준 상세 분석',
               style: captionStyle(context),
@@ -1049,23 +1474,35 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen> {
                 style: TextStyle(fontSize: 15, height: 1.6, color: c.body),
               ),
             ),
-          // 기본 순서: 나와 이 공고 → 지원 자격 → 지원 전 할 일 → 필요한 역량 (명세 §11.2)
-          if (eligibilityStatus == 'not_met') eligibilityCard,
-          _ReportCard(title: '나와 이 공고', text: r.fit, style: _BodyStyle.bullets, names: names),
-          if (eligibilityStatus != 'not_met') eligibilityCard,
-          _ReportCard(
-            title: '지원 전 할 일',
-            text: r.todo,
-            style: _BodyStyle.todo,
-            names: names,
-            isChecked: cases == null ? null : (line) => cases.isTodoChecked(_noticeId, line),
-            onCheck: cases == null ? null : _toggle,
+          for (final (i, card) in cards.indexed)
+            _ReportCard(
+              title: card.$1,
+              text: card.$2,
+              style: card.$3,
+              names: card.$3 == _BodyStyle.chips ? const [] : names,
+              isChecked: card.$3 == _BodyStyle.todo && cases != null ? (line) => cases.isTodoChecked(_noticeId, line) : null,
+              onCheck: card.$3 == _BodyStyle.todo && cases != null ? _toggle : null,
+              reveal: reveal ? (delay: delayOf(i), started: _started) : null,
+            ),
+          Builder(
+            builder: (context) {
+              final note = Padding(
+                padding: const EdgeInsets.fromLTRB(2, 4, 2, 0),
+                child: Text(keepAll('AI가 공고와 내 정보로 정리한 내용입니다. 합격 가능성과는 관계없습니다.'), style: captionStyle(context)),
+              );
+              return reveal ? GwRise(delay: delayOf(cards.length - 1), started: _started, child: note) : note;
+            },
           ),
-          _ReportCard(title: '필요한 역량', text: r.skills, style: _BodyStyle.chips),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(2, 4, 2, 0),
-            child: Text(keepAll('AI가 공고와 내 정보로 정리한 내용입니다. 합격 가능성과는 관계없습니다.'), style: captionStyle(context)),
-          ),
+          if (widget.source case final s?)
+            Padding(
+              padding: const EdgeInsets.only(top: 20),
+              child: FilledButton.icon(
+                onPressed: s.onTap,
+                iconAlignment: IconAlignment.end,
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: Text(s.label),
+              ),
+            ),
         ],
       ),
     );
@@ -1104,6 +1541,7 @@ const skillsUnknown = '요구 역량을 확인하기 어렵습니다';
   return (m.group(1), line.substring(m.end));
 }
 
+/// 리포트 한 칸. [reveal]이 있으면 그 시각(ms)부터 떠오르고, 칸이 나온 뒤 할 일 네모가 차례로 반짝이고 역량 칩이 하나씩 커진다.
 class _ReportCard extends StatelessWidget {
   const _ReportCard({
     required this.title,
@@ -1112,11 +1550,13 @@ class _ReportCard extends StatelessWidget {
     this.names = const [],
     this.isChecked,
     this.onCheck,
+    this.reveal,
   });
 
   final String title;
   final String text;
   final _BodyStyle style;
+  final ({int delay, bool started})? reveal;
 
   /// 형광펜으로 칠할 '해 본 것' 이름. 역량 칩 칸은 칠하지 않는다.
   final List<String> names;
@@ -1130,6 +1570,9 @@ class _ReportCard extends StatelessWidget {
     final c = context.gw;
     final lines = reportLines(text);
     final body = TextStyle(fontSize: 15, height: 1.7, color: c.body);
+    final reveal = this.reveal;
+    // 칸이 다 떠오른 뒤(600ms)부터 안쪽 움직임
+    final inner = reveal == null ? 0 : reveal.delay + 600;
     final Widget content;
     // 역량은 한 줄이어도 칩. '확인하기 어렵습니다' 안내 문장은 일반 문장으로
     if (style == _BodyStyle.chips &&
@@ -1139,15 +1582,24 @@ class _ReportCard extends StatelessWidget {
         spacing: 8,
         runSpacing: 8,
         children: [
-          for (final l in lines)
-            Container(
-              height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(17)),
-              child: Text(
-                l,
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.onChip),
+          for (final (i, l) in lines.indexed)
+            _revealed(
+              reveal,
+              delay: inner + i * 50,
+              duration: 240,
+              builder: (t, child) => Opacity(
+                opacity: t,
+                child: Transform.scale(scale: 0.9 + 0.1 * t, child: child),
+              ),
+              child: Container(
+                height: 34,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(17)),
+                child: Text(
+                  l,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.onChip),
+                ),
               ),
             ),
         ],
@@ -1173,22 +1625,31 @@ class _ReportCard extends StatelessWidget {
       content = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final l in lines)
+          for (final (i, l) in lines.indexed)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 3),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (style == _BodyStyle.todo)
-                    // 눌러서 체크하는 칸이 아니라 할 일을 구분하는 표시다.
+                    // 눌러서 체크하는 칸이 아니라 할 일을 구분하는 표시다. 떠오른 뒤 줄마다 테두리가 한 번 반짝인다(체크 표시는 그리지 않음).
                     ExcludeSemantics(
-                      child: Container(
-                        width: 22,
-                        height: 22,
-                        margin: const EdgeInsets.only(top: 3, right: 10),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(7),
-                          border: Border.all(color: c.faint, width: 1.5),
+                      child: _revealed(
+                        reveal,
+                        delay: inner + i * 70,
+                        duration: 500,
+                        curve: Curves.linear,
+                        builder: (t, _) => Container(
+                          width: 22,
+                          height: 22,
+                          margin: const EdgeInsets.only(top: 3, right: 10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(7),
+                            border: Border.all(
+                              color: Color.lerp(c.faint, c.accent, math.sin(math.pi * t))!,
+                              width: 1.5,
+                            ),
+                          ),
                         ),
                       ),
                     )
@@ -1208,7 +1669,7 @@ class _ReportCard extends StatelessWidget {
         ],
       );
     }
-    return Container(
+    final card = Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(18),
@@ -1227,6 +1688,27 @@ class _ReportCard extends StatelessWidget {
           content,
         ],
       ),
+    );
+    return reveal == null ? card : GwRise(delay: reveal.delay, started: reveal.started, child: card);
+  }
+
+  /// [reveal]이 없으면(받은 분석 보기) 움직임 없이 마지막 모습
+  Widget _revealed(
+    ({int delay, bool started})? reveal, {
+    required int delay,
+    required int duration,
+    required Widget Function(double t, Widget? child) builder,
+    Curve curve = Curves.easeOutCubic,
+    Widget? child,
+  }) {
+    if (reveal == null) return builder(1, child);
+    return _Timed(
+      delay: delay,
+      duration: duration,
+      started: reveal.started,
+      curve: curve,
+      builder: (_, t, c) => builder(t, c),
+      child: child,
     );
   }
 }
@@ -1349,9 +1831,12 @@ class _TodoLine extends StatelessWidget {
 // ───────────────────────── 공고 상세의 버튼 ─────────────────────────
 
 /// 공고 상세의 상세 분석 버튼 (명세 §11.1, §11.4). 세 상태:
-/// 크레딧 있음 '내 기준으로 자세히 보기' / 받은 분석 있음 '받은 분석 보기'(무료) / 크레딧 없음(흐리게).
+/// 크레딧 있음 '내 기준으로 자세히 보기'(카드로 감쌈, motion-polish-spec §2) / 받은 분석 있음 '받은 분석 보기'(무료) / 크레딧 없음(흐리게).
 /// 받은 분석은 크레딧과 상관없이 볼 수 있어 받은 분석이 먼저다.
-class AnalysisAction extends StatelessWidget {
+///
+/// 카드가 화면 세로 60% 이상 보이는 첫 순간에 한 번: 형광펜 → 칩 4개 떠오름 → 버튼 위로 빛 띠.
+/// 보임 판정은 가까운 스크롤 영역의 위치를 보고 한다(새 패키지 없음). 애니메이션 줄이기면 처음부터 다 보이고 빛 띠는 없다.
+class AnalysisAction extends StatefulWidget {
   const AnalysisAction({
     super.key,
     required this.loaded,
@@ -1361,7 +1846,13 @@ class AnalysisAction extends StatelessWidget {
     required this.onStart,
     required this.onOpenResult,
     required this.onOpenCredits,
+    this.wasPlayed,
+    this.onPlayed,
   });
+
+  /// 이 화면에서 카드 등장을 이미 재생했는지 묻는다(목록에서 멀리 스크롤해 위젯이 다시 만들어져도 반복하지 않는다)
+  final bool Function()? wasPlayed;
+  final VoidCallback? onPlayed;
 
   /// 크레딧·받은 분석을 처음 읽는 중이면 false
   final bool loaded;
@@ -1375,30 +1866,170 @@ class AnalysisAction extends StatelessWidget {
   final VoidCallback onOpenCredits;
 
   @override
+  State<AnalysisAction> createState() => _AnalysisActionState();
+}
+
+/// 카드 등장 시간표(ms, 로그인 소개 장면의 속도): 카드 올라옴 0~500 → '…' 500~1100 → 제목 톡 1100~1550 →
+/// 형광펜 1800~2500 → 칩 4개 2400부터 600 간격(300씩, 체크 찍힘) → 마지막 칩 뒤 400 쉬고 리포트 미리보기 2400 → 300 쉬고 빛 띠 1100.
+const _riseAt = 0.0;
+const _riseTime = 500.0;
+const _typingAt = 500.0;
+const _titleAt = 1100.0;
+const _titleTime = 450.0;
+const _markAt = 1800.0;
+const _markTime = 700.0;
+const _chipAt = 2400.0;
+const _chipGap = 600.0;
+const _chipTime = 300.0;
+
+/// 칩이 다 나온 시각(마지막 칩 시작 + 300) 0.4초 뒤에 리포트 미리보기가 시작해 약 2.5초 동안 이어진다.
+/// 장면은 미리보기가 끝나는 때 끝나고, 0.3초 뒤 첫 빛 띠가 지나간다(합계 약 8.8초).
+const _previewAt = _chipAt + 3 * _chipGap + _chipTime + 400; // 4900
+const _previewTime = 2500.0; // 할 일 두 번째 체크(2200 + 300)까지 끝나야 한다
+const _sceneEnd = _previewAt + _previewTime; // 7300
+const _beamDelay = 300;
+const _beamTime = 1100;
+
+/// 빛 띠는 보이는 동안 7초마다 최대 3번 더
+const _beamEvery = Duration(seconds: 7);
+const _beamRepeats = 3;
+
+class _AnalysisActionState extends State<AnalysisAction> with TickerProviderStateMixin {
+  final _cardKey = GlobalKey();
+  late final _play = AnimationController(vsync: this, duration: Duration(milliseconds: _sceneEnd.round()));
+  late final _beam = AnimationController(vsync: this, duration: const Duration(milliseconds: _beamTime));
+  late bool _played = widget.wasPlayed?.call() ?? false;
+  bool _checkQueued = false;
+  bool _visible = false;
+  bool _stopped = false;
+  int _repeats = 0;
+  Timer? _beamTimer;
+  ScrollPosition? _position;
+
+  /// 크레딧 있음 상태(카드가 보이는 상태)인가
+  bool get _showsCard =>
+      widget.loaded && widget.analysis == null && !(widget.credits != null && widget.credits!.balance < 1);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_played) _play.value = 1; // 이미 보인 카드는 다 나온 모습으로(빛 띠는 되풀이하지 않음)
+    _play.addStatusListener(_onPlayStatus);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position != _position) {
+      _position?.removeListener(_queueCheck);
+      _position = position?..addListener(_queueCheck);
+    }
+    _queueCheck();
+  }
+
+  @override
+  void didUpdateWidget(AnalysisAction old) {
+    super.didUpdateWidget(old);
+    _queueCheck();
+  }
+
+  @override
+  void dispose() {
+    _beamTimer?.cancel();
+    _position?.removeListener(_queueCheck);
+    _play.dispose();
+    _beam.dispose();
+    super.dispose();
+  }
+
+  /// 레이아웃이 끝난 뒤 카드가 보이는지 본다. 처음 장면은 한 번만 재생하고, 그 뒤에는 빛 띠 되풀이를 위해서만 본다.
+  void _queueCheck() {
+    if (_checkQueued || !_showsCard || (_played && (_stopped || _repeats >= _beamRepeats))) return;
+    _checkQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkQueued = false;
+      _check();
+    });
+  }
+
+  /// 카드가 화면 세로 60% 이상 보이는가
+  bool _measureVisible() {
+    final box = _cardKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    final viewport = Scrollable.maybeOf(context)?.context.findRenderObject();
+    if (viewport is! RenderBox || !viewport.hasSize) return true;
+    final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+    final height = box.size.height;
+    final visible = math.min(top + height, viewport.size.height) - math.max(top, 0);
+    // 화면이 카드보다 낮으면 화면의 대부분이 카드로 차는 것으로 본다
+    return visible >= math.min(height * 0.6, viewport.size.height * 0.9);
+  }
+
+  void _check() {
+    if (!mounted || !_showsCard) return;
+    _visible = _measureVisible();
+    if (_played || !_visible) return;
+    _played = true;
+    widget.onPlayed?.call();
+    if (!_still(context)) _play.forward(from: 0);
+    setState(() {});
+  }
+
+  /// 칩까지 끝나면 0.4초 뒤 첫 빛 띠, 그 뒤 7초마다(보이는 동안만) 최대 3번 더
+  void _onPlayStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed || !_played || _still(context)) return;
+    _beamTimer?.cancel();
+    _beamTimer = Timer(const Duration(milliseconds: _beamDelay), () {
+      if (!mounted || _stopped) return;
+      _beam.forward(from: 0);
+      _beamTimer = Timer.periodic(_beamEvery, (t) {
+        if (!mounted || _stopped || _repeats >= _beamRepeats) {
+          t.cancel();
+          return;
+        }
+        _visible = _measureVisible(); // 화면 밖이면 이번 띠는 건너뛴다(카드가 보이는 동안만)
+        if (!_visible) return;
+        _repeats++;
+        _beam.forward(from: 0);
+      });
+    });
+  }
+
+  /// 버튼을 누르면 빛 띠는 멈춘다.
+  void _start() {
+    _stopped = true;
+    _beamTimer?.cancel();
+    _beam.stop();
+    widget.onStart();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.gw;
     final Widget child;
-    if (!loaded) {
+    var padding = const EdgeInsets.fromLTRB(24, 32, 24, 0);
+    if (!widget.loaded) {
       child = const GwSkeleton(child: SkeletonBox(height: 56, radius: 28));
-    } else if (analysis != null) {
+    } else if (widget.analysis != null) {
       child = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           FilledButton.icon(
-            onPressed: onOpenResult,
+            onPressed: widget.onOpenResult,
             style: FilledButton.styleFrom(backgroundColor: c.chip, foregroundColor: c.onChip),
             icon: const Icon(Icons.description_rounded, size: 22),
             label: const Text('받은 분석 보기'),
           ),
           const SizedBox(height: 8),
           Text(
-            receivedAt == null ? '무료' : '무료 · ${shortDateTime(receivedAt!)}에 받음',
+            widget.receivedAt == null ? '무료' : '무료 · ${shortDateTime(widget.receivedAt!)}에 받음',
             textAlign: TextAlign.center,
             style: captionStyle(context),
           ),
         ],
       );
-    } else if (credits != null && credits!.balance < 1) {
+    } else if (widget.credits != null && widget.credits!.balance < 1) {
       child = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1419,32 +2050,361 @@ class AnalysisAction extends StatelessWidget {
             style: captionStyle(context),
           ),
           Center(
-            child: _LinkButton(label: '크레딧 보기', onPressed: onOpenCredits),
+            child: _LinkButton(label: '크레딧 보기', onPressed: widget.onOpenCredits),
           ),
         ],
       );
     } else {
-      child = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding = const EdgeInsets.fromLTRB(16, 24, 16, 0);
+      child = _card(context);
+    }
+    return Padding(padding: padding, child: child);
+  }
+
+  /// 크레딧 있음: 무엇을 받는지 안내와 함께 버튼을 카드로 감싼다. 카드 전체는 눌리지 않고 버튼만 눌린다.
+  /// 시작 전에는 투명한 채 자리를 차지해 아래 내용이 밀리지 않는다.
+  Widget _card(BuildContext context) {
+    final c = context.gw;
+    final credits = widget.credits;
+    final still = _still(context);
+    final titleStyle = TextStyle(
+      fontSize: 19,
+      height: 1.45,
+      fontWeight: FontWeight.w700,
+      letterSpacing: -0.5,
+      color: c.ink,
+    );
+    // 카드 바탕은 리포트 화면 바탕(card)과 겹쳐 보이지 않아 cardSoft를 쓴다
+    return AnimatedBuilder(
+      animation: _play,
+      builder: (context, _) {
+        // still이면 처음부터 끝 모습, 시작 전이면 0
+        final ms = still ? 1e9 : (_played ? _play.value * _sceneEnd : 0.0);
+        final typing = gwTypingOpacity(ms - _typingAt);
+        return gwRiseIn(
+          gwSpan(ms, _riseAt, _riseTime),
+          Container(
+            key: _cardKey,
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(color: c.cardSoft, borderRadius: BorderRadius.circular(22)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const GwBadge(small: true),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '내 정보로 다시 읽는 AI 분석',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.sub),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                // 제목 자리: 먼저 '…' 입력 중 표시가 보이고, 이어서 제목이 꼬리 쪽에서 톡 튀어나온다
+                Stack(
+                  alignment: Alignment.bottomLeft,
+                  children: [
+                    gwPopIn(
+                      gwSpan(ms, _titleAt, _titleTime),
+                      Text.rich(
+                        TextSpan(
+                          style: titleStyle,
+                          children: [
+                            const TextSpan(text: '이 공고, '),
+                            WidgetSpan(
+                              alignment: PlaceholderAlignment.baseline,
+                              baseline: TextBaseline.alphabetic,
+                              child: Marker(
+                                '나에게 맞는지',
+                                style: titleStyle,
+                                progress: Curves.easeOutCubic.transform(gwSpan(ms, _markAt, _markTime)),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (typing > 0)
+                      Opacity(
+                        opacity: typing,
+                        child: GwTypingBubble(t: ms - _typingAt, color: c.neutral),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                // 칩 이름은 리포트 칸 이름과 같다(analysisReportSections). 0.6초 간격으로 하나씩, 나타나며 체크가 찍힌다
+                // 아래 미리보기가 같은 칸 이름을 한 번에 읽어 주므로 칩은 화면 읽기에서 뺀다
+                ExcludeSemantics(
+                  child: Wrap(
+                    key: const ValueKey('analysis-chips'),
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final (i, name) in analysisReportSections.indexed)
+                        _chip(c, name, gwSpan(ms, _chipAt + i * _chipGap, _chipTime)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _preview(c, still ? 1e9 : ms - _previewAt),
+                const SizedBox(height: 16),
+                Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _start,
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 22),
+                      label: const Text('내 기준으로 자세히 보기'),
+                    ),
+                    if (!still) Positioned.fill(child: _beamLayer()),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(credits == null ? '1크레딧' : '1크레딧 ·', style: captionStyle(context)),
+                    if (credits != null)
+                      _LinkButton(label: '남은 ${credits.balance}개', onPressed: widget.onOpenCredits, chevron: false),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// 받게 될 리포트 모양 미리보기. 글자·꼬리표 없이 막대·네모·알약 모양만 둔다(이 공고의 실제 결과로 오해되지 않게).
+  /// [ms]는 미리보기가 시작된 뒤 지난 시간. 카드가 올라온 뒤(400) 줄마다 450 간격으로 칸 이름 → 막대 긋기,
+  /// 할 일 줄은 막대 뒤 네모에 체크가 0.3초 간격으로 찍히고, 역량 줄은 알약이 80 간격으로 커진다.
+  Widget _preview(GwColors c, double ms) {
+    const nameW = 92.0;
+    double rowAt(int i) => 400.0 + 450 * i;
+    Widget name(int i) => Opacity(
+      opacity: Curves.easeOut.transform(gwSpan(ms, rowAt(i), 200)),
+      child: SizedBox(
+        width: nameW,
+        child: Text(
+          analysisReportSections[i],
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.sub),
+        ),
+      ),
+    );
+    // 라이트는 흰 카드 위에서 neutral이 거의 안 보여 faint(테마의 한두 단계 진한 회색)를 쓰고, 다크는 neutral 그대로
+    final barColor = Theme.of(context).brightness == Brightness.dark ? c.neutral : c.faint;
+    // 막대 하나: 왼쪽에서 오른쪽으로 그어진다(400ms)
+    Widget bar(double factor, double start) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: FractionallySizedBox(
+          widthFactor: factor * Curves.easeOutCubic.transform(gwSpan(ms, start, 400)),
+          child: Container(
+            height: 8,
+            decoration: BoxDecoration(color: barColor, borderRadius: BorderRadius.circular(4)),
+          ),
+        ),
+      ),
+    );
+    // 할 일 네모: 테두리 네모에 체크가 찍힌다(로그인 소개 장면의 체크와 같음)
+    Widget todo(double factor, double barStart, double checkAt) {
+      final p = gwSpan(ms, checkAt, 300);
+      return Row(
         children: [
-          FilledButton.icon(
-            onPressed: onStart,
-            icon: const Icon(Icons.auto_awesome_rounded, size: 22),
-            label: const Text('내 기준으로 자세히 보기'),
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: Stack(
+              fit: StackFit.expand, // 체크 네모가 빈 네모와 같은 자리·같은 크기로 겹친다
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: c.faint, width: 1.5),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                if (p > 0)
+                  Opacity(
+                    opacity: Curves.easeOut.transform(p),
+                    child: Transform.scale(
+                      scale: 0.4 + 0.6 * gwPop.transform(p),
+                      child: Container(
+                        decoration: BoxDecoration(color: c.point, borderRadius: BorderRadius.circular(4)),
+                        child: Icon(Icons.check_rounded, size: 10, color: c.pointTick),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(credits == null ? '1크레딧' : '1크레딧 ·', style: captionStyle(context)),
-              if (credits != null)
-                _LinkButton(label: '남은 ${credits!.balance}개', onPressed: onOpenCredits, chevron: false),
-            ],
-          ),
+          const SizedBox(width: 8),
+          Expanded(child: bar(factor, barStart)),
         ],
       );
     }
-    return Padding(padding: const EdgeInsets.fromLTRB(24, 32, 24, 0), child: child);
+
+    Widget pill(double w, int k) {
+      final p = gwSpan(ms, rowAt(3) + 200 + 80.0 * k, 240);
+      return Opacity(
+        opacity: Curves.easeOut.transform(p),
+        child: Transform.scale(
+          scale: 0.9 + 0.1 * p,
+          child: Container(
+            width: w,
+            height: 16,
+            decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(8)),
+          ),
+        ),
+      );
+    }
+
+    final rows = <Widget>[
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          name(0),
+          Expanded(
+            child: Column(children: [bar(0.7, rowAt(0) + 200), bar(0.5, rowAt(0) + 200)]),
+          ),
+        ],
+      ),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          name(1),
+          Expanded(child: bar(0.6, rowAt(1) + 200)),
+        ],
+      ),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          name(2),
+          Expanded(
+            child: Column(
+              children: [
+                todo(0.55, rowAt(2) + 200, rowAt(2) + 600),
+                const SizedBox(height: 2),
+                todo(0.4, rowAt(2) + 200, rowAt(2) + 900),
+              ],
+            ),
+          ),
+        ],
+      ),
+      Row(
+        children: [
+          name(3),
+          Expanded(
+            child: Wrap(spacing: 6, children: [pill(36, 0), pill(28, 1), pill(44, 2)]),
+          ),
+        ],
+      ),
+    ];
+    final card = Container(
+      key: const ValueKey('analysis-preview'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(16)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('받게 될 리포트 모양', style: TextStyle(fontSize: 12, color: c.muted)),
+          const SizedBox(height: 10),
+          for (final (i, row) in rows.indexed) ...[if (i > 0) const SizedBox(height: 10), row],
+        ],
+      ),
+    );
+    final p = gwSpan(ms, 0, 400);
+    return Semantics(
+      label: '받게 될 리포트 모양: ${analysisReportSections.join(', ')}',
+      excludeSemantics: true,
+      child: Opacity(
+        opacity: Curves.easeOut.transform(p),
+        child: Transform.translate(offset: Offset(0, 16 * (1 - Curves.easeOutCubic.transform(p))), child: card),
+      ),
+    );
+  }
+
+  /// 칩 하나. [p]는 나타남 진행도(0이면 투명). 왼쪽에 작은 체크가 로그인 소개 장면의 체크처럼 찍힌다.
+  Widget _chip(GwColors c, String name, double p) {
+    final check = Transform.scale(
+      scale: 0.4 + 0.6 * gwPop.transform(p),
+      child: Container(
+        width: 16,
+        height: 16,
+        decoration: BoxDecoration(color: c.point, borderRadius: BorderRadius.circular(5)),
+        child: Icon(Icons.check_rounded, size: 11, color: c.pointTick),
+      ),
+    );
+    return Opacity(
+      opacity: Curves.easeOut.transform(p),
+      child: Transform.translate(
+        offset: Offset(0, 8 * (1 - Curves.easeOutCubic.transform(p))),
+        child: Container(
+          height: 30,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(color: c.neutral, borderRadius: BorderRadius.circular(15)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(width: 16, height: 16, child: p > 0 ? check : null),
+              const SizedBox(width: 6),
+              Text(name, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.sub)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 버튼 위를 왼쪽에서 오른쪽으로 한 번 지나가는 빛 띠(폭 35%, 흰색 0→22%→0). 버튼 모양으로 자른다.
+  Widget _beamLayer() {
+    return AnimatedBuilder(
+      animation: _beam,
+      builder: (_, _) {
+        if (!_beam.isAnimating) return const SizedBox.shrink();
+        final p = Curves.easeOutCubic.transform(_beam.value);
+        return IgnorePointer(
+          child: ExcludeSemantics(
+            child: ClipRRect(
+              key: const ValueKey('analysis-beam'),
+              borderRadius: BorderRadius.circular(28),
+              child: LayoutBuilder(
+                builder: (_, cons) {
+                  final w = cons.maxWidth;
+                  final band = w * 0.35;
+                  return Stack(
+                    children: [
+                      Positioned(
+                        left: -band + (w + band) * p,
+                        width: band,
+                        top: 0,
+                        bottom: 0,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Colors.white.withValues(alpha: 0),
+                                Colors.white.withValues(alpha: 0.22),
+                                Colors.white.withValues(alpha: 0),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 

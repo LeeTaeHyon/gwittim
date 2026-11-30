@@ -113,6 +113,7 @@ class Eligibility {
     required this.extractionComplete,
     required this.explicitlyUnrestricted,
     required this.unrestrictedEvidence,
+    this.imageUnread = false,
   });
 
   final List<EligibilityCondition> conditions;
@@ -122,6 +123,9 @@ class Eligibility {
   final bool extractionComplete;
   final bool explicitlyUnrestricted;
   final String? unrestrictedEvidence;
+
+  /// 본문 이미지 중 읽지 못한 것이 있음. 판정과 별개의 표시이며 필드가 없으면 false (D-065)
+  final bool imageUnread;
 
   List<UnresolvedItem> get checkItems => [for (final u in unresolved) if (u.needsCheck) u];
   List<UnresolvedItem> get preferredItems => [for (final u in unresolved) if (u.isPreferred) u];
@@ -138,6 +142,7 @@ class Eligibility {
     extractionComplete: m['extraction_complete'] as bool,
     explicitlyUnrestricted: m['explicitly_unrestricted'] as bool,
     unrestrictedEvidence: m['unrestricted_evidence'] as String?,
+    imageUnread: m['image_unread'] as bool? ?? false,
   );
 }
 
@@ -172,6 +177,9 @@ class Notice {
     this.relatedNotices = const [],
     this.bodyPreview = false,
     this.posterUrl,
+    this.interestTags = const [],
+    this.relatedRoles = const [],
+    this.relatedMajors = const [],
   });
 
   final NoticeSummary summary;
@@ -196,6 +204,11 @@ class Notice {
   final bool bodyPreview;
   final String? posterUrl;
 
+  /// 공고에 붙은 관심 분야·직무·전공 코드 (notice.schema.json). 홈 커버 카드의 추천 이유에 쓴다. 없으면 빈 목록.
+  final List<String> interestTags;
+  final List<String> relatedRoles;
+  final List<String> relatedMajors;
+
   factory Notice.fromJson(Map<String, dynamic> m) => Notice(
     summary: NoticeSummary.fromJson(m),
     description: m['summary'] as String?,
@@ -211,7 +224,12 @@ class Notice {
     ],
     posterUrl: m['poster_url'] as String?,
     bodyPreview: m['body_preview'] as bool? ?? false,
+    interestTags: _codes(m['interest_tags']),
+    relatedRoles: _codes(m['related_roles']),
+    relatedMajors: _codes(m['related_majors']),
   );
+
+  static List<String> _codes(Object? v) => [for (final c in (v as List?) ?? const []) '$c'];
 }
 
 /// 조건별 비교 결과 (recommendation_item.condition_result). 서버가 판정한 값을 표시만 한다.
@@ -668,6 +686,8 @@ class SharedNoticeItem {
     required this.notice,
     required this.eligibilityStatus,
     required this.conditionResults,
+    this.noticeKind,
+    this.benefits = const [],
   });
 
   final String id;
@@ -679,6 +699,16 @@ class SharedNoticeItem {
   final String eligibilityStatus;
   final List<ConditionResult> conditionResults;
 
+  /// 서버 판정 글 종류(D-068): application(신청 글) / info(신청·접수·모집 말도 마감도 없는 안내 글).
+  /// 예전 서버는 값을 주지 않는다(null → 지금 화면 그대로).
+  final String? noticeKind;
+
+  /// 안내 글이면 리포트에서 지원 전 체크리스트·조건 줄·마감 미상 문구를 숨긴다
+  bool get isInfo => noticeKind == 'info';
+
+  /// 서버가 가린 본문에서 뽑은 혜택(D-068, 최대 3개). 예전 서버는 값을 주지 않는다(빈 목록 → 혜택 줄 없음).
+  final List<String> benefits;
+
   factory SharedNoticeItem.fromJson(Map<String, dynamic> m) {
     final e = m['eligibility'] as Map<String, dynamic>;
     return SharedNoticeItem(
@@ -689,6 +719,11 @@ class SharedNoticeItem {
       eligibilityStatus: e['eligibility_status'] as String,
       conditionResults: [
         for (final c in e['condition_results'] as List) ConditionResult.fromJson(c as Map<String, dynamic>),
+      ],
+      noticeKind: m['notice_kind'] as String?,
+      benefits: [
+        for (final b in (m['benefits'] as List?) ?? const [])
+          if (b is String && b.trim().isNotEmpty) b.trim(),
       ],
     );
   }

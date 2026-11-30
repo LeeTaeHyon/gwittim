@@ -21,7 +21,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "met",
   "results": [
@@ -55,7 +56,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": [
@@ -89,7 +91,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "not_met",
   "results": [
@@ -131,7 +134,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "met",
   "results": [
@@ -179,7 +183,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "met",
   "results": [
@@ -227,7 +232,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": [
@@ -268,7 +274,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "met",
   "results": [
@@ -303,7 +310,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": [
@@ -338,7 +346,8 @@
    "unresolved_conditions": [],
    "extraction_complete": true,
    "explicitly_unrestricted": false,
-   "unrestricted_evidence": null
+   "unrestricted_evidence": null,
+   "image_unread": false
   },
   "status": "needs_check",
   "results": [
