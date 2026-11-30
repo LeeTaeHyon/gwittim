@@ -7,13 +7,23 @@
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
-from backend.collectors.common.external import CollectResult, ListDetailSource, collect_list_detail, mask_contacts
+from backend.collectors.common.external import (
+    CollectResult,
+    ListDetailSource,
+    collect_list_detail,
+    mask_contacts,
+    og_poster,
+    poster_fields,
+)
 
 from .parser import Detail, ListRow, parse_detail, parse_list
 
 BASE_URL = "https://linkareer.com/"
+# D-069: 상세 og:image 중 첨부 포스터만(없으면 사이트 기본 이미지 /static/images/…가 와서 걸러짐)
+POSTER_ALLOW = re.compile(r"https://api\.linkareer\.com/attachments/\d+|https://media-cdn\.linkareer\.com/[^\s]+")
 LIST_QUERY = "filterType=CATEGORY&orderBy_direction=DESC&orderBy_field=CREATED_AT"
 
 
@@ -66,6 +76,7 @@ def make_source(source_id: str, menu: str, type_id: int, *, contest: bool) -> Li
             "official_url": d.homepage,
             "apply_url": d.apply_url,
             "body_image_count": d.body_image_count,
+            **poster_fields(source_id, og_poster(html, POSTER_ALLOW)),
             "category_hint": hint,
             "category_hint_replaces": replaces,
         }

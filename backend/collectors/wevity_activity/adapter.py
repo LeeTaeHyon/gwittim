@@ -8,7 +8,15 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from backend.collectors.common.external import CollectResult, ListDetailSource, collect_list_detail, mask_contacts
+from backend.collectors.common.external import (
+    CollectResult,
+    ListDetailSource,
+    collect_list_detail,
+    mask_contacts,
+    og_poster,
+    poster_fields,
+)
+from backend.collectors.wevity.adapter import POSTER_ALLOW
 from backend.collectors.wevity.parser import Detail, parse_detail
 
 from .parser import ListRow, parse_list
@@ -39,6 +47,7 @@ def build(row: ListRow, html: str) -> tuple[str, str, dict]:
         "benefit": d.info.get("총 상금") or None,
         "official_url": d.homepage,
         "body_image_count": d.body_image_count,
+        **poster_fields(SOURCE_ID, og_poster(html, POSTER_ALLOW)),
         "category_hint": "extracurricular",
         "category_hint_replaces": ["contest", "other"],
     }

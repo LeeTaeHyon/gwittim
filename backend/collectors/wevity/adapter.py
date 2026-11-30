@@ -6,14 +6,24 @@
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
-from backend.collectors.common.external import CollectResult, ListDetailSource, collect_list_detail, mask_contacts
+from backend.collectors.common.external import (
+    CollectResult,
+    ListDetailSource,
+    collect_list_detail,
+    mask_contacts,
+    og_poster,
+    poster_fields,
+)
 
 from .parser import Detail, ListRow, parse_detail, parse_list
 
 SOURCE_ID = "wevity_contest"
 BASE_URL = "https://www.wevity.com/"
+# D-069: 상세 og:image 중 업로드 포스터만(사이트 공통 이미지 제외)
+POSTER_ALLOW = re.compile(r"https://www\.wevity\.com/upload/[^\s]+")
 
 # 본문 첫머리에 옮기는 상단 표 항목. 홈페이지·첨부파일은 주소·상태라 본문에 넣지 않는다
 BODY_LABELS = ("분야", "응모대상", "주최/주관", "후원/협찬", "접수기간", "총 상금", "1등 상금", "시상내역")
@@ -40,6 +50,7 @@ def build(row: ListRow, html: str) -> tuple[str, str, dict]:
         "prize_first": d.info.get("1등 상금") or None,
         "official_url": d.homepage,
         "body_image_count": d.body_image_count,
+        **poster_fields(SOURCE_ID, og_poster(html, POSTER_ALLOW)),
     }
     return d.title or row.title, body, fields
 

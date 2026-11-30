@@ -12,12 +12,21 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from backend.collectors.common.external import CollectResult, ListDetailSource, collect_list_detail, mask_contacts
+from backend.collectors.common.external import (
+    CollectResult,
+    ListDetailSource,
+    collect_list_detail,
+    mask_contacts,
+    og_poster,
+    poster_fields,
+)
 
 from .parser import Detail, ListRow, parse_detail, parse_list
 
 SOURCE_ID = "contestkorea_contest"
 BASE_URL = "https://www.contestkorea.com/sub/"
+# D-069: 상세 og:image(http로 옴 → https로 올림) 중 관리자 업로드 파일만
+POSTER_ALLOW = re.compile(r"https://www\.contestkorea\.com/admincenter/files/[^\s]+")
 
 # 상단 표 항목 중 본문 첫머리에 옮기는 것 (이름은 사이트 표기 그대로). 접수하기·홈페이지는 주소라 source_fields.links로만 둔다
 BODY_LABELS = ("주최 . 주관", "대표분야", "참가대상", "접수기간", "심사기간", "시상내역", "접수방법", "참가비용")
@@ -48,6 +57,7 @@ def build(row: ListRow, html: str) -> tuple[str, str, dict]:
         "prize": d.info.get("시상내역") or None,
         "links": d.links,
         "body_image_count": d.body_image_count,
+        **poster_fields(SOURCE_ID, og_poster(html, POSTER_ALLOW)),
     }
     return d.title or row.title, body, fields
 
