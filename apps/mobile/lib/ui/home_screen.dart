@@ -605,7 +605,14 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ],
       if (home.week.isNotEmpty)
         [
-          pad(SectionTitle(weekTitle, trailing: Text('앞으로 7일 · ${home.week.length}건', style: caption))),
+          pad(
+            SectionTitle(
+              weekTitle,
+              trailing: widget.onShowAll == null
+                  ? Text('앞으로 7일 · ${home.week.length}건', style: caption)
+                  : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
+            ),
+          ),
           const SizedBox(height: 10),
           strip(home.weekShown, onMore: home.weekHasMore ? widget.onShowAll : null),
         ]

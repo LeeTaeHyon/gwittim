@@ -182,15 +182,15 @@ class HomeBriefCapsule extends StatelessWidget {
       child: Container(
         constraints: const BoxConstraints(minHeight: 40),
         padding: EdgeInsets.only(left: 10, right: onOpen == null ? 14 : 12),
+        // 폭은 화면 가득(11/30 팀장: 내용만큼이면 오른쪽 빈 곳이 어색함), › 는 오른쪽 끝
         child: Row(
-          mainAxisSize: MainAxisSize.min,
           children: [
             badge,
             const SizedBox(width: 8),
-            Flexible(child: text),
+            Expanded(child: text),
             if (onOpen != null) ...[
               const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, size: 16, color: c.sub),
+              Icon(Icons.chevron_right_rounded, size: 18, color: c.sub),
             ],
           ],
         ),
