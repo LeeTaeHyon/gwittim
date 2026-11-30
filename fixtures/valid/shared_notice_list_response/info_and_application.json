@@ -46,7 +46,8 @@
         "eligibility_status": "met",
         "condition_results": []
       },
-      "notice_kind": "info"
+      "notice_kind": "info",
+      "benefits": []
     },
     {
       "id": "synthetic-share-0002",
@@ -125,7 +126,8 @@
           }
         ]
       },
-      "notice_kind": "application"
+      "notice_kind": "application",
+      "benefits": ["수료증 발급"]
     }
   ],
   "next_cursor": null,

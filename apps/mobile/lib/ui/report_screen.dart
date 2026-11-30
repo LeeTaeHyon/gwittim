@@ -633,6 +633,7 @@ class _ReportScreenState extends State<ReportScreen> {
                 eventDay: sharedEventDay(notice),
                 pastEvent: isPastSharedEvent(notice),
                 info: info,
+                benefits: widget.shared?.benefits ?? const [],
               ),
               if (cases != null && kase != null)
                 _CaseCard(
@@ -777,9 +778,13 @@ class _Verdict extends StatelessWidget {
     this.eventDay,
     this.pastEvent = false,
     this.info = false,
+    this.benefits = const [],
   });
 
   final NoticeSummary notice;
+
+  /// 넘긴 공고의 혜택(D-068). 있으면 마감 줄 아래 '혜택' 줄에 한 줄씩. 공용 공고는 늘 빈 목록
+  final List<String> benefits;
 
   /// 넘긴 안내 글(D-068): 조건 줄과 '마감일 미상'을 보이지 않는다. 행사일·지난 행사는 그대로
   final bool info;
@@ -798,10 +803,10 @@ class _Verdict extends StatelessWidget {
     final c = context.gw;
     final n = notice;
     final rec = recommendation;
-    final lines = <({IconData icon, String name, String value, Color color, String spoken})>[];
+    final lines = <({IconData icon, String name, String value, Color color, String spoken, List<String> items})>[];
     if (n.lifecycleStatus == 'closed' || n.lifecycleStatus == 'removed') {
       final label = pastEvent ? '지난 행사' : lifecycleLabel(n.lifecycleStatus);
-      lines.add((icon: Icons.event_rounded, name: '마감', value: label, color: c.sub, spoken: '모집 상태 $label'));
+      lines.add((icon: Icons.event_rounded, name: '마감', value: label, color: c.sub, spoken: '모집 상태 $label', items: const []));
     } else {
       if (rec != null && !info) {
         final (value, kind) = verdictCondition(rec.eligibilityStatus, rows);
@@ -817,6 +822,7 @@ class _Verdict extends StatelessWidget {
           value: value,
           color: color,
           spoken: spoken.replaceAll(' · ', ' '),
+          items: const [],
         ));
       }
       final event = n.applicationDeadline == null ? eventDay : null;
@@ -840,6 +846,18 @@ class _Verdict extends StatelessWidget {
           value: deadline,
           color: color,
           spoken: deadline.replaceAll(' · ', ' '),
+          items: const [],
+        ));
+      }
+      // 혜택 줄은 마감 설명과 따로 보인다. 혜택마다 한 줄, 글자가 커지면 줄바꿈(말줄임 없음)
+      if (benefits.isNotEmpty) {
+        lines.add((
+          icon: Icons.card_giftcard_rounded,
+          name: '혜택',
+          value: benefits.first,
+          color: c.ink,
+          spoken: '혜택 ${benefits.join(', ')}',
+          items: benefits,
         ));
       }
       final reason = homeReason(rec, personalized: true);
@@ -850,6 +868,7 @@ class _Verdict extends StatelessWidget {
           value: '$reason 관련',
           color: c.accent,
           spoken: '$reason 관련',
+          items: const [],
         ));
       }
     }
@@ -897,12 +916,25 @@ class _Verdict extends StatelessWidget {
                     ),
                   ),
                   Expanded(
-                    child: Text(
-                      keepAll(l.value),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w600, color: l.color),
-                    ),
+                    child: l.items.isEmpty
+                        ? Text(
+                            keepAll(l.value),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w600, color: l.color),
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final (j, item) in l.items.indexed) ...[
+                                if (j > 0) const SizedBox(height: 4),
+                                Text(
+                                  keepAll(item),
+                                  style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w600, color: l.color),
+                                ),
+                              ],
+                            ],
+                          ),
                   ),
                 ],
               ),

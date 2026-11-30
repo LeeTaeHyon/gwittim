@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gwittim.invalid/contracts/shared_notice_list_response.schema.json",
   "title": "list_shared_notices 응답",
-  "description": "내가 넘긴 공고, 최근순 최대 50건. 본인 것만 돌려줌. 판정은 지금 프로필 기준. 항목의 notice_kind(선택)는 저장된 값, 없으면 저장된 가린 본문으로 계산한 값(D-068). docs/kakao-manual-share-spec.md §5.1, D-058.",
+  "description": "내가 넘긴 공고, 최근순 최대 50건. 본인 것만 돌려줌. 판정은 지금 프로필 기준. 항목의 notice_kind(선택)는 저장된 값, 없으면 저장된 가린 본문으로 계산한 값(D-068). benefits(선택)도 같은 방식(저장된 값, 없으면 저장된 가린 본문으로 계산)이고, 혜택 줄이 마감 설명으로 잡힌 예전 문서도 응답의 notice.deadline_note는 null(저장 문서는 그대로). docs/kakao-manual-share-spec.md §5.1, D-058.",
   "type": "object",
   "additionalProperties": false,
   "required": ["items", "next_cursor", "generated_at"],

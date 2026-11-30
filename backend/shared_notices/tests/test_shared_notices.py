@@ -344,3 +344,106 @@ def test_shared_title_bracket_line():
     assert shared_title("[명지전문대학]" + rest) == title_of("[명지전문대학]" + rest, "")
     assert shared_title("[명지전문대학 상담센터]" + nl + "합성 상담 프로그램 참여자 명단") == "합성 상담 프로그램 참여자 명단"
     assert shared_title("[" + "가" * 100 + "]") == "가" * 80
+
+
+# ── 혜택 표시와 deadline_note 정리 (D-068 후속, 넘긴 공고만) ──
+
+SURVEY_TEXT = (
+    "[합성 샘플] 합성 상담센터 마음건강 설문 안내\n"
+    "합성 대학 학생 여러분의 마음건강 실태를 알아보는 설문입니다.\n"
+    "참여 혜택: 선착순 500명 2,000원 쿠폰 증정\n"
+    "참여하기: https://survey.invalid/abc\n"
+    "문의: 합성 상담센터"
+)
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("행사 안내\n참여 혜택: 선착순 500명 2,000원 쿠폰 증정", ["선착순 500명 2,000원 쿠폰 증정"]),  # 한 줄
+        ("행사 안내\n○ 참여혜택 : 참여 학생에게 기프티콘 증정", ["참여 학생에게 기프티콘 증정"]),  # 글머리·붙여 쓴 이름
+        ("🎁 이벤트 혜택： 추첨 10명 상품권", ["추첨 10명 상품권"]),  # 이모지·전각 콜론
+        ("참가자혜택 : 이수 시 참가비 환급", ["이수 시 참가비 환급"]),
+        (
+            "1. 일시: 12월 3일\n4. 혜택:\n- 참여자 전원 초대권 증정\n• 마일리지 120점\n  (부분 참여 시 일부)\n○ 수료증 발급\n\n- 다른 항목",
+            ["참여자 전원 초대권 증정", "마일리지 120점", "수료증 발급"],
+        ),  # 콜론 뒤가 빈 항목형: 빈 줄 전까지 글머리 줄만
+        ("4. 혜택:\n- 초대권 증정\n5. 문의: 합성 센터\n- 다른 항목", ["초대권 증정"]),  # 다음 번호 항목에서 멈춤
+        ("혜택:\n- 간식 제공\n장소: 본관\n- 다른 항목", ["간식 제공"]),  # 다음 '항목명:' 줄에서 멈춤
+        ("혜택:\n- 1등: 상품권 10만원\n- 2등: 상품권 5만원", ["1등: 상품권 10만원", "2등: 상품권 5만원"]),  # 글머리 줄의 콜론은 혜택 안
+        ("참여혜택: 대상 상금 1명 500,000원,\n마일리지 포인트 등\n문의: 합성 센터", ["대상 상금 1명 500,000원, 마일리지 포인트 등"]),  # 쉼표로 이어진 줄
+        (
+            "1. 특강 A\n-혜택: 마일리지 50점\n2. 특강 B\n-혜택: 마일리지 30점\n3. 특강 C\n-혜택: 마일리지 50점\n"
+            "4. 특강 D\n-혜택: 기프티콘\n5. 특강 E\n-혜택: 수료증",
+            ["마일리지 50점", "마일리지 30점", "기프티콘"],
+        ),  # 여러 프로그램: 같은 내용은 하나, 본문 순서로 3개까지
+        ("합성닥의 특별한 의료복지 혜택을 만나보세요\n대상 50만원 등 시상 및 참여 마일리지 혜택이 있습니다", []),  # 문장 중간 '혜택'
+        ("혜택 안내\n혜택은 추후 공지", []),  # 콜론 없음
+        ("4. 혜택:\n\n- 초대권", []),  # 콜론 뒤도 아래 항목도 없음
+    ],
+)
+def test_benefit_rules(text, expected):
+    from backend.shared_notices.service import benefits
+
+    assert benefits(text) == expected
+
+
+def test_benefit_is_clipped_to_80_chars():
+    from backend.shared_notices.service import benefits
+
+    [b] = benefits("혜택: " + "가" * 120)
+    assert len(b) == 80 and b.endswith("…")
+
+
+def test_benefit_line_is_not_deadline_note(client, deps):
+    item = post(client, body(text=SURVEY_TEXT)).json()
+    assert schema_errors("shared_notice_response", item) == []
+    assert item["benefits"] == ["선착순 500명 2,000원 쿠폰 증정"]
+    assert item["notice"]["deadline_note"] is None  # rules.py는 '선착순'으로 잡지만 혜택 줄이라 지운다
+    [stored] = deps.shared.list("alice")
+    assert stored["benefits"] == ["선착순 500명 2,000원 쿠폰 증정"] and stored["notice"]["deadline_note"] is None
+
+
+def test_bullet_benefit_under_label_is_not_deadline_note():
+    from backend.shared_notices.service import shared_notice
+
+    text = "4. 혜택:\n- 선착순 100명 커피 쿠폰\n5. 문의: 합성 센터"
+    assert shared_notice({"deadline_note": "- 선착순 100명 커피 쿠폰"}, text)["deadline_note"] is None
+    assert shared_notice({"deadline_note": "참여 혜택 : 선착순 쿠폰"}, "")["deadline_note"] is None  # 혜택이 항목 이름인 줄
+
+
+def test_real_first_come_deadline_note_is_kept(client):
+    text = (
+        "[합성 샘플] 합성 진로 특강 참가자 모집\n"
+        "- 모집 인원: 30명, 선착순 마감\n"
+        "- 혜택: 마일리지 50점\n"
+        "- 신청 방법: 합성 학교 사이트"
+    )
+    item = post(client, body(text=text)).json()
+    assert item["benefits"] == ["마일리지 50점"]
+    assert item["notice"]["deadline_note"] == "- 모집 인원: 30명, 선착순 마감"
+    from backend.shared_notices.service import shared_notice
+
+    assert shared_notice({"deadline_note": "예산 소진 시 조기 마감"}, "혜택: 쿠폰")["deadline_note"] == "예산 소진 시 조기 마감"
+
+
+def test_no_benefits_is_empty_list(client):
+    item = post(client, body()).json()
+    assert item["benefits"] == []
+    assert schema_errors("shared_notice_response", item) == []
+
+
+def test_old_document_without_benefits_is_computed_on_read(client, deps):
+    item = post(client, body(text=SURVEY_TEXT)).json()
+    old_note = "참여 혜택: 선착순 500명 2,000원 쿠폰 증정"
+    for doc in deps.shared.list("alice"):
+        doc.pop("benefits")  # 예전 문서 흉내: 혜택 값 없이, 분석 때 잡힌 deadline_note 그대로 저장됨
+        doc["notice"]["deadline_note"] = old_note
+    listed = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert schema_errors("shared_notice_list_response", listed) == []
+    [got] = listed["items"]
+    assert got["id"] == item["id"] and got["benefits"] == ["선착순 500명 2,000원 쿠폰 증정"]
+    assert got["notice"]["deadline_note"] is None
+    assert deps.shared.list("alice")[0]["notice"]["deadline_note"] == old_note  # 저장된 문서는 고치지 않는다
+    again = post(client, body(text=SURVEY_TEXT)).json()  # 같은 글 다시 넘기기도 예전 문서에서 계산
+    assert again["benefits"] == ["선착순 500명 2,000원 쿠폰 증정"] and again["notice"]["deadline_note"] is None

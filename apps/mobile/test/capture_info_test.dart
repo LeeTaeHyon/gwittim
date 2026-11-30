@@ -6,12 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
+import 'package:gwittim/main.dart' show GwMaterialApp, maxTextScale;
 import 'package:gwittim/share/share_prepare.dart';
 import 'package:gwittim/ui/report_screen.dart';
 import 'package:gwittim/ui/share_flow.dart';
 import 'package:gwittim/ui/theme.dart';
 
 import 'finders.dart';
+import 'report_verdict_test.dart' show pumpReport, reportNotice, verdict;
 
 Map<String, dynamic> _json(String name) =>
     jsonDecode(File('../../fixtures/valid/shared_notice_response/$name.json').readAsStringSync()) as Map<String, dynamic>;
@@ -37,6 +39,18 @@ SharedNoticeItem _shared({
 }
 
 final _today = DateTime(2026, 11, 25);
+
+/// 혜택이 있는 안내 글 샘플(info_item_with_benefits). [benefits]가 null이면 예전 서버 응답(benefits 없음)
+SharedNoticeItem _withBenefits({String kind = 'info', List<Object?>? benefits = const ['선착순 500명 2,000원 쿠폰 증정']}) {
+  final m = _json('info_item_with_benefits');
+  m['notice_kind'] = kind;
+  if (benefits == null) {
+    m.remove('benefits');
+  } else {
+    m['benefits'] = benefits;
+  }
+  return SharedNoticeItem.fromJson(m);
+}
 
 Future<void> _pumpShared(WidgetTester tester, SharedNoticeItem item) async {
   tester.view.physicalSize = const Size(800, 4000);
@@ -190,6 +204,73 @@ void main() {
       final p = prepareShare('[합성 센터] 특강 안내\n홍길동님 등록이 완료되었습니다. 다음 주 특강도 안내드립니다.');
       expect(p.kind, 'broadcast');
       expect(p.masked, contains('<이름>님'));
+    });
+  });
+
+  group('혜택 줄 (D-068 후속)', () {
+    testWidgets('넘긴 안내 글에 혜택이 있으면 결론 카드에 혜택 줄, 선착순 혜택은 마감으로 보이지 않는다', (tester) async {
+      await _pumpShared(tester, _withBenefits());
+      expect(verdict(tester), ['혜택', '선착순 500명 2,000원 쿠폰 증정']); // 서버가 deadline_note를 지워 마감 줄도 없다
+      expect(find.byIcon(Icons.card_giftcard_rounded), findsOneWidget);
+      expect(findTextContaining('선착순'), findsOneWidget); // 일정 아래 마감 설명 문장도 없다
+      expect(findText('마감일 미상'), findsNothing);
+    });
+
+    testWidgets('신청 글도 혜택 줄이 마감 줄 아래에 한 줄씩', (tester) async {
+      await _pumpShared(tester, _withBenefits(kind: 'application', benefits: const ['마일리지 50점', '수료증 발급']));
+      final lines = verdict(tester);
+      expect(lines.indexOf('혜택'), greaterThan(lines.indexOf('마감')));
+      expect(lines.sublist(lines.indexOf('혜택')), ['혜택', '마일리지 50점', '수료증 발급']);
+      expect(findText('지원 전 체크리스트'), findsOneWidget);
+    });
+
+    testWidgets('혜택이 비었거나 값이 없으면(예전 서버) 혜택 줄이 없다', (tester) async {
+      await _pumpShared(tester, _withBenefits(benefits: const []));
+      expect(findText('혜택'), findsNothing);
+      expect(find.byIcon(Icons.card_giftcard_rounded), findsNothing);
+      await _pumpShared(tester, _withBenefits(benefits: null));
+      expect(findText('혜택'), findsNothing);
+      expect(_withBenefits(benefits: const ['쿠폰', 3, null, ' ']).benefits, ['쿠폰']); // 문자열이 아닌 값·빈 값은 버린다
+    });
+
+    testWidgets('공용 공고에는 혜택 줄이 없다', (tester) async {
+      await pumpReport(tester, reportNotice(note: '참여 혜택: 선착순 마감'));
+      expect(verdict(tester), isNot(contains('혜택')));
+      expect(find.byIcon(Icons.card_giftcard_rounded), findsNothing);
+    });
+
+    testWidgets('글자 2배·360 폭에서도 넘치지 않고 줄바꿈한다', (tester) async {
+      // text_scale_test의 큰 글자 폰과 같은 조건: 기기 글자 2배(앱은 maxTextScale로 묶음), 360 폭
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3;
+      tester.view.padding = const FakeViewPadding(top: 72, bottom: 72);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      const long = '참여자 전원 합성 뮤지컬 초대권 증정(동반 1인 가능), 마일리지 포인트 120점과 수료증 발급, 간식 제공까지 모두';
+      final item = _withBenefits(kind: 'application', benefits: const [long, '마일리지 포인트 120점', '수료증 발급']);
+      final repo = SampleNoticeRepository(personalized: true);
+      await tester.runAsync(repo.preload);
+      await tester.pumpWidget(
+        GwMaterialApp(
+          themeController: ThemeController(),
+          home: ReportScreen(
+            repository: repo,
+            noticeId: item.notice.summary.noticeId,
+            openUrl: (_) async => true,
+            today: _today,
+            shared: item,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final value = find.descendant(of: find.byKey(reportVerdictKey), matching: findText(long));
+      expect(value, findsOneWidget);
+      expect(tester.widget<Text>(value).maxLines, isNull); // 말줄임 없이 줄바꿈
+      expect(tester.getSize(value).height, greaterThan(15 * maxTextScale * 1.4 * 2)); // 두 줄 넘게
+      expect(tester.getRect(find.byKey(reportVerdictKey)).right, lessThanOrEqualTo(360));
+      expect(verdict(tester).sublist(verdict(tester).indexOf('혜택')), ['혜택', long, '마일리지 포인트 120점', '수료증 발급']);
     });
   });
 }
