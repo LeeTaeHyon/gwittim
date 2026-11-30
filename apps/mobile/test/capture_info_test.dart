@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gwittim/classifier/kakao_filter.dart' show detectNamesInOne;
 import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/main.dart' show GwMaterialApp, maxTextScale;
@@ -189,6 +190,20 @@ void main() {
       final p = prepareShare(text);
       expect(p.masked, text);
       expect(p.maskedCount, 0);
+    });
+
+    test("앞에 한글이 붙어도 '님' 바로 앞 3자를 이름으로 본다", () {
+      expect(detectNamesInOne('안녕하세요홍길동님 특강 안내입니다.'), {'홍길동'});
+      expect(detectNamesInOne('안내홍길동님과 김합성님'), {'홍길동', '김합성'});
+      final p = prepareShare('[합성 센터] 특강 안내\n안녕하세요홍길동님 특강 안내사항을 전달해 드립니다.');
+      expect(p.masked, contains('안녕하세요<이름>님'));
+      expect(p.maskedCount, 1);
+    });
+
+    test('붙은 말이 호칭으로 끝나거나 3자보다 짧으면 이름이 아니다', () {
+      for (final t in ['담당교수님', '참여학생님', '센터담당자님', '선생님', '교수님', '고객님', '여러분참가자님', '봉사자님', '신청인님']) {
+        expect(detectNamesInOne('$t 안내입니다.'), isEmpty, reason: t);
+      }
     });
 
     test('로그인 계정 표시 이름도 가린다(기기 안에서만)', () {

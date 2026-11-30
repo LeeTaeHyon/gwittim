@@ -88,10 +88,11 @@ String maskedSummary(String masked, {String original = ''}) {
 /// 종류 판정(개인 알림인지)은 예전처럼 두 번 이상 나온 이름만 본다(가림을 넓혀도 보낼 수 있는 글은 그대로).
 SharePrep prepareShare(String raw, {String? accountName}) {
   final cleaned = cleanBody(raw);
-  final kind = kakaoKind(cleaned, detectNames([cleaned]));
+  final repeated = detectNames([cleaned]);
+  final kind = kakaoKind(cleaned, repeated);
   final account = accountName?.trim() ?? '';
   final names = {
-    ...detectNames([cleaned]),
+    ...repeated,
     ...detectNamesInOne(cleaned),
     if (account.runes.length >= 2) account,
   };

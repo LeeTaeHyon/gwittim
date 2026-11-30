@@ -73,6 +73,8 @@ const Set<String> _notNames = {
   // 넘기기는 한 번만 나와도 이름으로 보므로(D-068) 3글자 호칭을 더 뺀다
   '수강생', '졸업생', '신입생', '편입생', '휴학생', '복학생', '유학생', '학부모', '보호자', '지원자', '합격자', '대상자',
   '이용자', '관리자', '작성자', '응시자', '수상자', '당첨자', '교직원', '학과장', '센터장', '위원장', '부회장', '부총장',
+  '참가자', '참석자', '수험생', '장학생', '학습자', '봉사자', '입학생', '수료생', '후보자', '내담자', '신청인', '수강자',
+  '교육생', '연수생', '교수자', '연구원', '조교수', '부교수', '방문자', '상담자', '근로자', '학부생', '구성원',
 };
 final RegExp _greeting = _re('^$_notW*안녕하세요$_notW*(?:<?이름>?$_s*님$_notW*)?');
 final RegExp _intro = _re(
@@ -122,11 +124,22 @@ Set<String> detectNames(Iterable<String> texts) {
 
 /// 넘기기 전용(D-068, docs/kakao-capture-ocr-spec.md §2): 글 1건 안의 '○○○님'(한글 3자, 호칭 제외)을 한 번만 나와도 이름으로 본다.
 /// 넘기기는 글이 1건이라 [detectNames]의 '두 번 이상' 기준으로는 받는 사람 이름을 못 찾는다. 과하게 가려도 되는 쪽이다.
+/// 앞에 한글이 붙어 있어도('안녕하세요홍길동님') '님' 바로 앞 3자를 본다. 붙은 말이 호칭으로 끝나면('담당교수님', '참여학생님') 이름이 아니다.
 /// 알림톡 정기 수집(파서)에는 대응 함수가 없다. 수집 쪽 기준은 바꾸지 않는다.
 Set<String> detectNamesInOne(String text) => {
-  for (final m in _honorific.allMatches(text))
-    if (!_notNames.contains(m.group(1)) && m.group(1)!.runes.length == 3) m.group(1)!,
+  for (final m in _honorificRun.allMatches(text))
+    ?_nameBefore(m.group(1)!),
 };
+
+/// '님' 앞에 붙은 한글 덩어리
+final RegExp _honorificRun = _re('([가-힣]+)님');
+
+/// 한글 덩어리 끝 3자. 3자보다 짧거나 호칭으로 끝나면 null
+String? _nameBefore(String run) {
+  final r = run.runes.toList();
+  if (r.length < 3 || _notNames.any(run.endsWith)) return null;
+  return String.fromCharCodes(r.sublist(r.length - 3));
+}
 
 /// 알림톡 종류 판정 (parser.classify). [text]는 cleanBody를 거친 본문.
 String kakaoKind(String text, Set<String> names) {

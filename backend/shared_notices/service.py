@@ -40,15 +40,23 @@ DEFAULT_TITLE = "카카오톡에서 넘긴 공고"
 
 _BRACKET_LINE_RE = re.compile(r"\[([^\]]*)\]")
 _TITLE_WORDS = ("안내", "결과", "모집", "공지", "신청", "접수", "선발", "개최", "특강", "행사", "대회", "공모")
+# 제목이 아니라 머리표로 쓰는 낱말('[공지]', '[필독 공지]', '[긴급 안내]'). 괄호 안이 이 낱말뿐이면 제목으로 쓰지 않는다
+_TAG_WORDS = frozenset(
+    _TITLE_WORDS + ("공지사항", "알림", "필독", "긴급", "중요", "재공지", "재안내", "정정", "수정", "추가", "홍보", "참고", "이벤트")
+)
+_SHORT_BRACKET = 5  # 괄호 안이 공백 빼고 이 글자 수 이하면 머리표로 본다
 
 
 def shared_title(masked: str) -> str:
-    """넘긴 글 제목. 첫 줄이 제목처럼 보이는 대괄호 한 줄이면 괄호를 벗겨 쓴다(짧은 기관 태그는 기존 title_of)."""
+    """넘긴 글 제목. 첫 줄이 제목처럼 보이는 대괄호 한 줄이면 괄호를 벗겨 쓴다.
+    짧은 기관 태그나 '[공지]'·'[안내]'·'[필독 공지]' 같은 머리표는 기존 title_of(다음 줄)."""
     first = next((l.strip() for l in masked.splitlines() if l.strip()), "")
     m = _BRACKET_LINE_RE.fullmatch(first)
     if m:
         inner = m.group(1).strip()
-        if inner and (any(w in inner for w in _TITLE_WORDS) or len(re.sub(r"\s+", "", inner)) > 15):
+        flat = re.sub(r"\s+", "", inner)
+        tag = len(flat) <= _SHORT_BRACKET or all(w in _TAG_WORDS for w in inner.split())
+        if inner and not tag and (any(w in inner for w in _TITLE_WORDS) or len(flat) > 15):
             return inner[:80]
     return title_of(masked, "") or DEFAULT_TITLE
 # 분석·저장하지 않는 종류 (개인 알림·잡음). participant(참여 학생 대상 안내)는 본인이 받은 글이라 분석한다
@@ -171,15 +179,22 @@ def benefits(text: str) -> list[str]:
     return out[:BENEFITS_MAX]
 
 
-def shared_notice(notice: dict, text: str) -> dict:
-    """넘긴 공고의 Notice. 혜택 줄이 마감 설명(deadline_note)으로 잡혔으면 지운 사본을 돌려준다(진짜 마감 설명은 그대로)."""
-    note = notice.get("deadline_note")
+def shared_notice(notice: dict, text: str, input: str | None = None) -> dict:
+    """넘긴 공고의 Notice. 고칠 것이 있으면 사본을 돌려준다(원래 dict는 그대로).
+
+    - 혜택 줄이 마감 설명(deadline_note)으로 잡혔으면 지운다(진짜 마감 설명은 그대로).
+    - 캡처 글자 인식(share_image_ocr)으로 넘긴 글의 주소(apply_url)는 비운다. l·I·1 오인식이 있어 누르는 링크로 쓰지 않는다(D-068).
+    """
+    out = notice
+    if input == "share_image_ocr" and notice.get("apply_url") is not None:
+        out = {**out, "apply_url": None}
+    note = out.get("deadline_note")
     if not note:
-        return notice
+        return out
     benefit_lines = {_norm(line) for line, _ in _benefit_lines(text)}
     if _norm(note) in benefit_lines or _BENEFIT_LABEL_RE.match(_LINE_HEAD_RE.sub("", note.strip())):
-        return {**notice, "deadline_note": None}
-    return notice
+        return {**out, "deadline_note": None}
+    return out
 
 
 def _item(doc: dict, profile: dict | None) -> dict:
@@ -192,7 +207,7 @@ def _item(doc: dict, profile: dict | None) -> dict:
         "id": doc["id"],
         "created_at": doc["created_at"],
         "input": doc["input"],
-        "notice": shared_notice(doc["notice"], text),
+        "notice": shared_notice(doc["notice"], text, doc.get("input")),  # 예전 문서도 조회 때 같은 규칙
         "eligibility": {"eligibility_status": status, "condition_results": results},
         "notice_kind": kind,
         "benefits": found,
@@ -259,7 +274,8 @@ def submit(uid: str, body: dict, deps: Deps) -> dict:
     if issues:
         # 검증 문제가 있어도 본인에게는 보여 준다. build_notice가 review_pending으로 두었다(게시 상태 아님)
         log.info("shared notice issues=%d", len(issues))
-    notice = shared_notice(notice, masked)  # 혜택 줄이 마감 설명으로 잡힌 경우 지운다 (D-068)
+    # 혜택 줄이 마감 설명으로 잡힌 경우 지우고, 캡처 입력이면 주소를 비운다 (D-068)
+    notice = shared_notice(notice, masked, body["input"])
 
     doc = {
         "id": share_id,

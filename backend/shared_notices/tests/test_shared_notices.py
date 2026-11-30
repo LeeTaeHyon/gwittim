@@ -447,3 +447,45 @@ def test_old_document_without_benefits_is_computed_on_read(client, deps):
     assert deps.shared.list("alice")[0]["notice"]["deadline_note"] == old_note  # 저장된 문서는 고치지 않는다
     again = post(client, body(text=SURVEY_TEXT)).json()  # 같은 글 다시 넘기기도 예전 문서에서 계산
     assert again["benefits"] == ["선착순 500명 2,000원 쿠폰 증정"] and again["notice"]["deadline_note"] is None
+
+
+# ── PR #198 검토: 머리표 첫 줄 제목, 캡처 주소 ──
+
+@pytest.mark.parametrize("tag", ["[공지]", "[안내]", "[모집]", "[ 결과 ]", "[필독 공지]", "[긴급 모집 안내]", "[중요 공지사항]"])
+def test_shared_title_tag_line_uses_next_line(tag):
+    from backend.shared_notices.service import shared_title
+
+    text = tag + "\n2026 합성 취업 특강 참가자 모집\n- 신청 기간: 12월 3일까지"
+    assert shared_title(text) == "2026 합성 취업 특강 참가자 모집"
+
+
+def test_shared_title_long_bracket_title_is_kept():
+    from backend.shared_notices.service import shared_title
+
+    # 머리표 낱말만 있지 않고 6자 넘으면 괄호 안이 제목
+    assert shared_title("[합성 특강 안내]\n안녕하세요. 합성 대학입니다.") == "합성 특강 안내"
+    assert shared_title("[2026 합성 공모전 결과]\n본문입니다.") == "2026 합성 공모전 결과"
+
+
+URL_TEXT = TEXT + "\n- 신청 사이트: https://synth.mjc.ac.kr/apply"
+
+
+def test_ocr_capture_url_is_not_returned_or_stored(client, deps):
+    pasted = post(client, body(text=URL_TEXT)).json()
+    assert pasted["notice"]["apply_url"] == "https://synth.mjc.ac.kr/apply"  # 붙여넣기·공유 글은 그대로
+
+    item = post(client, body(text=URL_TEXT + "\n- 문의: 합성 창구", input="share_image_ocr", ocr_edited=False)).json()
+    assert schema_errors("shared_notice_response", item) == []
+    assert item["input"] == "share_image_ocr" and item["notice"]["apply_url"] is None
+    stored = next(d for d in deps.shared.list("alice") if d["input"] == "share_image_ocr")
+    assert stored["notice"]["apply_url"] is None
+
+
+def test_old_ocr_document_url_is_hidden_on_read(client, deps):
+    post(client, body(text=URL_TEXT, input="share_image_ocr", ocr_edited=True))
+    [doc] = deps.shared.list("alice")
+    doc["notice"]["apply_url"] = "https://synth.mjc.ac.kr/apply"  # 예전 문서 흉내: 주소가 저장됨
+    listed = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert schema_errors("shared_notice_list_response", listed) == []
+    assert listed["items"][0]["notice"]["apply_url"] is None
+    assert deps.shared.list("alice")[0]["notice"]["apply_url"] == "https://synth.mjc.ac.kr/apply"  # 저장 문서는 고치지 않는다

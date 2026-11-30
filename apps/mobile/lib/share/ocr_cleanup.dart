@@ -95,6 +95,17 @@ final _kakaoBadge = RegExp(r'^kakao$', caseSensitive: false);
 final _warningLine = RegExp(r'친구로\s*등록되지\s*않은|^등으로\s*인한\s*피해를\s*입지\s*않도록\s*주의해\s*주세요\.?$|^주의사항\s*보기$');
 final _timeLead = RegExp(r'^\d{1,2}\s*:\s*\d{2}\b');
 final _backBar = RegExp(r'^[←<‹〈]');
+
+/// '<특강 안내>'처럼 꺾쇠로 닫히는 제목 줄. 뒤로 가기 화살표 줄이 아니다
+final _angleTitle = RegExp(r'^[<‹〈].*[>›〉]$');
+
+/// 상단 바의 뒤로 가기 화살표 줄('← 합성대학 공지사항'). 꺾쇠로 닫히는 제목 줄은 뺀다
+bool _isBackBar(String t) => _backBar.hasMatch(t) && t.length <= 24 && !_angleTitle.hasMatch(t);
+
+/// 카톡 화면에만 있는 띠·입력칸 문구 한 줄 전체('Ch+ 채널 추가', '채널 홈 바로가기', '메시지 입력')
+final _kakaoOnlyLine = RegExp(
+  r'^(Ch\s*\+\s*)?채널\s*추가$|^알림톡\s*차단$|^채널\s*홈(\s*바로가기)?$|^메시지\s*메뉴$|^메시지(를)?\s*입력',
+);
 final _hangul = RegExp(r'[가-힣]');
 final _letterOrDigit = RegExp(r'[가-힣A-Za-z]');
 final _bullet = RegExp(r'^\s*([-–·•○●▶▷■□◆◇※*]|\d{1,2}[.)]|[①-⑩]|\[|【|<)');
@@ -117,7 +128,7 @@ bool _isChrome(String raw) {
       _hangul.allMatches(t).length < 3) {
     return true;
   }
-  if (_backBar.hasMatch(t) && t.length <= 24) return true;
+  if (_isBackBar(t)) return true;
   for (final p in _chromePhrases) {
     if (t.contains(p) && t.length <= p.length + 8) return true;
   }
@@ -186,7 +197,7 @@ List<String> _channelNames(List<OcrLine> all, {double? topLimit}) {
       .toList();
   for (final l in all) {
     final t = l.text.trim();
-    if (!_backBar.hasMatch(t)) continue;
+    if (!_isBackBar(t)) continue;
     final names = words(t);
     if (names.isNotEmpty) return names;
   }
@@ -228,8 +239,9 @@ bool _looksLikeSenderName(OcrLine line, List<String> names) {
 
 // ── 이모지 자리 글자 ──
 
-/// 주소 앞 이모지(👉 등)가 영문 한 글자로 읽힌 경우: 첫 단어가 한 글자(한글·숫자 제외)이고 바로 뒤가 주소일 때만 지운다.
-final RegExp _junkBeforeUrl = RegExp(r'^[^\s0-9가-힣]\s+((?:https?://|www\.)\S*)(.*)$', dotAll: true, unicode: true);
+/// 주소 앞 이모지(👉 등)가 영문 한 글자로 읽힌 경우: 첫 단어가 영문 한 글자이고 바로 뒤가 주소일 때만 지운다.
+/// '-'·'•'·'▶'·'※'·'①' 같은 글머리표와 한글·숫자는 남긴다.
+final RegExp _junkBeforeUrl = RegExp(r'^[A-Za-z]\s+((?:https?://|www\.)\S*)(.*)$', dotAll: true);
 
 /// 줄 맨 앞의 이모지를 잘못 읽은 1글자 조각을 지운다.
 /// 첫 글자가 신뢰도 [lowConfidence] 미만이고, 한글·기호 1글자이며, 뒤 글자와 간격이 벌어져 있을 때만 지운다.
@@ -328,12 +340,13 @@ String cleanOcrLines(
   return _joinLines(kept, names);
 }
 
-/// 줄 머리 '○' 글머리표가 '0'·'O'·'o'로 잘못 읽힌 자리. 한 글자 + 공백 + 한글일 때만 본다
+/// 줄 머리 '○' 글머리표가 '0'·'O'·'o'로 잘못 읽힌 자리. 그 한 글자 바로 뒤(공백이 있든 없든)가 한글일 때만 본다
 final _misreadBullet = RegExp(r'^[0Oo](\s*)(?=[가-힣])');
 
 /// 줄 맨 앞 '0'·'O'·'o' 바로 다음(공백이 있든 없든)이 한글이면 그 글자를 '○'로 바꾼다
 /// ('O 신청 기간' → '○ 신청 기간', '0일시' → '○ 일시').
-/// 알림톡 원문 695건에서 줄 머리 '0·O + 한글'은 한 번도 없고 '○'만 192번 나왔다(11/30 측정).
+/// 알림톡 6개 채널 자동 내보내기(11/30) 메시지 695건·줄 11,124개에서 줄 머리 '0·O·o + 한글'은 한 번도 없고
+/// '○ + 한글'은 192번 나왔다(11/30 측정. 665건은 10/29 내보내기로 만든 알림톡 수집 골든 건수로, 이 695건과 다르다).
 /// '0 1'·'O2O'·'OK'처럼 숫자·영문이 이어지거나 줄 중간이면 그대로 둔다.
 String fixMisreadBullet(String line) =>
     line.replaceFirstMapped(_misreadBullet, (m) => m.group(1)!.isEmpty ? '○ ' : '○${m.group(1)}');
@@ -473,6 +486,40 @@ class SurfaceProbe {
     return !_boundary(left, math.max(left, right), y0, y1);
   }
 
+  /// 같은 높이에 나란히 읽힌 두 조각([left] 왼쪽, [right] 오른쪽)이 같은 면 위에 있는지.
+  /// 두 조각 사이 가로 구간을 줄 바로 위·아래 두 띠에서 보고, 두 띠 모두 색이 안 바뀌어야 같은 면이다
+  /// (말풍선 밖 시각·kakao 배지는 사이에 말풍선 가장자리가 있다).
+  bool sameRow(OcrLine left, OcrLine right) {
+    final x0 = left.right;
+    final x1 = right.left;
+    if (x1 <= x0) return true;
+    final m = _margin(left, right);
+    for (final y in [math.min(left.top, right.top) - m, math.max(left.bottom, right.bottom) + m]) {
+      if (_changesX(y.round(), x0, x1)) return false;
+    }
+    return true;
+  }
+
+  /// y 가로줄에서 [x0] → [x1]로 가며 출발점 색과 다른 색이 연속 2점 이상 나오는지. 이미지 밖이면 바뀐 것으로 본다
+  bool _changesX(int y, double x0, double x1) {
+    int? ref;
+    var run = 0;
+    for (var x = x0.round(); x <= x1.round(); x += step) {
+      final c = pixel(x, y);
+      if (c == null) return true;
+      if (ref == null) {
+        ref = c;
+        continue;
+      }
+      if (_differs(ref, c)) {
+        if (++run >= 2) return true;
+      } else {
+        run = 0;
+      }
+    }
+    return false;
+  }
+
   /// 줄 위([above])나 아래로 [reach] 안에 면의 가장자리가 보이는지. 안 보이면 면이 고정 영역 밑으로 이어져 잘린 것이다
   bool edgeNear(OcrLine line, double reach, {required bool above}) {
     final m = _margin(line);
@@ -525,7 +572,9 @@ class SurfaceProbe {
   int? _edgeX(double x0, int y, int dir) {
     int? ref;
     var run = 0;
-    for (var x = x0.round();; x += dir * step) {
+    // 픽셀 읽기가 이미지 밖에서 null을 주지 않아도 끝나게 _width처럼 상한을 둔다
+    final limit = (1 << 16) ~/ step + 1;
+    for (var x = x0.round(), n = 0; n < limit; x += dir * step, n++) {
       final c = pixel(x, y);
       if (c == null) return null;
       if (ref == null) {
@@ -538,15 +587,19 @@ class SurfaceProbe {
         run = 0;
       }
     }
+    return null;
   }
 }
 
 /// 화면에 붙어 있는 카톡 요소(상단 바, '채널 추가' 띠, 경고 띠, '채널 홈 바로가기', 입력칸). 이 줄 밖은 고정 영역이다.
-/// 뒤로 가기 화살표 줄은 위쪽([top])에서만 본다. 아래쪽 '맨 아래로' 버튼(∨)이 '<'로 읽혀 본문 바로 밑에 경계가 생기는 일이 있다
-bool _isFixedChrome(String raw, {required bool top}) {
+/// 뒤로 가기 화살표 줄은 상단 바 높이([backBar])에서만 본다. 아래쪽 '맨 아래로' 버튼(∨)이 '<'로 읽혀 본문 바로 밑에 경계가 생기는 일이 있다.
+/// '<특강 안내>'처럼 꺾쇠로 닫히는 제목 줄은 화살표 줄로 보지 않는다(_isBackBar)
+/// '바로가기'만으로는 보지 않는다. 본문 '▶ 신청 바로가기'가 화면 위·아래 30% 안에 오면 본문이 잘린다('채널 홈'으로 하단 바를 찾는다)
+bool _isFixedChrome(String raw, {required bool backBar}) {
   final t = raw.trim();
-  if (_warningLine.hasMatch(t) || (top && _backBar.hasMatch(t) && t.length <= 24)) return true;
+  if (_warningLine.hasMatch(t) || (backBar && _isBackBar(t))) return true;
   for (final p in _chromePhrases) {
+    if (p == '바로가기') continue;
     if (t.contains(p) && t.length <= p.length + 8) return true;
   }
   return false;
@@ -565,12 +618,14 @@ List<OcrLine>? _pickBubble(
   var bottomLimit = imageHeight * bottomRatio;
   // 아래쪽 경계는 고정 요소 글자보다 한 줄쯤 위로 둔다. 입력칸은 반투명이라 칸 위쪽 여백에 비친 본문 줄이 흐리게 읽힌다
   for (final l in sorted) {
-    if (l.centerY < imageHeight * 0.3 && l.bottom > topLimit && _isFixedChrome(l.text, top: true)) topLimit = l.bottom;
+    // 뒤로 가기 화살표 줄은 진짜 상단 바 높이(위 비율 영역의 1.5배 안)에서만 본다. 화면 맨 위로 올려 찍은 본문 첫 줄을 화살표 줄로 보지 않게 한다
+    final backBar = l.centerY < imageHeight * topRatio * 1.5;
+    if (l.centerY < imageHeight * 0.3 && l.bottom > topLimit && _isFixedChrome(l.text, backBar: backBar)) topLimit = l.bottom;
     final edge = l.top - l.height * 0.8;
     if (edge >= bottomLimit || l.centerY <= imageHeight * 0.5) continue;
     // 화면 아래쪽 반에서 화면 폭을 다 쓰는 카드(채널 메뉴 시트·입력칸) 위 줄부터는 고정 영역이다.
     // 메뉴 이름은 채널마다 달라 문구가 아니라 면의 폭으로 가른다
-    if ((l.centerY > imageHeight * 0.7 && _isFixedChrome(l.text, top: false)) || surface.onWideCard(l)) bottomLimit = edge;
+    if ((l.centerY > imageHeight * 0.7 && _isFixedChrome(l.text, backBar: false)) || surface.onWideCard(l)) bottomLimit = edge;
   }
   final inside = [
     for (final l in sorted)
@@ -599,6 +654,16 @@ List<OcrLine>? _pickBubble(
       if (above == null || a.bottom > inside[above].bottom) above = i;
     }
     if (above != null && surface.sameSurface(inside[above], b)) parent[root(j)] = root(above);
+    // 같은 높이 왼쪽 조각과 사이가 같은 면이면 한 묶음. 말풍선 첫 줄 조각은 위쪽 줄이 말풍선 밖이라 위로는 못 잇는다
+    int? beside;
+    for (var i = 0; i < inside.length; i++) {
+      final a = inside[i];
+      if (i == j || a.right > b.left) continue;
+      final overlap = math.min(a.bottom, b.bottom) - math.max(a.top, b.top);
+      if (overlap <= math.min(a.height, b.height) * 0.5) continue;
+      if (beside == null || a.right > inside[beside].right) beside = i;
+    }
+    if (beside != null && surface.sameRow(inside[beside], b)) parent[root(j)] = root(beside);
   }
   final groups = <int, List<OcrLine>>{};
   for (var i = 0; i < inside.length; i++) {
@@ -611,7 +676,9 @@ List<OcrLine>? _pickBubble(
   _Pick? clipped;
   for (final g in groups.values) {
     if (g.any((l) => _warningLine.hasMatch(l.text.trim()))) continue; // 경고 띠
-    final content = [for (final l in g) if (!_isChrome(l.text)) l];
+    // 묶음 안에서는 카톡 전용 표지만 뺀다. '<특강 안내>'·'14:00~16:00'·'오후 2:00'·'▶ 신청 바로가기'처럼
+    // 본문에 나올 수 있는 줄은 남긴다(_isChrome은 차선 경로용이라 이런 줄도 지운다)
+    final content = [for (final l in g) if (!_isKakaoMark(l, g)) l];
     if (content.isEmpty) continue;
     final score = content.fold(0, (n, l) => n + l.text.replaceAll(RegExp(r'\s'), '').runes.length);
     // 보낸 이름·프로필 그림 속 글자('명지전문대학' / '교육지원센')처럼 20자 안 되는 묶음은 본문이 아니다.
@@ -626,6 +693,30 @@ List<OcrLine>? _pickBubble(
   }
   final best = whole ?? clipped;
   return best == null ? null : _mergeRows(best.lines);
+}
+
+/// 말풍선 옆 읽음 수('1', '18')
+final _readCount = RegExp(r'^\d{1,3}$');
+
+/// 고른 말풍선 묶음 안에서도 빼는 카톡 전용 표지(§1.2). 일반 본문처럼 보이는 줄은 남긴다.
+/// 시각·읽음 수 줄은 말풍선 오른쪽 밖(묶음의 다른 줄들 오른쪽 끝보다 오른쪽)에 있을 때만 뺀다
+bool _isKakaoMark(OcrLine l, List<OcrLine> group) {
+  final t = l.text.trim();
+  if (t.isEmpty) return true;
+  if (_alimtalkHeader.hasMatch(t) || _kakaoBadge.hasMatch(t) || _warningLine.hasMatch(t) || _dateDivider.hasMatch(t)) {
+    return true;
+  }
+  if (_kakaoOnlyLine.hasMatch(t)) return true;
+  // 글자·숫자가 하나도 없는 짧은 기호 줄('<', '.,')
+  if (t.length <= 8 && !RegExp(r'[가-힣A-Za-z0-9]').hasMatch(t)) return true;
+  final timeLike = _timeOnly.hasMatch(t) ||
+      _ampmTime.hasMatch(t) ||
+      _readCount.hasMatch(t) ||
+      (t.length <= 8 && !_hangul.hasMatch(t) && _timeJunk.hasMatch(t));
+  if (!timeLike) return false;
+  final others = [for (final o in group) if (!identical(o, l)) o.right];
+  if (others.isEmpty) return false;
+  return l.left >= others.reduce(math.max) - l.height * 0.5;
 }
 
 /// 본문 후보 묶음과 글자 수

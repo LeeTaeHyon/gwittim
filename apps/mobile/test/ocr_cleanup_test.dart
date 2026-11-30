@@ -16,6 +16,7 @@ void main() {
   phoneVariantTests();
   bubbleTests();
   followupTests();
+  reviewTests();
   final lines = [
     _l('8:54 ALIR)', 40, right: 300),
     _l('← 명지전문대학 공지사항', 150, right: 700),
@@ -480,6 +481,65 @@ void followupTests() {
         '○ 신청 기간 : 12월 3일까지',
         '0 1차 모집',
       ]);
+    });
+  });
+}
+
+/// PR #198 검토: 고른 말풍선 안의 본문 줄이 카톡 화면 요소 규칙에 걸려 빠지던 문제와 작은 규칙들
+void reviewTests() {
+  group('고른 말풍선 안 본문 줄 보존', () {
+    // 0: 화면 가운데, -1070: 말풍선이 상단 바 바로 밑(위 비율 영역 1.5배 안), -800: 화면 위 30% 안,
+    // 400: '▶ 신청 바로가기' 줄이 화면 아래 30% 안
+    for (final dy in [0.0, -1070.0, -800.0, 400.0]) {
+      test('꺾쇠 제목·시간 범위·오후 시각·▶ 신청 바로가기 줄이 남는다 (스크롤 ${dy.round()}px)', () {
+        final out = angleTitleBubble(dy: dy).clean().split('\n');
+        expect(out.first, '<특강 안내> (합성 챌린지)');
+        for (final must in ['14:00~16:00', '오후 2:00', '▶ 신청 바로가기', 'https://synth.example/apply', '장소: 본관 510호']) {
+          expect(out, contains(must), reason: must);
+        }
+        for (final noise in ['오후 2:05', '김합성', '월요일 >', '학생회 공지방', '메시지 입력']) {
+          expect(out.any((l) => l.contains(noise)), isFalse, reason: noise);
+        }
+      });
+    }
+
+    test('진짜 상단 바의 뒤로 가기 줄은 그대로 위 고정 영역 경계로 본다', () {
+      final s = angleTitleBubble(dy: -1070);
+      final out = s.clean();
+      expect(out, isNot(contains('←')));
+      expect(out, isNot(contains('4:44')));
+    });
+
+    test('색을 못 읽는 차선 경로도 꺾쇠로 닫히는 제목은 남기고 화살표 줄은 뺀다', () {
+      final out = cleanOcrLines([
+        OcrLine('← 합성대학 공지사항', left: 53, top: 196, right: 639, bottom: 251),
+        _lineAt('<특강 안내>', 500),
+        _lineAt('일시: 12월 3일(수) 본관 510호', 560),
+      ]).split('\n');
+      expect(out.first, '<특강 안내>');
+      expect(out.any((l) => l.contains('공지사항')), isFalse);
+    });
+  });
+
+  group('주소 앞 한 글자', () {
+    test('영문 한 글자만 지우고 글머리표는 남긴다', () {
+      expect(cleanOcrLines([_lineAt('a https://synth.example/abc', 600)]), 'https://synth.example/abc');
+      for (final bullet in ['-', '•', '▶', '※', '①']) {
+        expect(
+          cleanOcrLines([_lineAt('$bullet https://synth.example/abc', 600)]),
+          '$bullet https://synth.example/abc',
+          reason: bullet,
+        );
+      }
+    });
+  });
+
+  group('가로 경계 찾기 상한', () {
+    test('이미지 밖에서도 색을 주는 픽셀 읽기여도 끝난다', () {
+      // 어디서나 같은 색: 경계가 없고 null도 안 준다
+      final probe = SurfaceProbe((x, y) => y < 0 ? null : 0xABC1D1);
+      const l = OcrLine('합성 본문 줄입니다', left: 100, top: 500, right: 600, bottom: 544);
+      expect(probe.onWideCard(l), isFalse);
     });
   });
 }

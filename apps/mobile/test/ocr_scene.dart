@@ -488,3 +488,38 @@ OcrScene bodyUnderMenuSheet() {
   s.bubble(500, s.body, alimtalk: true);
   return s;
 }
+
+// ── 본문에 카톡 화면 요소처럼 보이는 줄이 있는 배치 (합성 글, PR #198 검토) ──
+
+const angleBody = [
+  '<특강 안내>',
+  '',
+  '안녕하세요 합성대학 교수학습센터입니다.',
+  '이번 주 합성 특강을 아래와 같이 진행합니다.',
+  '',
+  '일시: 12월 3일(수)',
+  '14:00~16:00',
+  '오후 2:00',
+  '장소: 본관 510호',
+  '▶ 신청 바로가기',
+  'https://synth.example/apply',
+];
+
+/// 8. 단톡(경고 띠 없음): 본문 첫 줄이 꺾쇠 제목 '<특강 안내>'이고 같은 높이 오른쪽에 조각 '(합성 챌린지)'가 따로 읽힌다.
+/// 말풍선은 1400에 두고 [dy]로 스크롤해 화면 맨 위 근처로 올린다. 위쪽 상단 바(바탕색)에 덮인 내용은 인식되지 않는다
+OcrScene angleTitleBubble({double dy = 0}) {
+  final s = OcrScene(dy: dy)
+    ..rect(0, 0, 1440, 300, _chatBg, chrome: true)
+    ..statusBar()
+    ..line('← 합성대학 학생회 공지방', 120, 170, chrome: true)
+    ..inputBar();
+  s
+    ..datePill(1250, '2026년 11월 30일 월요일 >')
+    ..line('김합성', 182, 1344, r: 270, h: 33);
+  s.body = angleBody;
+  final bottom = s.bubble(1400, s.body);
+  // 첫 줄과 같은 높이에 따로 읽힌 조각
+  s.line('(합성 챌린지)', 221 + 7 * 26 + 30, 1400 + 38);
+  s.time(bottom - 40, '오후 2:05');
+  return s;
+}
