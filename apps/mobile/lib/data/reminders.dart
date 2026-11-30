@@ -239,6 +239,10 @@ class ReminderService extends ChangeNotifier {
   final ReminderPrefs prefs;
   final DateTime Function() _clock;
 
+  /// 시스템 권한 창 전에 앱 안에서 먼저 묻는 창(11/30 팀장: 권한 창이 대뜸 뜨지 않게). '알림 받기'면 true.
+  /// 없으면(시험 등) 바로 권한을 묻는다.
+  Future<bool> Function()? confirmAsk;
+
   bool _enabled = true;
   bool _denied = false;
   bool _disposed = false;
@@ -331,6 +335,14 @@ class ReminderService extends ChangeNotifier {
       if (await prefs.asked()) return;
       await prefs.setAsked();
       if (await notifier.notificationsAllowed()) return;
+      // 앱 안 안내 창에서 '나중에'를 고르면 권한 창을 띄우지 않고 알림을 끈다(내 정보에서 켜면 그때 권한을 묻는다)
+      final confirm = confirmAsk;
+      if (confirm != null && !await confirm()) {
+        _enabled = false;
+        await prefs.setEnabled(false);
+        _notify();
+        return;
+      }
       _denied = !await notifier.requestPermission();
       _notify();
     } catch (_) {

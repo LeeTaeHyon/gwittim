@@ -210,6 +210,26 @@ void main() {
       expect(service.permissionDenied, isTrue);
     });
 
+    // 11/30 팀장: 시스템 권한 창 전에 앱 안 안내 창으로 먼저 묻는다
+    test('안내 창에서 나중에: 권한 창을 띄우지 않고 알림을 끔', () async {
+      notifier.allowed = false;
+      service.confirmAsk = () async => false;
+      service.savedLoader = () async => [savedOf(a)];
+      await service.afterSave();
+      expect(notifier.requests, 0);
+      expect(service.enabled, isFalse);
+      expect(notifier.scheduled, isEmpty);
+    });
+
+    test('안내 창에서 알림 받기: 그다음 권한 창', () async {
+      notifier.allowed = false;
+      service.confirmAsk = () async => true;
+      service.savedLoader = () async => [savedOf(a)];
+      await service.afterSave();
+      expect(notifier.requests, 1);
+      expect(notifier.scheduled.length, 2);
+    });
+
     test('허용하면 첫 저장 직후 예약됨', () async {
       notifier.allowed = false;
       service.savedLoader = () async => [savedOf(a)];

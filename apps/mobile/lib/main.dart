@@ -18,6 +18,7 @@ import 'ui/briefing_data.dart';
 import 'ui/calendar_screen.dart';
 import 'ui/common.dart';
 import 'ui/components.dart';
+import 'ui/format.dart' show keepAll;
 import 'ui/guest_scope.dart';
 import 'ui/home_screen.dart';
 import 'ui/icons.dart';
@@ -180,16 +181,20 @@ class MaxWidthFrame extends StatelessWidget {
 
 /// 라이트·다크 테마와 고른 화면 설정(themeMode)을 연결한 MaterialApp.
 class GwMaterialApp extends StatelessWidget {
-  const GwMaterialApp({super.key, required this.themeController, required this.home});
+  const GwMaterialApp({super.key, required this.themeController, required this.home, this.navigatorKey});
 
   final ThemeController themeController;
   final Widget home;
+
+  /// 화면 밖(저장소·알림 서비스)에서 창을 띄울 때 쓰는 Navigator 손잡이
+  final GlobalKey<NavigatorState>? navigatorKey;
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder(
       valueListenable: themeController,
       builder: (context, mode, child) => MaterialApp(
+        navigatorKey: navigatorKey,
         title: '귀띔',
         theme: gwittimTheme(),
         darkTheme: gwittimTheme(Brightness.dark),
@@ -276,6 +281,29 @@ class _GwittimAppState extends State<GwittimApp> {
   /// 공고 상세에서 탭 화면(달력)으로 돌아가는 손잡이. 상세는 HomeShell의 형제 경로라 Navigator 위에 둔다.
   final _shellNav = ShellNav();
 
+  /// 처음 저장할 때 알림 안내 창을 띄우는 데 쓴다(저장은 저장소에서 일어나 화면 context가 없음)
+  final _navKey = GlobalKey<NavigatorState>();
+
+  /// 시스템 권한 창 전에 묻는 앱 안 안내(11/30 팀장). 창을 못 띄우면 묻지 않은 것으로 보고 권한 창으로 넘어간다.
+  Future<bool> _confirmReminders() async {
+    final context = _navKey.currentContext;
+    if (context == null) return true;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('마감 알림을 받을까요?'),
+        content: Text(
+          keepAll('저장한 공고의 신청 시작일, 마감 2일 전, 마감 당일 아침에 알려 드립니다. 앱을 열지 않아도 알림으로 받습니다. 내 정보에서 언제든 바꿀 수 있습니다.'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('나중에')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('알림 받기')),
+        ],
+      ),
+    );
+    return yes ?? false;
+  }
+
   ThemeController get _theme => widget.themeController ?? (_ownTheme ??= ThemeController());
 
   @override
@@ -286,6 +314,7 @@ class _GwittimAppState extends State<GwittimApp> {
     if (reminders != null) {
       reminders.attach(_cases);
       reminders.savedLoader = _repository.listSaved;
+      reminders.confirmAsk = _confirmReminders;
       reminders.load().then((_) => reminders.refresh()); // 앱을 열 때 다시 맞춘다
     }
   }
@@ -318,6 +347,7 @@ class _GwittimAppState extends State<GwittimApp> {
         displayName: widget.displayName,
         child: GwMaterialApp(
           themeController: _theme,
+          navigatorKey: _navKey,
           home: HomeShell(
             repository: _repository,
             openUrl: widget.openUrl,
