@@ -7,14 +7,24 @@
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 
-from backend.collectors.common.external import CollectResult, ListDetailSource, collect_list_detail, mask_contacts
+from backend.collectors.common.external import (
+    CollectResult,
+    ListDetailSource,
+    collect_list_detail,
+    mask_contacts,
+    og_poster,
+    poster_fields,
+)
 
 from .parser import Detail, ListRow, long_dates, parse_detail, parse_list
 
 SOURCE_ID = "allcon_contest"
 BASE_URL = "https://www.all-con.co.kr/"
+# D-069: 상세 og:image 중 포스터 폴더의 것만
+POSTER_ALLOW = re.compile(r"https://www\.all-con\.co\.kr/data/poster/[^\s]+")
 ROWS_PER_PAGE = 15  # 사이트 목록 화면과 같은 값
 BODY_LABELS = ("분야", "응모대상", "주최", "주관", "접수기간", "시상내역")
 
@@ -45,6 +55,7 @@ def build(row: ListRow, html: str) -> tuple[str, str, dict]:
         "prize": info.get("시상내역") or None,
         "official_url": d.apply_url,
         "body_image_count": d.body_image_count,
+        **poster_fields(SOURCE_ID, og_poster(html, POSTER_ALLOW)),
         "category_hint": "contest",
         "category_hint_replaces": ["other"],
     }

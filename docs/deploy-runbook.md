@@ -91,6 +91,12 @@ gcloud run services update-traffic gwittim-api --project=gwittim-dev --region=as
 - 다음 배치의 완료 알림과 `data/local/batch.log`로 확인
 - 게스트 30일 정리(D-054, 예약 없음): 팀장 PC에서 `gcloud auth application-default login` 뒤 `uv run python -m tools.cleanup_guests`(건조 실행, 대상 수만) → 확인 후 `--apply`. 출력은 건수·실패 수만
 
+### 교외 포스터 끄기 (D-069)
+
+- `backend/sources.py`에서 그 출처의 `poster=True`를 `False`로 바꾸고 배포·배치 반영(새로 수집되는 공고부터 포스터 주소를 넣지 않음)
+- 이미 게시된 공고의 포스터는 `uv run python -m backend.collectors.common.backfill_posters --in data/local/notices.json --clear-disabled --firestore-project <프로젝트>`(요청 없이 꺼진 출처의 `poster_url`만 지움, 팀장 지시 뒤). 로컬 사본만 고치려면 `--out <새 파일>`
+- 기존 공고에 포스터를 채울 때도 같은 명령(`--clear-disabled` 없이, 시험은 `--out <새 파일> --limit 2`). 꺼진 출처는 건너뜀
+
 ## 8. 비용 확인
 
 - DeepSeek: 선불 잔액(플랫폼 화면), 서버 월 상한 1,400원(약 1달러, `GWITTIM_LLM_MONTHLY_CAP_KRW`, 2026-11-24 잔액 2달러라 3만 원에서 낮춤)

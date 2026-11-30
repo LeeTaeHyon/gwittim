@@ -14,6 +14,8 @@ class SourceConfig:
     university_id: str | None
     timezone: str | None
     timezone_basis: str | None
+    # D-069: 원문 포스터 주소(source_fields.poster_url)를 모으는지. 출처 하나를 끄려면 False로 바꾸고 배치를 돌린다
+    poster: bool = False
 
 
 _MJC_TIMEZONE_BASIS = "서울 소재 학교 게시판이며 본문 시각을 국내 시각으로 표기 (source-review §4). 시각이 있는 날짜에만 적용"
@@ -34,19 +36,19 @@ _USER_SHARE_TIMEZONE_BASIS = None
 SOURCES: dict[str, SourceConfig] = {
     s.source_id: s
     for s in [
-        SourceConfig("mjc_www_notice", "명지전문대학 공지사항", "mjc", "Asia/Seoul", _MJC_TIMEZONE_BASIS),
-        SourceConfig("mjc_www_scholarship", "명지전문대학 장학공지", "mjc", "Asia/Seoul", _MJC_TIMEZONE_BASIS),
-        SourceConfig("mjc_www_job", "명지전문대학 채용공지", "mjc", "Asia/Seoul", _MJC_TIMEZONE_BASIS),
-        SourceConfig("mjc_www_work", "명지전문대학 근로게시판", "mjc", "Asia/Seoul", _MJC_TIMEZONE_BASIS),
+        SourceConfig("mjc_www_notice", "명지전문대학 공지사항", "mjc", "Asia/Seoul", _MJC_TIMEZONE_BASIS, poster=True),
+        SourceConfig("mjc_www_scholarship", "명지전문대학 장학공지", "mjc", "Asia/Seoul", _MJC_TIMEZONE_BASIS, poster=True),
+        SourceConfig("mjc_www_job", "명지전문대학 채용공지", "mjc", "Asia/Seoul", _MJC_TIMEZONE_BASIS, poster=True),
+        SourceConfig("mjc_www_work", "명지전문대학 근로게시판", "mjc", "Asia/Seoul", _MJC_TIMEZONE_BASIS, poster=True),
         SourceConfig("mjc_kakao", "명지전문대학 카카오톡 알림톡", "mjc", "Asia/Seoul", _KAKAO_TIMEZONE_BASIS),
         SourceConfig("sewu_www_notice", "숭의여대 공지", "sewu", "Asia/Seoul", _SEWU_TIMEZONE_BASIS),
-        SourceConfig("wevity_contest", "위비티", None, None, _EXTERNAL_TIMEZONE_BASIS),
-        SourceConfig("contestkorea_contest", "콘테스트코리아", None, None, _EXTERNAL_TIMEZONE_BASIS),
-        SourceConfig("wevity_activity", "위비티", None, None, _EXTERNAL_TIMEZONE_BASIS),
-        SourceConfig("allcon_contest", "올콘", None, None, _EXTERNAL_TIMEZONE_BASIS),
-        SourceConfig("thinkgood_contest", "씽굿", None, None, _EXTERNAL_TIMEZONE_BASIS),
-        SourceConfig("linkareer_contest", "링커리어", None, None, _EXTERNAL_TIMEZONE_BASIS),
-        SourceConfig("linkareer_activity", "링커리어", None, None, _EXTERNAL_TIMEZONE_BASIS),
+        SourceConfig("wevity_contest", "위비티", None, None, _EXTERNAL_TIMEZONE_BASIS, poster=True),
+        SourceConfig("contestkorea_contest", "콘테스트코리아", None, None, _EXTERNAL_TIMEZONE_BASIS, poster=True),
+        SourceConfig("wevity_activity", "위비티", None, None, _EXTERNAL_TIMEZONE_BASIS, poster=True),
+        SourceConfig("allcon_contest", "올콘", None, None, _EXTERNAL_TIMEZONE_BASIS, poster=True),
+        SourceConfig("thinkgood_contest", "씽굿", None, None, _EXTERNAL_TIMEZONE_BASIS, poster=True),
+        SourceConfig("linkareer_contest", "링커리어", None, None, _EXTERNAL_TIMEZONE_BASIS, poster=True),
+        SourceConfig("linkareer_activity", "링커리어", None, None, _EXTERNAL_TIMEZONE_BASIS, poster=True),
         SourceConfig("user_share", "카카오톡에서 넘긴 공고", None, None, _USER_SHARE_TIMEZONE_BASIS),
     ]
 }
