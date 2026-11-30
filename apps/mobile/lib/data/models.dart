@@ -686,6 +686,8 @@ class SharedNoticeItem {
     required this.notice,
     required this.eligibilityStatus,
     required this.conditionResults,
+    this.noticeKind,
+    this.benefits = const [],
   });
 
   final String id;
@@ -697,6 +699,16 @@ class SharedNoticeItem {
   final String eligibilityStatus;
   final List<ConditionResult> conditionResults;
 
+  /// 서버 판정 글 종류(D-068): application(신청 글) / info(신청·접수·모집 말도 마감도 없는 안내 글).
+  /// 예전 서버는 값을 주지 않는다(null → 지금 화면 그대로).
+  final String? noticeKind;
+
+  /// 안내 글이면 리포트에서 지원 전 체크리스트·조건 줄·마감 미상 문구를 숨긴다
+  bool get isInfo => noticeKind == 'info';
+
+  /// 서버가 가린 본문에서 뽑은 혜택(D-068, 최대 3개). 예전 서버는 값을 주지 않는다(빈 목록 → 혜택 줄 없음).
+  final List<String> benefits;
+
   factory SharedNoticeItem.fromJson(Map<String, dynamic> m) {
     final e = m['eligibility'] as Map<String, dynamic>;
     return SharedNoticeItem(
@@ -707,6 +719,11 @@ class SharedNoticeItem {
       eligibilityStatus: e['eligibility_status'] as String,
       conditionResults: [
         for (final c in e['condition_results'] as List) ConditionResult.fromJson(c as Map<String, dynamic>),
+      ],
+      noticeKind: m['notice_kind'] as String?,
+      benefits: [
+        for (final b in (m['benefits'] as List?) ?? const [])
+          if (b is String && b.trim().isNotEmpty) b.trim(),
       ],
     );
   }

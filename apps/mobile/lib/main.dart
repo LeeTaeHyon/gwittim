@@ -46,7 +46,7 @@ Future<void> main() async {
   // 카카오톡 공유 받기 (D-058). 콜드 스타트로 받은 공유를 로그인 뒤 이어 처리하려고 먼저 가져온다
   final inbox = ShareInbox();
   await inbox.start();
-  final share = ShareServices(inbox: inbox);
+  final share = ShareServices(inbox: inbox, accountName: FirebaseAuthService.currentDisplayName);
   if (_apiBase.isEmpty) {
     _run(
       GwittimApp(

@@ -133,6 +133,9 @@ class ShareConfirmScreen extends StatefulWidget {
   State<ShareConfirmScreen> createState() => _ShareConfirmScreenState();
 }
 
+/// 확인 화면 글 속 주소(캡처 입력 주소 안내용)
+final _urlPattern = RegExp(r'https?://|www\.', caseSensitive: false);
+
 class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
   late final TextEditingController _controller = TextEditingController(
     text: widget.initialText,
@@ -256,7 +259,7 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
-    final prep = prepareShare(_controller.text);
+    final prep = prepareShare(_controller.text, accountName: widget.share.accountName?.call());
     final empty = _controller.text.trim().isEmpty;
     final ocr = widget.input == ShareInput.imageOcr;
     final String? problem = empty || _recognizing
@@ -349,6 +352,16 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
                 ),
               ),
             ),
+            // 캡처에서 읽은 주소는 l/I/1 등이 섞여 틀리기 쉽다. 캡처 입력에서 글에 주소가 있을 때만 보인다 (D-068)
+            if (ocr && _urlPattern.hasMatch(_controller.text))
+              Padding(
+                padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
+                child: Text(
+                  keepAll('캡처에서 읽은 주소는 틀릴 수 있습니다. 원문에서 확인하십시오.'),
+                  key: const ValueKey('share-ocr-url-note'),
+                  style: captionStyle(context).copyWith(color: c.check),
+                ),
+              ),
             if (widget.input == ShareInput.paste)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -376,9 +389,7 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                prep.maskedCount == 0
-                    ? '가려진 개인정보가 없습니다.'
-                    : '학번·휴대폰·교수 이름·받는 사람 이름 ${prep.maskedCount}곳을 가렸습니다.',
+                prep.maskedSummaryText,
                 key: const ValueKey('share-mask-count'),
                 style: captionStyle(context),
               ),
@@ -825,6 +836,8 @@ class SharedNoticesSection extends StatelessWidget {
         ? '지난 행사'
         : event != null
         ? eventDayText(event)
+        : item.isInfo
+        ? '안내 글'
         : '마감일 없음';
     return '$head · ${at.month}월 ${at.day}일 넘김';
   }

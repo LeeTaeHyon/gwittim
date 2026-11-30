@@ -571,6 +571,8 @@ class _ReportScreenState extends State<ReportScreen> {
     final changed = _savedEntry != null && _savedEntry!.deadlineChanged && !seenChange ? _savedEntry : null;
     final c = context.gw;
     final checks = checklistRows(notice, rec, _profileValue);
+    // 넘긴 공고 중 신청·접수·모집 말도 마감도 없는 안내 글(D-068): 지원 전 체크리스트·조건 줄·마감 미상 문구를 숨긴다
+    final info = widget.shared?.isInfo ?? false;
     return Column(
       children: [
         Expanded(
@@ -587,6 +589,7 @@ class _ReportScreenState extends State<ReportScreen> {
                       runSpacing: 6,
                       children: [
                         Pill(_categories[n.category] ?? n.category, tone: PillTone.neutral),
+                        if (info) const Pill('안내 글', tone: PillTone.neutral),
                         _statusPill(n, today, pastEvent: isPastSharedEvent(notice)),
                       ],
                     ),
@@ -629,6 +632,8 @@ class _ReportScreenState extends State<ReportScreen> {
                 today: today,
                 eventDay: sharedEventDay(notice),
                 pastEvent: isPastSharedEvent(notice),
+                info: info,
+                benefits: widget.shared?.benefits ?? const [],
               ),
               if (cases != null && kase != null)
                 _CaseCard(
@@ -653,11 +658,12 @@ class _ReportScreenState extends State<ReportScreen> {
                 if (staleNotice(notice.lastVerifiedAt, DateTime.now().toUtc()) case final stale?) _StaleBox(text: stale),
               if (changed != null) _ChangeBanner(entry: changed),
               if (notice.posterUrl case final url?) NoticePoster(key: ValueKey(url), url: url),
-              _Checklist(
-                rows: checks,
-                status: rec?.eligibilityStatus,
-                notice: notice,
-              ),
+              if (!info)
+                _Checklist(
+                  rows: checks,
+                  status: rec?.eligibilityStatus,
+                  notice: notice,
+                ),
               if (widget.shared == null)
               AnalysisAction(
                 loaded: _agentLoaded,
@@ -670,7 +676,7 @@ class _ReportScreenState extends State<ReportScreen> {
                 wasPlayed: () => _actionPlayed,
                 onPlayed: () => _actionPlayed = true,
               ),
-              _Schedule(notice: notice, today: today),
+              _Schedule(notice: notice, today: today, info: info),
               if (rec != null && widget.shared == null) _Reasons(recommendation: rec),
               if (notice.relatedNotices.isNotEmpty) _Related(notices: notice.relatedNotices, onOpen: _openRelated),
             ],
@@ -716,7 +722,8 @@ class _ReportScreenState extends State<ReportScreen> {
                         label: Text('${isSchoolSource(notice.sourceId) ? '학교 공지' : '원문'}에서 ${rec?.eligibilityStatus == 'needs_check' ? '확인하기' : '보기'}'),
                       ),
                       // D-025: 알림톡 본문에 적힌 학교 사이트(스마트케어 등). 사이트는 수집하지 않고 열기만 한다
-                      null when notice.applyUrl != null => FilledButton.icon(
+                      // 캡처 글자 인식으로 읽은 주소는 l·I·1이 섞여 믿을 수 없어 누르는 링크로 쓰지 않는다 (D-068)
+                      null when notice.applyUrl != null && widget.shared?.input != ShareInput.imageOcr => FilledButton.icon(
                         onPressed: () => _open(notice.applyUrl!),
                         iconAlignment: IconAlignment.end,
                         icon: const Icon(Icons.open_in_new_rounded, size: 18),
@@ -770,9 +777,17 @@ class _Verdict extends StatelessWidget {
     required this.today,
     this.eventDay,
     this.pastEvent = false,
+    this.info = false,
+    this.benefits = const [],
   });
 
   final NoticeSummary notice;
+
+  /// 넘긴 공고의 혜택(D-068). 있으면 마감 줄 아래 '혜택' 줄에 한 줄씩. 공용 공고는 늘 빈 목록
+  final List<String> benefits;
+
+  /// 넘긴 안내 글(D-068): 조건 줄과 '마감일 미상'을 보이지 않는다. 행사일·지난 행사는 그대로
+  final bool info;
 
   /// 넘긴 공고의 행사일. 신청 마감이 없을 때만 마감 칸에 보인다.
   final DateInfo? eventDay;
@@ -788,12 +803,12 @@ class _Verdict extends StatelessWidget {
     final c = context.gw;
     final n = notice;
     final rec = recommendation;
-    final lines = <({IconData icon, String name, String value, Color color, String spoken})>[];
+    final lines = <({IconData icon, String name, String value, Color color, String spoken, List<String> items})>[];
     if (n.lifecycleStatus == 'closed' || n.lifecycleStatus == 'removed') {
       final label = pastEvent ? '지난 행사' : lifecycleLabel(n.lifecycleStatus);
-      lines.add((icon: Icons.event_rounded, name: '마감', value: label, color: c.sub, spoken: '모집 상태 $label'));
+      lines.add((icon: Icons.event_rounded, name: '마감', value: label, color: c.sub, spoken: '모집 상태 $label', items: const []));
     } else {
-      if (rec != null) {
+      if (rec != null && !info) {
         final (value, kind) = verdictCondition(rec.eligibilityStatus, rows);
         final color = switch (kind) {
           'met' => c.accent,
@@ -807,11 +822,14 @@ class _Verdict extends StatelessWidget {
           value: value,
           color: color,
           spoken: spoken.replaceAll(' · ', ' '),
+          items: const [],
         ));
       }
       final event = n.applicationDeadline == null ? eventDay : null;
       final deadline = event != null ? eventDayText(event) : verdictDeadlineText(n, today);
       final d = n.applicationDeadline;
+      // 안내 글은 마감이 없는 게 당연하므로 '마감일 미상' 줄을 두지 않는다
+      final hideDeadline = info && d == null && event == null && n.deadlineNote == null;
       final days = d?.day.difference(DateTime(today.year, today.month, today.day)).inDays;
       final Color color;
       if (days == null) {
@@ -821,13 +839,27 @@ class _Verdict extends StatelessWidget {
       } else {
         color = days <= urgentDays ? c.urgent : c.ink;
       }
-      lines.add((
-        icon: Icons.event_rounded,
-        name: '마감',
-        value: deadline,
-        color: color,
-        spoken: deadline.replaceAll(' · ', ' '),
-      ));
+      if (!hideDeadline) {
+        lines.add((
+          icon: Icons.event_rounded,
+          name: '마감',
+          value: deadline,
+          color: color,
+          spoken: deadline.replaceAll(' · ', ' '),
+          items: const [],
+        ));
+      }
+      // 혜택 줄은 마감 설명과 따로 보인다. 혜택마다 한 줄, 글자가 커지면 줄바꿈(말줄임 없음)
+      if (benefits.isNotEmpty) {
+        lines.add((
+          icon: Icons.card_giftcard_rounded,
+          name: '혜택',
+          value: benefits.first,
+          color: c.ink,
+          spoken: '혜택 ${benefits.join(', ')}',
+          items: benefits,
+        ));
+      }
       final reason = homeReason(rec, personalized: true);
       if (reason.isNotEmpty) {
         lines.add((
@@ -836,9 +868,11 @@ class _Verdict extends StatelessWidget {
           value: '$reason 관련',
           color: c.accent,
           spoken: '$reason 관련',
+          items: const [],
         ));
       }
     }
+    if (lines.isEmpty) return const SizedBox.shrink();
     // 값 첫 줄 높이(15 × 줄 간격 1.4, 글자 배율 반영). 아이콘·이름표를 이 높이 안에서 가운데 맞춘다.
     final scaler = MediaQuery.textScalerOf(context);
     final firstLine = scaler.scale(15) * 1.4;
@@ -882,12 +916,25 @@ class _Verdict extends StatelessWidget {
                     ),
                   ),
                   Expanded(
-                    child: Text(
-                      keepAll(l.value),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w600, color: l.color),
-                    ),
+                    child: l.items.isEmpty
+                        ? Text(
+                            keepAll(l.value),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w600, color: l.color),
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final (j, item) in l.items.indexed) ...[
+                                if (j > 0) const SizedBox(height: 4),
+                                Text(
+                                  keepAll(item),
+                                  style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w600, color: l.color),
+                                ),
+                              ],
+                            ],
+                          ),
                   ),
                 ],
               ),
@@ -1591,10 +1638,13 @@ class _Related extends StatelessWidget {
 }
 
 class _Schedule extends StatelessWidget {
-  const _Schedule({required this.notice, required this.today});
+  const _Schedule({required this.notice, required this.today, this.info = false});
 
   final Notice notice;
   final DateTime today;
+
+  /// 넘긴 안내 글(D-068): '마감일이 공고에 나와 있지 않습니다' 안내를 두지 않는다
+  final bool info;
 
   @override
   Widget build(BuildContext context) {
@@ -1638,7 +1688,7 @@ class _Schedule extends StatelessWidget {
           const SectionTitle('일정'),
           const SizedBox(height: 16),
           for (var i = 0; i < events.length; i++) _TimelineItem(last: i == events.length - 1, child: events[i].$2),
-          if (deadline == null)
+          if (deadline == null && !(info && n.deadlineNote == null))
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
