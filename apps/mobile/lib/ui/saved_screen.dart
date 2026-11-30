@@ -483,13 +483,7 @@ class _SavedRow extends StatelessWidget {
                       children: [
                         Pill(
                           view.stateLabel!,
-                          tone: view.ended
-                              ? PillTone.neutral
-                              : switch (view.stateLabel) {
-                                  final s when s == stateLabels[CaseState.preparing] => PillTone.check,
-                                  final s when s == stateLabels[CaseState.applied] => PillTone.done,
-                                  _ => PillTone.chip,
-                                },
+                          tone: view.ended ? PillTone.neutral : caseStateTone(view.stateLabel!),
                         ),
                         if (view.next != null)
                           Text(keepAll(view.next!.text), style: TextStyle(fontSize: 13, height: 1.5, color: c.body)),

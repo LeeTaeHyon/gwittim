@@ -732,7 +732,7 @@ class CalendarScreenState extends State<CalendarScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
               child: Text(
-                keepAll('마감일이 정해지지 않은 공고 $_undated개(선착순 등)는 달력에 넣지 않았습니다.'),
+                keepAll('마감일이 정해지지 않은 공고 $_undated건(선착순 등)는 달력에 넣지 않았습니다.'),
                 style: TextStyle(fontSize: 13, height: 1.5, color: c.muted),
               ),
             ),
@@ -1827,7 +1827,7 @@ class _DayRow extends StatelessWidget {
             if (stateLabel != null)
               Padding(
                 padding: const EdgeInsets.only(left: 10, top: 2),
-                child: Pill(stateLabel, tone: item.dim ? PillTone.neutral : PillTone.chip),
+                child: Pill(stateLabel, tone: item.dim ? PillTone.neutral : (item.start ? PillTone.chip : caseStateTone(stateLabel))),
               )
             else if (item.saved)
               Padding(
