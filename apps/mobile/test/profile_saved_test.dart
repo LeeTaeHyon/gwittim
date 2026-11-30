@@ -126,7 +126,7 @@ void main() {
     await tester.tap(find.text('저장함'));
     await tester.pumpAndSettle();
     expect(findText(title), findsOneWidget);
-    expect(find.text('1개'), findsOneWidget);
+    expect(find.text('1건'), findsOneWidget);
     expect(find.text('그 이후'), findsOneWidget); // 10/17(토) 기준 10/30은 다다음 주
     expect(findText('D-13 · 10월 30일 17:00 마감 · 행사'), findsOneWidget);
     expect(find.text('마감일이 바뀐 공고 1개'), findsOneWidget);
@@ -139,7 +139,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('저장이 취소되었습니다.'), findsOneWidget);
     expect(inSaved(find.byTooltip('저장')), findsOneWidget); // 다시 켤 수 있게 남겨 둔다
-    expect(find.text('0개'), findsOneWidget);
+    expect(find.text('0건'), findsOneWidget);
 
     await tester.tap(find.text('오늘'));
     await tester.pumpAndSettle();

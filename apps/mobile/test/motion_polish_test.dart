@@ -133,7 +133,20 @@ void main() {
   Notice aNotice() => noticeOf(withDeadline, description: '요약 문장');
 
   group('1·2 상세 분석 카드', () {
-    testWidgets('1 크레딧 있음: 칩 네 개가 리포트 칸 이름과 같고, 다른 상태는 카드 없음', (tester) async {
+    // 11/30 팀장: 결과를 읽고 바로 원문을 열 수 있게 맨 아래 원문 버튼
+  testWidgets('상세 분석 결과 맨 아래 원문 버튼(있을 때만)', (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(_app(AnalysisReportScreen(response: _response(), source: (label: '원문에서 확인하기', onTap: () => opened++))));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('원문에서 확인하기'), 300);
+    await tester.tap(find.text('원문에서 확인하기'));
+    expect(opened, 1);
+    await tester.pumpWidget(_app(AnalysisReportScreen(response: _response())));
+    await tester.pumpAndSettle();
+    expect(find.text('원문에서 확인하기'), findsNothing);
+  });
+
+  testWidgets('1 크레딧 있음: 칩 네 개가 리포트 칸 이름과 같고, 다른 상태는 카드 없음', (tester) async {
       await tester.pumpWidget(_app(Scaffold(body: ListView(children: [_action()]))));
       await tester.pumpAndSettle();
       final chips = find.byKey(const ValueKey('analysis-chips'));

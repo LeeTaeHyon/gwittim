@@ -948,8 +948,9 @@ class _AgentWaitScreenState extends State<AgentWaitScreen> with TickerProviderSt
           // 마무리 장면 중에 누르면 바로 넘어간다
           behavior: _response == null ? HitTestBehavior.deferToChild : HitTestBehavior.opaque,
           onTap: _response == null ? null : _close,
+          // 아래 시스템 바(제스처 막대) 높이만큼 더 비운다. 11/30 팀장: 맨 아래 안내 문장이 반쯤 잘림
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+            padding: EdgeInsets.fromLTRB(16, 4, 16, 28 + MediaQuery.paddingOf(context).bottom),
             children: [
               // 애니메이션 줄이기: 머리 글자 없이 단계 줄만(같은 글자를 두 번 보이지 않음)
               if (!still) _head(context, still),
@@ -1277,9 +1278,13 @@ class AnalysisReportScreen extends StatefulWidget {
     this.eligibilityStatus,
     this.caseLine,
     this.reveal = false,
+    this.source,
   });
 
   final AnalysisResponse response;
+
+  /// 맨 아래 원문 버튼('원문에서 확인하기' 등). 지원 전 할 일을 읽고 바로 원문을 열 수 있게(11/30 팀장). 없으면 버튼이 없다
+  final ({String label, VoidCallback onTap})? source;
 
   /// 저장한 공고(지원 건)면 '내 지원 · 상태 · 다음 할 일 · 남은 날' 한 줄. 리포트 카드와 같은 문구(D-052)
   final String? caseLine;
@@ -1353,7 +1358,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen> {
     return Scaffold(
       appBar: GwTopBar(title: title),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+        padding: EdgeInsets.fromLTRB(16, 4, 16, 32 + MediaQuery.paddingOf(context).bottom),
         children: [
           if (title != null)
             Padding(
@@ -1416,6 +1421,16 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen> {
               return reveal ? GwRise(delay: delayOf(cards.length - 1), started: _started, child: note) : note;
             },
           ),
+          if (widget.source case final s?)
+            Padding(
+              padding: const EdgeInsets.only(top: 20),
+              child: FilledButton.icon(
+                onPressed: s.onTap,
+                iconAlignment: IconAlignment.end,
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: Text(s.label),
+              ),
+            ),
         ],
       ),
     );

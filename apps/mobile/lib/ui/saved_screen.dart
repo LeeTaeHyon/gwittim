@@ -302,7 +302,15 @@ class SavedScreenState extends State<SavedScreen> {
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
-          SliverToBoxAdapter(child: ScreenHeader('저장한 공고', trailing: entries.isEmpty ? null : '$count개')),
+          // 저장 공고와 카톡에서 넘긴 공고를 따로 센다(11/30 팀장: '3개'가 화면의 5건과 어긋나 보임)
+          SliverToBoxAdapter(
+            child: ScreenHeader(
+              '저장한 공고',
+              trailing: _shared.isEmpty
+                  ? (entries.isEmpty ? null : '$count건')
+                  : '저장 $count · 넘긴 공고 ${_shared.length}',
+            ),
+          ),
           if (widget.share != null && sharedApiOf(widget.repository) != null)
             SliverToBoxAdapter(
               child: SharedNoticesSection(
@@ -334,14 +342,14 @@ class SavedScreenState extends State<SavedScreen> {
               ),
             )
           else
-            SliverFillRemaining(
-              hasScrollBody: false,
+            // 위 '카톡 공고 넘기기' 카드와 같은 흰 카드(11/30 팀장: 바닥까지 붙은 시트는 위아래 무게가 달라 보임)
+            SliverToBoxAdapter(
               child: Container(
-                margin: const EdgeInsets.only(top: 16),
-                padding: const EdgeInsets.fromLTRB(20, 26, 20, 32),
+                margin: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
                 decoration: BoxDecoration(
                   color: c.card,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+                  borderRadius: BorderRadius.circular(20),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -473,7 +481,10 @@ class _SavedRow extends StatelessWidget {
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Pill(view.stateLabel!, tone: view.ended ? PillTone.neutral : PillTone.chip),
+                        Pill(
+                          view.stateLabel!,
+                          tone: caseStateTone(view.stateLabel!),
+                        ),
                         if (view.next != null)
                           Text(keepAll(view.next!.text), style: TextStyle(fontSize: 13, height: 1.5, color: c.body)),
                       ],
