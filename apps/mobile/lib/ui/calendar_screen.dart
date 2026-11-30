@@ -1748,10 +1748,10 @@ class _DayRow extends StatelessWidget {
     final view = item.view;
     if (item.startAt case final s?) return ['신청 시작', if (s.hasTime) s.time!];
     if (view != null) return [view.remaining];
-    return [
-      daysLeftLabel(item.notice, today) ?? '마감', // 지났거나 모집이 끝난 공고
-      if (deadline != null && deadline.hasTime) '${deadline.time} 마감',
-    ];
+    final left = daysLeftLabel(item.notice, today) ?? '마감'; // 지났거나 모집이 끝난 공고
+    // 오늘 마감에 시각이 있으면 '오늘 10:00 마감' 한 덩어리(11/30 팀장: '마감'이 한 줄에 두 번 겹침)
+    if (left == '오늘 마감' && deadline != null && deadline.hasTime) return ['오늘 ${deadline.time} 마감'];
+    return [left, if (deadline != null && deadline.hasTime) '${deadline.time} 마감'];
   }
 
   @override

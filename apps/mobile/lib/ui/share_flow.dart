@@ -786,6 +786,8 @@ class SharedNoticesSection extends StatelessWidget {
                               children: [
                                 Text(
                                   keepTitle(item.notice.summary.title),
+                                  maxLines: 2, // 긴 메시지·캡처 글자도 2줄에서 자름(11/30 팀장)
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 16,
                                     height: 1.45,

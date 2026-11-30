@@ -20,4 +20,10 @@ void main() {
     expect(tester.widget<Text>(find.text('저장')).style!.color, c.muted);
     expect(CaseSteps.colorOf(c, 2), c.category('scholarship'));
   });
+
+  // 11/30: 저장함 상태 칩도 진행 막대와 같은 단계 색(신청함 초록)
+  testWidgets('신청함 칩은 초록 글자', (tester) async {
+    await tester.pumpWidget(MaterialApp(theme: gwittimTheme(), home: const Scaffold(body: Pill('신청함', tone: PillTone.done))));
+    expect(tester.widget<Text>(find.text('신청함')).style!.color, GwColors.light.category('scholarship'));
+  });
 }

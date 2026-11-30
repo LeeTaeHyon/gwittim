@@ -12,7 +12,7 @@ import 'logo.dart';
 import 'theme.dart';
 
 /// 칩 색 조합. 색은 테마 토큰에서 고른다.
-enum PillTone { chip, neutral, point, urgent, check }
+enum PillTone { chip, neutral, point, urgent, check, done }
 
 /// 둥근 칩 (분류·상태·D-day)
 class Pill extends StatelessWidget {
@@ -30,6 +30,11 @@ class Pill extends StatelessWidget {
       PillTone.point => (c.point, c.onPoint),
       PillTone.urgent => (c.urgentSoft, c.urgent),
       PillTone.check => (c.checkSoft, c.check),
+      // 신청함: 진행 막대의 초록(장학 분류색 값)을 카드 면에 옅게 섞은 면
+      PillTone.done => (
+        Color.alphaBlend(c.category('scholarship').withValues(alpha: 0.14), c.card),
+        c.category('scholarship'),
+      ),
     };
     return Container(
       height: 26,
