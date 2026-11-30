@@ -379,6 +379,14 @@ class _ReportScreenState extends State<ReportScreen> {
             // 추천 목록에서 들어온 공고만 서버 판정이 있다. 없으면 리포트는 기본 순서
             eligibilityStatus: widget.recommendation?.eligibilityStatus,
             reveal: justReceived && !response.fromCache,
+            // 리포트 아래 원문 버튼과 같은 곳을 연다(알림톡·넘긴 공고처럼 원문 링크가 없으면 버튼 없음)
+            source: switch (notice.summary.sourceUrl) {
+              final url? => (
+                label: '${isSchoolSource(notice.sourceId) ? '학교 공지' : '원문'}에서 확인하기',
+                onTap: () => _open(url),
+              ),
+              null => null,
+            },
           ),
         ),
       );
