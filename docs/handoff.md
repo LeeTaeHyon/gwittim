@@ -2,9 +2,11 @@
 
 마지막 갱신: 2026-11-29 (홈 개편 명세 D-067, 이미지 미확인 D-065 반영·서버 00021~00024 배포 기록, 서버 00018·00019·00020 배포 기록, 카톡 후속 D-060, 카카오톡 공고 수동 전달 #172, 교외 출처 확대 #173)
 
-## 홈 개편 (2026-11-29, D-067, 명세만)
+## 홈 개편 (2026-11-29, D-067, 앱 구현 끝·미커밋)
 
-- 명세 [home-v2-spec.md](home-v2-spec.md), 전후 비교 사용자 테스트 [home-v2-user-test.md](home-v2-user-test.md). 구현 전
+- 구현(2026-11-30, `feat/home-v2` worktree, 커밋·PR 전): `home_sections.dart`(구역 계산·두 숫자·조정 상수), `home_widgets.dart`(브리핑 캡슐·지금 할 일·커버 카드·색 썸네일·포스터 층), `home_screen.dart`, 공용 `CaseSteps`(`components.dart`), `Notice`에 `interest_tags`·`related_roles`·`related_majors`, 분류색 3개 한 단계 진하게(`theme.dart`), 리포트 '신청 완료 표시'. `main.dart`는 홈의 '저장함에서 모두 보기'를 저장함 탭(3)으로 잇는 `onShowSaved` 한 줄만. 서버·계약·Firestore 규칙은 안 건드림. 시험: `test/home_v2_test.dart` 추가, 홈 관련 기존 시험을 새 구성에 맞게 고침. 에뮬레이터·실기기 확인은 안 함(팀장 지시 대기)
+- 알려진 한계: 브리핑 화면 머리의 숫자 줄은 그대로. 포스터 이미지는 `Image.network`라 오프라인이면 색 면 유지
+- 명세 [home-v2-spec.md](home-v2-spec.md), 전후 비교 사용자 테스트 [home-v2-user-test.md](home-v2-user-test.md)
 - 1차 테스트(12/1~2)는 홈 과제 없이 지원 판정·마감일·달력만: [user-test-round1.md](user-test-round1.md)
 - 홈 비교는 2차(12/8~9)에 기존 홈·개편 홈 데모(서버 없이 같은 로컬 자료)를 두 폰에 띄워서. 구현·데모 빌드는 팀장 지시 뒤(`feat/home-v2`), 12/7까지 못 끝내면 홈은 지금 모양 유지
 - 함께 바뀌는 것: 리포트 '내 지원' 카드 버튼 '신청함' → '신청 완료 표시', 스낵바 '신청 완료로 표시했습니다.'

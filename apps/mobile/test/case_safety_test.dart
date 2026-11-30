@@ -15,7 +15,7 @@ RecommendationList empty(DateTime now) => RecommendationList(mode: 'personalized
 int reminders(List<SavedEntry> saved, Map<String, ApplicationCase> cases, DateTime now) {
   final home = buildHomeSections(empty(now), saved, now, cases: cases);
   final b = buildBriefing(empty(now), saved, now, cases: cases);
-  return (home.nudge?.dueToday ?? 0) + (home.nudge?.startToday ?? 0) + b.savedSoon.length + b.startToday.length;
+  return home.nudge.dueToday + home.nudge.startToday + b.savedSoon.length + b.startToday.length;
 }
 
 void main() {
@@ -87,8 +87,9 @@ void main() {
       final c = {for (var i = 0; i < 5; i++) 's$i': caseOf('s$i', CaseState.saved)};
       final b = buildBriefing(empty(day), many, day, cases: c);
       expect(b.savedSoon.length, maxCaseCards);
-      final again = buildHomeSections(empty(day), many, day, cases: c, emphasizedEarlier: (_) => true);
-      expect(again.nudge, isNull);
+      // 홈 숫자는 앞선 실행에서 강조했는지와 상관없이 같다(D-067)
+      final again = buildHomeSections(empty(day), many, day, cases: c);
+      expect(again.nudge.dueToday, 5);
     });
   });
 

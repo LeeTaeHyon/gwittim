@@ -427,7 +427,7 @@ void main() {
       );
       expect(
         tester.getBottomLeft(card).dy,
-        lessThan(tester.getTopLeft(findText('이번 주 마감')).dy),
+        lessThan(tester.getTopLeft(find.text('오늘의 귀띔')).dy),
       );
       expect(tester.getTopLeft(card).dy, lessThan(300));
 

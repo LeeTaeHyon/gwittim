@@ -10,7 +10,6 @@ import 'package:gwittim/ui/briefing_data.dart';
 import 'package:gwittim/ui/calendar_screen.dart';
 import 'package:gwittim/ui/case_view.dart';
 import 'package:gwittim/ui/home_screen.dart';
-import 'package:gwittim/ui/home_sections.dart';
 import 'package:gwittim/ui/report_screen.dart';
 import 'package:gwittim/ui/saved_screen.dart';
 import 'package:gwittim/ui/theme.dart';
@@ -250,26 +249,30 @@ void main() {
     );
     await tester.pumpAndSettle();
     final home = find.byType(HomeScreen);
+    // 지금 할 일 카드 한 건 + '그 외' 펼침 줄. 펼쳐서 모두 대조한다.
+    final toggle = find.textContaining('그 외 챙기는 공고');
+    if (toggle.evaluate().isNotEmpty) {
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+    }
+    final texts = [
+      for (final w in tester.widgetList<Text>(find.descendant(of: home, matching: find.byType(Text))))
+        _plain(w.data ?? w.textSpan?.toPlainText() ?? ''),
+    ];
     var checked = 0;
     for (final c in all) {
-      final shown = find.descendant(of: home, matching: find.byWidgetPredicate((w) => w is Text && _plain(w.data ?? '') == c.title));
-      if (ended(c) || c.summary.applicationDeadline == null) {
-        // 끝난 건은 빠지고, 마감 없는 건은 마감 구역에 들어가지 않는다(새 공고·먼 공고 구역 조건은 따로)
-        if (ended(c)) expect(shown, findsNothing, reason: c.title);
+      if (ended(c)) {
+        expect(texts.where((t) => t.contains(c.title)), isEmpty, reason: c.title); // 끝난 건은 홈에 없음
         continue;
       }
-      if (shown.evaluate().isEmpty) continue; // 이번 주 마감은 앞의 5건만 보인다
-      final row = find.ancestor(of: shown, matching: find.byType(InkWell)).first;
-      final texts = [
-        for (final w in tester.widgetList<Text>(find.descendant(of: row, matching: find.byType(Text))))
-          _plain(w.data ?? w.textSpan?.toPlainText() ?? ''),
-      ];
-      final meta = texts.firstWhere((t) => t.contains(' · '), orElse: () => '');
-      expect(meta.startsWith(c.view.remaining), isTrue, reason: '${c.title} $texts');
-      expect(meta.endsWith(c.view.next!.text), isTrue, reason: '${c.title} $texts');
-      expect(texts, contains(c.view.stateLabel), reason: c.title);
+      if (c.summary.applicationDeadline == null) continue;
+      final inCard = texts.contains('지금 할 일 · ${c.view.remaining}') && texts.contains('다음: ${c.view.next!.text}');
+      final inRow = texts.any((t) => t == '${c.view.remaining} · ${c.view.next!.text}');
+      if (!inCard && !inRow) continue; // 홈에 보이지 않는 건(5건 넘는 '그 외')
+      if (inCard) expect(texts, contains(c.view.stateLabel), reason: c.title);
       checked++;
     }
-    expect(checked, homeWeekRows); // 이번 주 마감 줄 5건을 모두 대조했다
+    expect(checked, greaterThan(0));
   });
 }

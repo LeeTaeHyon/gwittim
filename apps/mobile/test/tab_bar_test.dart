@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gwittim/ui/home_widgets.dart';
 import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/main.dart';
 import 'package:gwittim/ui/briefing_data.dart';
@@ -194,7 +195,7 @@ void main() {
     }
 
     await toEnd(HomeScreen);
-    final homeLast = find.descendant(of: find.byType(HomeScreen), matching: find.byType(GwCard)).last;
+    final homeLast = find.byType(CoverStrip).last;
     expect(tester.getBottomLeft(homeLast).dy, lessThanOrEqualTo(barTop));
 
     await tester.tap(find.text('공고'));

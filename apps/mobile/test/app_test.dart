@@ -554,12 +554,12 @@ void main() {
     expect(find.descendant(of: find.byType(HomeScreen), matching: find.byType(NoticeCard)), findsNothing);
     expect(find.textContaining('합격 가능성'), findsNothing); // 홈 끝 문구는 뺐다 (브리핑·리포트에만)
     expect(findText(projectTitle), findsOneWidget); // 같은 공고는 홈에서 한 번만
-    expect(findText('D-13 · 17:00 마감 · 행사'), findsOneWidget); // 남은 날·시각이 앞
-    expect(find.text('관심·직무·전공'), findsOneWidget); // 이유는 줄여 제목 위 칩으로
-    expect(find.text('새 공고'), findsOneWidget); // 마감 줄에 이미 나온 새 공고는 표시만, 새 공고 구역은 없다
+    expect(findText('D-13'), findsOneWidget); // 커버 카드 마감 알약
+    expect(find.text('관심 분야 소프트웨어 개발'), findsOneWidget); // 상세 조회로 바뀐 추천 이유(처음 문구는 관심·직무·전공)
+    expect(find.text('새 맞춤 공고'), findsNothing); // 가로 목록에 이미 나온 공고는 새 맞춤 공고 구역에 없다
     expect(find.text('마감이 먼 맞춤 공고'), findsNothing); // 관련 공고가 이 하나뿐이다
-    // 귀띔 말풍선은 달라진 것의 건수만 (D-050)
-    expect(findText('새 공고 1건'), findsOneWidget);
+    // 브리핑 한 줄: 오늘 마감 · 새 소식 숫자 (D-067)
+    expect(findText('오늘 마감 없음 · 새 소식 1'), findsOneWidget);
     expect(find.text('브리핑 다시 보기'), findsNothing);
     expect(find.text('맞춤 공고 7건'), findsNothing); // 홈 숫자를 다시 세는 배지는 없앴다 (D-018)
     expect(find.textContaining('0건'), findsNothing); // 0건인 칸은 숨긴다
@@ -885,7 +885,7 @@ void main() {
     await tester.tap(find.text('확인'));
     await tester.pumpAndSettle();
     expect(find.text('다음 마감'), findsOneWidget);
-    expect(findText('새 공고 1건'), findsOneWidget); // 닫은 뒤에도 말풍선에서 다시 열 수 있다
+    expect(findText('오늘 마감 없음 · 새 소식 1'), findsOneWidget); // 닫은 뒤에도 한 줄에서 다시 열 수 있다
 
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(

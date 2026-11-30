@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/application_case.dart';
 import '../data/models.dart';
+import 'case_view.dart';
 import 'format.dart';
 import 'icons.dart';
 import 'logo.dart';
@@ -800,6 +802,56 @@ class _GwTopBarState extends State<GwTopBar> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 진행 단계: 저장 → 준비 중 → 신청함
+const caseSteps = [CaseState.saved, CaseState.preparing, CaseState.applied];
+
+/// 지금 단계까지 막대를 채우고 지금 단계 이름만 진하게. 이름은 모든 화면의 상태 이름과 같다.
+/// 리포트 '내 지원' 카드와 홈 '지금 할 일' 카드가 함께 쓴다 (home-v2-spec §5.2).
+class CaseSteps extends StatelessWidget {
+  const CaseSteps({super.key, required this.current});
+
+  final int current;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return Semantics(
+      label: '진행 ${current + 1}/${caseSteps.length}단계, ${stateLabels[caseSteps[current]]}',
+      excludeSemantics: true,
+      child: Row(
+        children: [
+          for (final (i, s) in caseSteps.indexed) ...[
+            if (i > 0) const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: i <= current ? c.point : c.chip,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    stateLabels[s]!,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: i == current ? FontWeight.w700 : FontWeight.w500,
+                      color: i == current ? c.ink : c.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

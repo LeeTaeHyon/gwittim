@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gwittim/ui/home_widgets.dart';
 import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/main.dart';
@@ -169,7 +170,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
       await pumpApp(tester);
-      await tester.tap(findText('새 공고 1건')); // 홈 귀띔 말풍선
+      await tester.tap(find.byType(HomeBriefCapsule)); // 홈 브리핑 한 줄
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(tester.getTopLeft(find.byType(BriefingScreen)).dy, greaterThan(0));

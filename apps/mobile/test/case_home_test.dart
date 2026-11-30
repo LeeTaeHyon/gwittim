@@ -6,7 +6,6 @@ import 'package:gwittim/data/models.dart';
 import 'package:gwittim/ui/briefing_data.dart';
 import 'package:gwittim/main.dart';
 import 'package:gwittim/ui/home_sections.dart';
-import 'package:gwittim/ui/components.dart';
 
 import 'case_fakes.dart';
 import 'finders.dart';
@@ -41,55 +40,48 @@ void main() {
   final saved = [for (final n in [dueNow, appliedDue, skippedWeek, prepWeek, startsNow, startsLater]) savedOf(n)];
 
   group('홈 계산', () {
-    test('끝난 지원 건은 이번 주 마감 줄에서 빠짐(추천 목록에 있어도)', () {
+    test('끝난 지원 건은 지금 할 일에서 빠짐(추천 목록에 있어도)', () {
       final home = buildHomeSections(listOf([appliedDue, skippedWeek, prepWeek]), saved, today, cases: cases());
-      expect(home.deadlines.map((r) => r.id), ['due', 'prep']);
+      expect(home.now.map((r) => r.id), ['due', 'prep', 'later', 'start']); // 진행 중인 저장 공고만, 마감순
       expect(home.rowIds.contains('skipped'), isFalse);
       expect(home.rowIds.contains('appliedDue'), isFalse);
     });
 
     test('지원 건 줄에는 지원 건 문구가 붙음', () {
       final home = buildHomeSections(listOf([prepWeek]), saved, today, cases: cases());
-      final prep = home.deadlines.firstWhere((r) => r.id == 'prep');
+      final prep = home.now.firstWhere((r) => r.id == 'prep');
       expect(prep.view!.stateLabel, '준비 중');
       expect(prep.view!.remaining, 'D-3 · 11월 27일 마감');
     });
 
-    test('말풍선: 오늘 마감은 끝난 지원 건 빼고, 신청 시작은 진행 중 지원 건 중 오늘 시작만', () {
+    test('브리핑 숫자: 오늘 마감은 끝난 지원 건 빼고, 신청 시작은 진행 중 지원 건 중 오늘 시작만', () {
       final home = buildHomeSections(listOf([appliedDue]), saved, today, cases: cases());
-      expect(home.nudge!.dueToday, 1); // due만 (appliedDue는 신청함)
-      expect(home.nudge!.startToday, 1); // start만 (later는 내일)
-      expect(home.nudge!.caseIds, {'due', 'start'});
+      expect(home.nudge.dueToday, 1); // due만 (appliedDue는 신청함)
+      expect(home.nudge.startToday, 1); // start만 (later는 내일)
     });
 
     test('신청 시작은 저장한 공고만 셈(지원 건 기록이 없으면 0)', () {
       final home = buildHomeSections(listOf([]), saved, today);
-      expect(home.nudge!.startToday, 0);
+      expect(home.nudge.startToday, 0);
     });
 
-    test('오늘 앞선 실행에서 이미 강조한 지원 건은 세지 않음', () {
-      final home = buildHomeSections(
-        listOf([]),
-        saved,
-        today,
-        cases: cases(),
-        emphasizedEarlier: (id) => id == 'due' || id == 'start',
-      );
-      expect(home.nudge, isNull);
+    test('앞선 실행에서 강조했어도 홈 숫자는 줄지 않음(D-067)', () {
+      final home = buildHomeSections(listOf([]), saved, today, cases: cases());
+      expect((home.nudge.dueToday, home.nudge.startToday), (1, 1));
     });
 
     test('리포트에서 이미 본 마감 변경은 변경 카드·건수에 없음', () {
       final changed = savedOf(prepWeek, sameSnapshot: false, snapshot: dateOnly('2026-11-20'));
       final unseen = buildHomeSections(listOf([]), [changed], today, cases: {'prep': caseOf('prep', CaseState.saved)});
-      expect(unseen.nudge!.changed, 1);
+      expect(unseen.nudge.changed, 1);
       final seen = buildHomeSections(
         listOf([]),
         [changed],
         today,
         cases: {'prep': caseOf('prep', CaseState.saved, seenDeadline: '2026-11-27')},
       );
-      expect(seen.nudge, isNull);
-      expect(seen.deadlines.single.deadlineChanged, isFalse);
+      expect(seen.nudge.changed, 0);
+      expect(seen.now.single.deadlineChanged, isFalse);
     });
   });
 
@@ -134,7 +126,7 @@ void main() {
       final c = {'start': caseOf('start', CaseState.saved, start: seoul('2026-11-24', '09:00'))};
       final home = buildHomeSections(listOf([]), only, today, cases: c);
       final b = buildBriefing(listOf([]), only, today, cases: c);
-      expect(home.nudge!.startToday, 1);
+      expect(home.nudge.startToday, 1);
       expect(b.isEmpty, isFalse);
     });
 
@@ -174,7 +166,7 @@ void main() {
       test('말풍선 신청 시작 건수는 그대로 1, 브리핑은 비어 있지 않음', () {
         final home = buildHomeSections(listOf([]), [savedOf(both)], today, cases: {'both': bothCase});
         final b = buildBriefing(listOf([]), [savedOf(both)], today, cases: {'both': bothCase});
-        expect(home.nudge!.startToday, 1);
+        expect(home.nudge.startToday, 1);
         expect(b.startToday, isEmpty);
         expect(b.savedSoon.single.notice.noticeId, 'both');
         expect(b.isEmpty, isFalse);
@@ -188,7 +180,7 @@ void main() {
     });
   });
 
-  testWidgets('홈 말풍선에 "신청 시작", 브리핑에 신청 시작 카드, 지원 건 줄에 상태 칩·다음 할 일', (tester) async {
+  testWidgets('홈 브리핑 한 줄에 새 소식, 브리핑에 신청 시작 카드, 지금 할 일 카드에 상태·다음 할 일', (tester) async {
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -204,9 +196,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(findTextContaining('신청 시작'), findsWidgets);
-    expect(find.widgetWithText(Pill, '준비 중'), findsOneWidget);
-    expect(findTextContaining('원문에서 신청 방법 확인'), findsOneWidget); // 추천 이유 대신 다음 할 일
+    expect(findTextContaining('새 소식 1'), findsOneWidget); // 오늘 신청 시작 1건
+    expect(findText('준비 중'), findsWidgets); // 지금 할 일 색 띠의 상태 이름(진행 막대에도 있음)
+    expect(findTextContaining('다음: 원문에서 신청 방법 확인'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel(RegExp('오늘의 귀띔')));
     await tester.pumpAndSettle();
     expect(findText('오늘 09:00 신청 시작'), findsOneWidget);

@@ -12,13 +12,14 @@ import 'package:gwittim/ui/agent_data.dart';
 import 'package:gwittim/ui/agent_flow.dart';
 import 'package:gwittim/ui/briefing_data.dart';
 import 'package:gwittim/ui/components.dart';
+import 'package:gwittim/ui/home_widgets.dart';
 import 'package:gwittim/ui/report_screen.dart';
 import 'package:gwittim/ui/theme.dart';
 
 import 'app_test.dart' show OneNoticeRepository, notice;
 import 'auth_gate_test.dart' show FakeAuth;
 import 'finders.dart';
-import 'home_briefing_test.dart' show ListRepo, entry;
+import 'home_briefing_test.dart' show ListRepo, entry, savedOne;
 import 'report_verdict_test.dart' show reportNotice, rec;
 
 /// 전역 글꼴 배율 상한. 기기 글자 크기를 최대로 키워도 앱은 [maxTextScale]배까지만 키운다.
@@ -299,7 +300,7 @@ void main() {
   });
 
   // home-report-clarity-spec §5: 펼친 이번 주 마감 카드와 리포트 결론 카드
-  testWidgets('360 폭·큰 글자: 홈 펼친 마감 카드, 리포트 결론 카드가 넘치지 않는다', (tester) async {
+  testWidgets('360 폭·큰 글자: 홈 커버 카드·지금 할 일 카드, 리포트 결론 카드가 넘치지 않는다', (tester) async {
     smallPhoneBigText(tester);
     final repo = ListRepo([
       for (var i = 1; i <= 8; i++)
@@ -309,7 +310,7 @@ void main() {
           reasons: const ['interest_match', 'role_match', 'major_match'],
           published: i >= 6 ? '2026-10-16' : null,
         ),
-    ]);
+    ], saved: [savedOne('[합성 샘플] 저장한 긴 제목의 공고 하나', deadline: '2026-10-18'), savedOne('[합성 샘플] 저장한 긴 제목의 공고 둘', deadline: '2026-10-19')]);
     await tester.runAsync(repo.preload);
     await tester.pumpWidget(
       GwittimApp(
@@ -320,14 +321,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('3건 더 보기'), 300, scrollable: _vertical.hitTestable().first);
-    await tester.ensureVisible(find.text('3건 더 보기'));
+    // 가로 커버 카드를 끝까지 넘기고, 지금 할 일 카드의 '그 외' 펼침까지 연다
+    await tester.fling(find.byType(CoverStrip), const Offset(-3000, 0), 3000);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('3건 더 보기').hitTestable());
+    expect(tester.takeException(), isNull, reason: '커버 카드 가로 목록');
+    final more = findTextContaining('그 외 챙기는 공고');
+    await tester.ensureVisible(more);
+    await tester.tap(more.hitTestable());
     await tester.pumpAndSettle();
-    expect(find.text('3건 더 보기'), findsNothing); // 펼쳐졌다
     await scrollToEnd(tester);
-    expect(tester.takeException(), isNull, reason: '홈 펼친 상태');
+    expect(tester.takeException(), isNull, reason: '홈 끝');
 
     await tester.pumpWidget(
       GwMaterialApp(
