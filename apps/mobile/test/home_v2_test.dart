@@ -426,6 +426,7 @@ void main() {
       await pump(tester, HomeRepo(recommendations: [rel(n)]));
       expect(find.byType(PosterFill), findsNothing);
       expect(find.byIcon(Icons.emoji_events_rounded), findsOneWidget);
+      expect(find.byKey(const ValueKey('cover-save-backdrop')), findsNothing); // 색 면 위 저장 아이콘은 그대로
 
       await pump(
         tester,
@@ -433,6 +434,8 @@ void main() {
       );
       expect(find.byType(PosterFill), findsOneWidget);
       expect(find.byIcon(Icons.emoji_events_rounded), findsNothing);
+      // 흰 포스터에서도 보이게 저장 아이콘 뒤에 반투명 검정 원(11/30)
+      expect(find.byKey(const ValueKey('cover-save-backdrop')), findsOneWidget);
       final image = tester.widget<Image>(find.byType(Image));
       expect(image.fit, BoxFit.cover);
       expect(image.alignment, Alignment.topCenter);
