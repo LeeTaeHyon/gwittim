@@ -933,6 +933,7 @@ class _CoverCardState extends State<CoverCard> {
               ),
             ),
             // 저장: 누르는 영역 48. 저장하면 이 공고는 '지금 할 일'로 옮겨 간다.
+            // 포스터 위에서는 반투명 검정 원을 깔아 흰 포스터에서도 보이게 한다(11/30 팀장)
             Positioned(
               top: 0,
               right: 0,
@@ -941,7 +942,16 @@ class _CoverCardState extends State<CoverCard> {
                 onPressed: widget.onSave,
                 constraints: const BoxConstraints.tightFor(width: 48, height: 48),
                 padding: EdgeInsets.zero,
-                icon: const GwIcon(GwGlyph.saved, size: 20, color: GwColors.onCover),
+                icon: widget.poster == null
+                    ? const GwIcon(GwGlyph.saved, size: 20, color: GwColors.onCover)
+                    : Container(
+                        key: const ValueKey('cover-save-backdrop'),
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), shape: BoxShape.circle),
+                        alignment: Alignment.center,
+                        child: const GwIcon(GwGlyph.saved, size: 18, color: GwColors.onCover),
+                      ),
               ),
             ),
           ],
