@@ -163,10 +163,44 @@ def ground_items(text: str, sources: list[dict], today: date) -> tuple[list[dict
     return out, stats
 
 
+_LEAD_MARK = re.compile(r"^[\s·•∙ㆍ\-*–—]+")
+
+
 def _quote(entry: dict, key: str) -> str | None:
+    """원문 인용. 앞의 글머리 기호(·, •, -)는 뗀다(화면이 '응모 대상 · '로 이어 붙여 '· ·'가 되지 않게, 11/30)."""
     part = entry.get(key)
     q = part.get("quote") if isinstance(part, dict) else None
-    return " ".join(q.split())[:QUOTE_MAX] if isinstance(q, str) and q.strip() else None
+    if not isinstance(q, str):
+        return None
+    q = _LEAD_MARK.sub("", " ".join(q.split()))
+    return q[:QUOTE_MAX] if q else None
+
+
+# 날짜 표기: 12월 3일 / 12.3 / 12/3 / 2026-12-03. 마감을 말하는 문장인지는 낱말로 본다
+_DATE_IN_TEXT = re.compile(r"(?:(\d{4})[-./]\s*)?(\d{1,2})\s*(?:월\s*|[-./]\s*)(\d{1,2})\s*일?")
+_DEADLINE_WORDS = re.compile(r"까지|마감|접수|모집|신청")
+_SENTENCE = re.compile(r"(?<=[다.!?])\s+")
+
+
+def drop_conflicting_dates(reason: str, deadline: str | None) -> str:
+    """원문에서 확인한 마감(deadline)과 다른 날짜를 마감처럼 말하는 문장을 뺀다(11/30: 배지는 11-30, 본문은 '12월 3일까지 접수').
+    본문(reason)은 검색 단계의 요약이라 원문 읽기로 확인한 마감보다 믿을 수 없다. 남는 문장이 없으면 원래 글 대신 짧은 안내."""
+    if not deadline or not reason:
+        return reason
+    y, m, d = (int(x) for x in deadline.split("-"))
+    kept = []
+    for sentence in _SENTENCE.split(reason):
+        conflict = False
+        if _DEADLINE_WORDS.search(sentence):
+            for yy, mm, dd in _DATE_IN_TEXT.findall(sentence):
+                mm_i, dd_i = int(mm), int(dd)
+                if not (1 <= mm_i <= 12 and 1 <= dd_i <= 31):
+                    continue
+                if (mm_i, dd_i) != (m, d) or (yy and int(yy) != y):
+                    conflict = True
+        if not conflict:
+            kept.append(sentence)
+    return " ".join(kept).strip() or "마감일은 원문에서 확인하십시오."
 
 
 def _value(entry: dict, key: str):
@@ -242,6 +276,11 @@ def eligibility_from_page(entry: dict) -> dict:
     }
 
 
+def graduating_only(item: dict) -> bool:
+    """응모 대상이 졸업 예정자를 말하는 '확인 필요' 결과. 앱이 졸업 예정 안내를 붙이고 목록 뒤로 보낸다."""
+    return item.get("verdict") == "needs_check" and bool(_GRADUATING.search(item.get("target") or ""))
+
+
 def judge_items(items: list[dict], text: str, read_urls: list[str], profile: dict, today: date) -> tuple[list[dict], dict]:
     """원문 읽기 결과로 판정·마감·주최를 붙인다. (결과, 집계 {'read', 'excluded_not_met', 'dropped_past'})."""
     try:
@@ -274,13 +313,15 @@ def judge_items(items: list[dict], text: str, read_urls: list[str], profile: dic
                     continue
                 item["deadline"] = day.isoformat()
             verdict, _ = evaluate(eligibility_from_page(entry), profile)
+            item["reason"] = drop_conflicting_dates(item.get("reason") or "", item.get("deadline"))
             if verdict == "not_met":
                 stats["excluded_not_met"] += 1
                 continue
             item["verdict"] = verdict
         out.append(item)
-    # 원문을 읽고 판정한 것(충족 → 확인 필요) → 읽지 못한 출처 확인 결과 → 출처 확인 안 된 결과
-    out.sort(key=lambda i: (not i["verified"], not i["read"], VERDICT_ORDER.get(i["verdict"], 2)))
+    # 원문을 읽고 판정한 것(충족 → 확인 필요 → 졸업 예정자 대상 확인 필요) → 읽지 못한 출처 확인 결과
+    # → 출처 확인 안 된 결과. 졸업 예정자 대상은 판정은 확인 필요 그대로 두고(D-046) 순서만 뒤로(11/30 팀장)
+    out.sort(key=lambda i: (not i["verified"], not i["read"], graduating_only(i), VERDICT_ORDER.get(i["verdict"], 2)))
     return out, stats
 
 

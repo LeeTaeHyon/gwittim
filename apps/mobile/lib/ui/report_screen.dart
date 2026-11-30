@@ -764,7 +764,8 @@ class _ReportScreenState extends State<ReportScreen> {
                         onPressed: () => _open(notice.applyUrl!),
                         iconAlignment: IconAlignment.end,
                         icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        label: const Text('신청 사이트 열기'),
+                        // 학교 사이트(D-025)는 신청 사이트, 넘긴 글에 적힌 다른 주소(학교 밖 찾기 원문·신청 폼 등)는 링크
+                        label: Text(isSchoolSite(notice.applyUrl!) ? '신청 사이트 열기' : '링크 열기'),
                       ),
                       null when widget.shared != null => Text(
                         keepAll('카카오톡에서 넘긴 공고라 원문 링크가 없습니다. 넘긴 글은 내 계정에만 저장됩니다.'),
@@ -1897,4 +1898,10 @@ class _TimelineItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 학교 사이트 주소(*.mjc.ac.kr)인지. 알림톡·넘긴 글의 학교 사이트는 '신청 사이트'로 부른다(D-025)
+bool isSchoolSite(String url) {
+  final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  return host == 'mjc.ac.kr' || host.endsWith('.mjc.ac.kr');
 }

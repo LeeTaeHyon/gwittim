@@ -197,3 +197,43 @@ def test_team_rules_are_not_eligibility_limits():
     e = entry(URL_A, "서울 및 수도권 소재 대학교 재•휴학생", statuses=["enrolled", "on_leave"],
               limits=["서울 및 수도권 소재 대학교 재•휴학생"])
     assert evaluate(eligibility_from_page(e), STUDENT)[0] == "needs_check"  # 학교 소재지 제한은 확인 필요
+
+
+# ---------- 11/30: 글머리 기호, 마감 날짜 엇갈림 ----------
+
+def test_target_quote_drops_leading_bullet():
+    text = answer_read(entry(URL_A, "· 만 18세 이상 34세 이하인 자", open_to_all=True))
+    out, _ = judge_items([base(URL_A)], text, [URL_A], STUDENT, TODAY)
+    assert out[0]["target"] == "만 18세 이상 34세 이하인 자"
+
+
+def test_reason_sentence_with_other_deadline_is_dropped():
+    from backend.agent.external import drop_conflicting_dates
+    reason = "보안 로그 분석을 다루는 체험형 인턴입니다. 학력무관으로 모집하며 12월 3일까지 접수합니다."
+    assert drop_conflicting_dates(reason, "2026-11-30") == "보안 로그 분석을 다루는 체험형 인턴입니다."
+    assert drop_conflicting_dates(reason, "2026-12-03") == reason  # 같은 날짜면 그대로
+    assert drop_conflicting_dates("12월 15일까지 접수합니다.", "2026-12-04") == "마감일은 원문에서 확인하십시오."
+    assert drop_conflicting_dates("활동 기간은 12월 20일부터입니다.", "2026-12-04") == "활동 기간은 12월 20일부터입니다."  # 마감 낱말 없음
+    assert drop_conflicting_dates(reason, None) == reason
+
+
+# ---------- 11/30: 졸업 예정자 대상은 충족 뒤로 ----------
+
+def test_graduating_target_needs_check_goes_after_met_and_other_checks():
+    text = answer_read(
+        entry(URL_A, "대학 졸업예정자 및 졸업생"),
+        entry(URL_B, "전국 대학생 누구나", open_to_all=True),
+        entry(URL_C, "대학생(만 29세 이하)", limits=("만 29세 이하",)),
+    )
+    out, _ = judge_items([base(URL_A), base(URL_B), base(URL_C)], text, [URL_A, URL_B, URL_C], STUDENT, TODAY)
+    assert [(i["url"], i["verdict"]) for i in out] == [
+        (URL_B, "met"), (URL_C, "needs_check"), (URL_A, "needs_check")]
+
+
+def test_graduating_only_is_needs_check_with_graduating_target():
+    from backend.agent.external import graduating_only
+    assert graduating_only({"verdict": "needs_check", "target": "2027년 2월 졸업 예정자"})
+    assert not graduating_only({"verdict": "met", "target": "재학생 또는 졸업예정자"})
+    assert not graduating_only({"verdict": "needs_check", "target": "대학생"})
+    assert not graduating_only({"verdict": None, "target": None})
+

@@ -351,6 +351,24 @@ def _is_hedged(line: str) -> bool:
 
 FIT_MET, FIT_CHECK = "맞음:", "확인 필요:"
 
+# '나와 이 공고'(fit)에 쓰면 안 되는 지원 자격 조건 낱말(학적·학년·지원 대상). 학과는 '학과 수업 경험'처럼
+# 경험 근거로도 쓰이므로 넣지 않는다. 11/30 팀장: fit은 '졸업 예정자'를 안 맞음, 지원 자격은 확인 필요로 서로 다르게 판정함
+_FIT_ELIGIBILITY = re.compile(r"졸업|재학|휴학|학적|\d\s*학년|학년\s*(?:이상|이하|만|부터|까지|제한)|지원\s*(?:자격|대상)|대상자")
+
+
+def drop_fit_eligibility(report: dict) -> tuple[dict, int]:
+    """'fit'에서 지원 자격 조건을 말하는 줄을 뺀다(그 판정은 'eligibility' 칸만 한다). (리포트, 뺀 줄 수).
+    남는 줄이 없으면 FIT_UNKNOWN."""
+    text = report.get("fit")
+    if not isinstance(text, str):
+        return report, 0
+    lines = text.split(BR)
+    kept = [ln for ln in lines if not _FIT_ELIGIBILITY.search(ln)]
+    n = len(lines) - len(kept)
+    if not n:
+        return report, 0
+    return {**report, "fit": BR.join(kept) if any(k.strip() for k in kept) else FIT_UNKNOWN}, n
+
 
 def relabel_hedged_fit(report: dict) -> tuple[dict, int]:
     """'fit'에서 '맞음:'으로 시작하지만 단정하지 않는 줄을 '확인 필요:'로 바꾼다. (리포트, 바꾼 줄 수)."""
@@ -371,6 +389,7 @@ def relabel_hedged_fit(report: dict) -> tuple[dict, int]:
 def ground_report(report: dict, notice: dict, status: str, today: date, payload: dict | None = None) -> tuple[dict, dict]:
     """받은 리포트의 역량·할 일을 공고 자료에 맞춘다. (리포트, 바꾼 내용 {'skills_dropped': n, 'todo': 사유, 'fit_link_dropped': n, 'fit_hedge_relabeled': n}).
 
+    - 자격 조건 빼기: 'fit'에서 졸업·재학·학년·지원 대상을 말하는 줄은 뺀다(판정은 'eligibility'만, drop_fit_eligibility).
     - 단정 확인: '맞음:'인데 '~인지 확인할 수 있습니다'처럼 끝나는 줄은 '확인 필요:'로 바꾼다(relabel_hedged_fit).
 
     - 경험 잇기: payload(학생이 고른 칩)를 주면 'fit'의 따옴표 인용 줄을 ground_fit_links로 거른다.
@@ -380,6 +399,9 @@ def ground_report(report: dict, notice: dict, status: str, today: date, payload:
     - 할 일: 마감이 지났으면 고정 문장. 미충족이면 지원서·근거 없는 일정 줄을 빼고, 남는 줄이 없으면 고정 문장.
     """
     out, changes = dict(report), {}
+    out, elig = drop_fit_eligibility(out)
+    if elig:
+        changes["fit_eligibility_dropped"] = elig
     out, hedged = relabel_hedged_fit(out)
     if hedged:
         changes["fit_hedge_relabeled"] = hedged

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../data/cached_repository.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
+import '../share/share_inbox.dart';
 import 'briefing_data.dart';
 import 'common.dart';
 import 'components.dart';
@@ -22,11 +23,14 @@ import 'theme.dart';
 /// 제목 아래에 검색·분류 칩 줄을 늘 둔다 (D-026). 끌어내리면 새로 고침만 한다.
 /// 검색어·분류를 고르면 서버가 추천 후보 전체에서 찾는다 (받아 둔 50건 안이 아니라).
 class NoticesScreen extends StatefulWidget {
-  const NoticesScreen({super.key, required this.repository, required this.openUrl, this.today});
+  const NoticesScreen({super.key, required this.repository, required this.openUrl, this.today, this.shareConsent});
 
   final NoticeRepository repository;
   final OpenUrl openUrl;
   final DateTime? today;
+
+  /// 넘긴 공고 동의 기록. 학교 밖 찾기 결과를 넘긴 공고로 저장할 때 쓴다(없으면 저장 버튼 없음)
+  final ShareConsentStore? shareConsent;
 
   @override
   State<NoticesScreen> createState() => NoticesScreenState();
@@ -228,7 +232,15 @@ class NoticesScreenState extends State<NoticesScreen> {
 
   Future<void> _openExternalSearch() async {
     await Navigator.of(context).push(
-      gwRoute(context, (_) => ExternalSearchScreen(repository: widget.repository, openUrl: widget.openUrl)),
+      gwRoute(
+        context,
+        (_) => ExternalSearchScreen(
+          repository: widget.repository,
+          openUrl: widget.openUrl,
+          shareConsent: widget.shareConsent,
+          today: widget.today,
+        ),
+      ),
     );
   }
 
