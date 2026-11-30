@@ -524,7 +524,8 @@ class _NoticeCardState extends State<NoticeCard> {
   @override
   void didUpdateWidget(NoticeCard old) {
     super.didUpdateWidget(old);
-    if (widget.poster == null && old.entry.notice.noticeId != widget.entry.notice.noticeId) _request();
+    // 새로 고침 뒤에도 다시 부탁한다(화면 쪽이 같은 공고를 두 번 받지 않게 거른다)
+    if (widget.poster == null) _request();
   }
 
   void _request() {
