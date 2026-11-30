@@ -1,11 +1,16 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gwittim/data/api_repository.dart';
 import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
+import 'package:gwittim/data/shared_notices.dart';
+import 'package:gwittim/share/share_inbox.dart';
 import 'package:gwittim/ui/external_search_screen.dart';
+import 'package:gwittim/ui/share_flow.dart' show ShareConsentScreen;
 import 'package:gwittim/ui/notices_screen.dart';
 import 'package:gwittim/ui/theme.dart';
 import 'package:http/http.dart' as http;
@@ -60,6 +65,26 @@ const _found = {
 
 const _noneFound = {'items': [], 'charged': false, 'searched_at': '2026-11-23T03:00:00Z'};
 
+/// 넘긴 공고 API까지 있는 저장소. 보낸 글을 기록한다
+class _SaveRepo extends _Repo implements SharedNoticeApi {
+  _SaveRepo({super.result});
+
+  final sent = <({String text, ShareInput input})>[];
+
+  @override
+  Future<SubmitSharedResult> submitShared({required String text, required ShareInput input, bool? ocrEdited}) async {
+    sent.add((text: text, input: input));
+    final json = jsonDecode(File('../../fixtures/valid/shared_notice_response/item.json').readAsStringSync());
+    return SubmitSharedResult(SharedNoticeItem.fromJson(json as Map<String, dynamic>));
+  }
+
+  @override
+  Future<List<SharedNoticeItem>> listShared() async => const [];
+
+  @override
+  Future<void> deleteShared(String id) async {}
+}
+
 /// 보낸 조건을 기록하고, 정해 둔 결과나 오류를 돌려준다.
 class _Repo extends SampleNoticeRepository {
   _Repo({this.result, this.failWith}) : super(personalized: true);
@@ -99,8 +124,15 @@ class _Repo extends SampleNoticeRepository {
   }
 }
 
-Future<void> _open(WidgetTester tester, _Repo repo, {bool consent = true, OpenUrlSpy? spy}) async {
-  tester.view.physicalSize = const Size(1600, 4000);
+Future<void> _open(
+  WidgetTester tester,
+  _Repo repo, {
+  bool consent = true,
+  OpenUrlSpy? spy,
+  ShareConsentStore? shareConsent,
+  Size size = const Size(1600, 4000),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.runAsync(repo.preload);
@@ -110,6 +142,8 @@ Future<void> _open(WidgetTester tester, _Repo repo, {bool consent = true, OpenUr
       theme: gwittimTheme(),
       home: ExternalSearchScreen(
         repository: repo,
+        shareConsent: shareConsent,
+        today: DateTime(2026, 11, 30),
         openUrl: (url) async {
           spy?.opened.add(url);
           return true;
@@ -249,7 +283,7 @@ void main() {
   group('화면', () {
     testWidgets('조건 화면: 안내 문장, 개인정보 안내, 버튼 문구', (tester) async {
       await _open(tester, _Repo());
-      expect(findText('AI가 웹에서 학생 조건에 맞는 공모전·대외활동을 찾습니다.'), findsOneWidget);
+      expect(findText('AI가 웹에서 맞춤 기회를 찾습니다.'), findsOneWidget);
       expect(findText('적은 문장은 AI(DeepSeek)에 보내집니다. 이름·연락처 같은 개인정보는 적지 마십시오.'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, '찾기 · 크레딧 2개'), findsOneWidget);
       // 묶음 제목과 안내는 한 문단이라 큰 글자에서 안내가 통째로 아랫줄로 간다.
@@ -446,4 +480,119 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(FilledButton, '찾기 · 크레딧 2개'), findsOneWidget);
   });
+
+  // ---------- 11/30 팀장: 저장·링크 복사·졸업 예정 안내·화면 정리 ----------
+  group('저장·복사·안내', () {
+    ExternalSearchItem item({String? target, String? verdict = 'needs_check', String? deadline}) => ExternalSearchItem(
+      title: '합성 인턴',
+      url: 'https://intern.example.invalid/1',
+      sourceName: '합성 사이트',
+      deadline: deadline,
+      reason: '합성 예시입니다.',
+      verified: true,
+      verdict: verdict,
+      target: target,
+      read: true,
+    );
+
+    test('졸업 예정자 대상 확인 필요에는 안내, 날짜는 원문 또는 다가오는 2월', () {
+      final today = DateTime(2026, 11, 30);
+      expect(
+        graduatingNote(item(target: '4년제 대학 졸업예정자 및 기졸업자'), today),
+        '졸업 예정자 대상: 2027년 2월 졸업 예정이면 지원할 수 있습니다.',
+      );
+      expect(
+        graduatingNote(item(target: '2027년 8월 졸업 예정자'), today),
+        '졸업 예정자 대상: 2027년 8월 졸업 예정이면 지원할 수 있습니다.',
+      );
+      expect(graduatingNote(item(target: '졸업예정자'), DateTime(2027, 1, 10)), contains('2027년 2월'));
+      expect(graduatingNote(item(target: '전국 대학생'), today), isNull);
+      expect(graduatingNote(item(target: '졸업 예정자', verdict: 'met'), today), isNull);
+    });
+
+    test('응모 대상 앞 글머리 기호를 떼고, 기호만 있으면 없음', () {
+      expect(externalTarget(item(target: '· 만 18세 이상 대학생')), '만 18세 이상 대학생');
+      expect(externalTarget(item(target: ' · ')), isNull);
+    });
+
+    test('저장할 글: 제목이 첫 줄, 응모 대상·마감·원문 주소', () {
+      final text = externalShareText(item(target: '· 대학생', deadline: '2026-12-04'));
+      expect(text.split('\n').first, '합성 인턴');
+      expect(text, contains('응모 대상: 대학생'));
+      expect(text, contains('신청 마감: 2026년 12월 4일까지'));
+      expect(text.split('\n').last, '원문: https://intern.example.invalid/1');
+    });
+
+    testWidgets('카드: 졸업 예정 안내, 응모 대상 가운뎃점 하나', (tester) async {
+      final json = jsonDecode(jsonEncode(_found)) as Map<String, dynamic>;
+      ((json['items'] as List)[1] as Map)['target'] = '· 대학 졸업예정자';
+      await _open(tester, _Repo(result: ExternalSearchResult.fromJson(json)));
+      await _search(tester);
+      expect(findText('응모 대상 · 대학 졸업예정자'), findsOneWidget);
+      expect(findText('졸업 예정자 대상: 2027년 2월 졸업 예정이면 지원할 수 있습니다.'), findsOneWidget);
+      expect(findText('AI가 웹에서 맞춤 기회를 찾습니다.'), findsOneWidget);
+    });
+
+    testWidgets('저장: 넘긴 공고로 보내고 저장됨으로 바뀐다', (tester) async {
+      final repo = _SaveRepo(result: ExternalSearchResult.fromJson(_found));
+      await _open(tester, repo, shareConsent: MemoryShareConsentStore(shareConsentVersion));
+      await _search(tester);
+      expect(findText('저장'), findsNWidgets(3));
+      await tester.tap(findText('저장').first);
+      await tester.pumpAndSettle();
+      expect(repo.sent, hasLength(1));
+      expect(repo.sent.single.input, ShareInput.paste);
+      expect(repo.sent.single.text.split('\n').first, '합성 소프트웨어 공모전');
+      expect(repo.sent.single.text, contains('원문: https://contest.example.invalid/view/1'));
+      expect(findText('저장함의 넘긴 공고에 저장했습니다.'), findsOneWidget);
+      expect(findText('저장됨'), findsOneWidget);
+      expect(findText('저장'), findsNWidgets(2));
+    });
+
+    testWidgets('저장: 넘긴 공고 동의가 없으면 동의 화면부터', (tester) async {
+      final repo = _SaveRepo(result: ExternalSearchResult.fromJson(_found));
+      await _open(tester, repo, shareConsent: MemoryShareConsentStore());
+      await _search(tester);
+      await tester.tap(findText('저장').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(ShareConsentScreen), findsOneWidget);
+      expect(repo.sent, isEmpty);
+    });
+
+    testWidgets('넘긴 공고를 못 쓰면 저장 버튼 없이 링크 복사만', (tester) async {
+      await _open(tester, _Repo(result: ExternalSearchResult.fromJson(_found)));
+      await _search(tester);
+      expect(findText('저장'), findsNothing);
+      expect(findText('링크 복사'), findsNWidgets(3));
+    });
+
+    testWidgets('링크 복사: 원문 주소를 복사하고 짧게 안내', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String?;
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+      await _open(tester, _Repo(result: ExternalSearchResult.fromJson(_found)));
+      await _search(tester);
+      await tester.tap(findText('링크 복사').first);
+      await tester.pump();
+      expect(copied, 'https://contest.example.invalid/view/1');
+      expect(findText('링크를 복사했습니다.'), findsOneWidget);
+    });
+
+    testWidgets('조건 화면: 찾기 버튼이 한 줄 입력 칸을 가리지 않는다(작은 화면·큰 글자)', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _open(tester, _Repo(), size: const Size(400, 760));
+      await tester.scrollUntilVisible(findTextContaining('개인정보는 적지 마십시오'), 200);
+      await tester.pumpAndSettle();
+      final button = tester.getRect(find.widgetWithText(FilledButton, '찾기 · 크레딧 2개'));
+      final caption = tester.getRect(findText('결과가 있을 때만 크레딧이 차감됩니다.'));
+      expect(tester.getRect(find.byType(TextField)).bottom, lessThanOrEqualTo(caption.top));
+      expect(tester.getRect(findTextContaining('개인정보는 적지 마십시오')).bottom, lessThanOrEqualTo(caption.top));
+      expect(caption.bottom, lessThanOrEqualTo(button.top));
+    });
+  });
 }
+

@@ -179,15 +179,28 @@ def benefits(text: str) -> list[str]:
     return out[:BENEFITS_MAX]
 
 
+# 넘긴 글에 적힌 웹 주소. 학교 밖 찾기 결과를 저장하면 '원문: https://…' 줄이 붙는다(11/30)
+_WEB_URL_RE = re.compile(r"https?://[^\s<>\"'()\[\]]+", re.I)
+
+
+def _web_url(text: str) -> str | None:
+    m = _WEB_URL_RE.search(text)
+    return m.group(0).rstrip(".,;:!?") if m else None
+
+
 def shared_notice(notice: dict, text: str, input: str | None = None) -> dict:
     """넘긴 공고의 Notice. 고칠 것이 있으면 사본을 돌려준다(원래 dict는 그대로).
 
     - 혜택 줄이 마감 설명(deadline_note)으로 잡혔으면 지운다(진짜 마감 설명은 그대로).
     - 캡처 글자 인식(share_image_ocr)으로 넘긴 글의 주소(apply_url)는 비운다. l·I·1 오인식이 있어 누르는 링크로 쓰지 않는다(D-068).
+    - 그 밖의 입력에서 학교 사이트 주소가 없으면 글에 처음 나오는 웹 주소(http·https)를 원문 링크로 쓴다.
+      학교 밖 찾기 결과를 저장한 글을 저장함에서 다시 열 수 있게(11/30 팀장 A안).
     """
     out = notice
     if input == "share_image_ocr" and notice.get("apply_url") is not None:
         out = {**out, "apply_url": None}
+    elif input != "share_image_ocr" and out.get("apply_url") is None and (url := _web_url(text)):
+        out = {**out, "apply_url": url}
     note = out.get("deadline_note")
     if not note:
         return out
