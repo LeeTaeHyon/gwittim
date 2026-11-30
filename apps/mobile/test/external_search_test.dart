@@ -521,6 +521,7 @@ void main() {
       expect(text, contains('응모 대상: 대학생'));
       expect(text, contains('신청 마감: 2026년 12월 4일까지'));
       expect(text.split('\n').last, '원문: https://intern.example.invalid/1');
+      expect(text, isNot(contains('합성 예시입니다.'))); // AI 이유 문장(학생 프로필이 들어감)은 보내지 않는다
     });
 
     testWidgets('카드: 졸업 예정 안내, 응모 대상 가운뎃점 하나', (tester) async {
