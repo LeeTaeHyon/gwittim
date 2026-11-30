@@ -26,4 +26,12 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme: gwittimTheme(), home: const Scaffold(body: Pill('신청함', tone: PillTone.done))));
     expect(tester.widget<Text>(find.text('신청함')).style!.color, GwColors.light.category('scholarship'));
   });
+
+  test('상태 칩 색: 저장 남색·준비 중 주황·신청함 초록, 그 밖 끝난 건은 회색', () {
+    expect(caseStateTone('저장'), PillTone.chip);
+    expect(caseStateTone('준비 중'), PillTone.check);
+    expect(caseStateTone('신청함'), PillTone.done);
+    expect(caseStateTone('이번엔 안 함'), PillTone.neutral);
+    expect(caseStateTone('마감 지남'), PillTone.neutral);
+  });
 }

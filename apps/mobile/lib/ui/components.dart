@@ -14,11 +14,13 @@ import 'theme.dart';
 /// 칩 색 조합. 색은 테마 토큰에서 고른다.
 enum PillTone { chip, neutral, point, urgent, check, done }
 
-/// 지원 건 상태 이름 → 칩 색. 홈 진행 막대와 같은 단계 색: 준비 중 주황, 신청함 초록, 그 밖(저장 등) 남색 (11/30 팀장)
+/// 지원 건 상태 이름 → 칩 색. 홈 진행 막대와 같은 단계 색: 저장 남색, 준비 중 주황, 신청함 초록 (11/30 팀장).
+/// 신청함도 '끝난 건'이지만 회색으로 두지 않는다(저장과 구분이 안 됨). 이번엔 안 함·마감 지남·모집 끝남만 회색
 PillTone caseStateTone(String label) => switch (label) {
+  final s when s == stateLabels[CaseState.saved] => PillTone.chip,
   final s when s == stateLabels[CaseState.preparing] => PillTone.check,
   final s when s == stateLabels[CaseState.applied] => PillTone.done,
-  _ => PillTone.chip,
+  _ => PillTone.neutral,
 };
 
 /// 둥근 칩 (분류·상태·D-day)

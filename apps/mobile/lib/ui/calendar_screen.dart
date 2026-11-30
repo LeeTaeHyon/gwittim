@@ -1827,7 +1827,7 @@ class _DayRow extends StatelessWidget {
             if (stateLabel != null)
               Padding(
                 padding: const EdgeInsets.only(left: 10, top: 2),
-                child: Pill(stateLabel, tone: item.dim ? PillTone.neutral : (item.start ? PillTone.chip : caseStateTone(stateLabel))),
+                child: Pill(stateLabel, tone: item.start ? PillTone.chip : caseStateTone(stateLabel)),
               )
             else if (item.saved)
               Padding(
