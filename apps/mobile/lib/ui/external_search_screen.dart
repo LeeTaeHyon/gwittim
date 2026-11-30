@@ -60,6 +60,9 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
   final _query = TextEditingController();
 
   String? _category;
+
+  /// 고른 분류 이름. 찾는 중·결과 화면 머리 문구에 쓴다(11/30 팀장: 분류와 상관없이 '공모전·대외활동'으로 고정돼 보임)
+  String? _categoryName;
   final Set<String> _interests = {};
   String? _period;
   final Set<String> _regions = {};
@@ -237,7 +240,11 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            keepAll('AI가 웹에서 학생 조건에 맞는 공모전·대외활동을 찾습니다.'),
+            keepAll(
+              _phase == _Phase.form || _categoryName == null
+                  ? 'AI가 웹에서 학생 조건에 맞는 공모전·대외활동을 찾습니다.'
+                  : 'AI가 웹에서 학생 조건에 맞는 $_categoryName 공고를 찾습니다.',
+            ),
             style: TextStyle(fontSize: 15, height: 1.6, color: c.sub),
           ),
         ],
@@ -268,7 +275,12 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
                   hint: '하나 선택',
                   items: choices.categories,
                   isSelected: (id) => _category == id,
-                  onTap: (id) => setState(() => _category = _category == id ? null : id),
+                  onTap: (id) => setState(() {
+                    _category = _category == id ? null : id;
+                    _categoryName = _category == null
+                        ? null
+                        : choices.categories.where((i) => i.id == id).map((i) => i.name).firstOrNull;
+                  }),
                 ),
                 _Group(
                   title: '관심 분야',
@@ -624,7 +636,8 @@ class _ResultCard extends StatelessWidget {
           if (item.target != null) ...[
             const SizedBox(height: 10),
             Text(
-              keepAll('응모 대상 · ${item.target}'),
+              // 원문 인용 앞의 글머리 기호는 떼서 '· ·'가 되지 않게(서버도 떼지만 예전 응답 대비)
+              keepAll('응모 대상 · ${item.target!.replaceFirst(RegExp(r'^[\s·•∙ㆍ\-*]+'), '')}'),
               style: TextStyle(fontSize: 14, height: 1.55, fontWeight: FontWeight.w600, color: c.sub),
             ),
           ],
