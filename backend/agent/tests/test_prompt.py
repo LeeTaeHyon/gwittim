@@ -154,7 +154,7 @@ def test_prompt_first_card_rules():
     assert "필수 자격이 아니라" in s  # 우대 사항 구분
     assert "지원서 작성을 권하지 않습니다" in s  # 미충족이면
     assert "입력 자료에 없는 일정이나 경로를 만들어 쓰지 않습니다" in s  # '다음 학기·학과 공지' 같은 근거 없는 안내 금지
-    assert '"fit"에서 같은 조건을 다시 말하지 않습니다' in s  # 판정 조건은 eligibility에서만
+    assert '"fit"에서는 이런 조건을 맞음·안 맞음·확인 필요 어느 쪽으로도 말하지 않습니다' in s  # 판정 조건은 eligibility에서만
     assert "최대 4줄" in s and "제공된 공고 정보에서 요구 역량을 확인하기 어렵습니다" in s
     assert "번호, 글머리 기호" in s  # 앱이 붙임
     assert "불충족" not in s  # ui-style: 충족 / 미충족 / 확인 필요
@@ -312,3 +312,30 @@ def test_definite_met_line_kept():
     line = "맞음: 이번 공모전은 앱 시제품을 제출하므로 앱 개발 경험을 활용할 수 있습니다."
     out, ch = ground_report(_fit(line), _PREF_NOTICE, "met", _TODAY, _PAY)
     assert out["fit"] == line and ch == {}
+
+
+# ---------- fit에서 지원 자격 조건 빼기 (11/30) ----------
+
+def test_fit_drops_eligibility_lines_and_keeps_others():
+    from backend.agent.prompt import FIT_UNKNOWN
+    out, ch = ground_report(
+        _fit("안 맞음: 졸업 예정자만 지원할 수 있어 2학년인 학생과 맞지 않습니다.",
+             "맞음: 앱 시제품을 제출하므로 앱 개발 경험을 활용할 수 있습니다."),
+        _notice(), "needs_check", _TODAY)
+    assert out["fit"] == "맞음: 앱 시제품을 제출하므로 앱 개발 경험을 활용할 수 있습니다."
+    assert ch["fit_eligibility_dropped"] == 1
+    # 모두 자격 줄이면 고정 문장
+    out, _ = ground_report(_fit("확인 필요: 재학생 대상인지 확인해야 합니다.", "안 맞음: 3학년 이상만 지원할 수 있습니다."),
+                           _notice(), "needs_check", _TODAY)
+    assert out["fit"] == FIT_UNKNOWN
+
+
+def test_fit_keeps_major_experience_lines():
+    line = "맞음: 학과 수업에서 다룬 회로 설계가 이번 과제의 시제품 제작과 이어집니다."
+    out, ch = ground_report(_fit(line), _notice(), "met", _TODAY)
+    assert out["fit"] == line and "fit_eligibility_dropped" not in ch
+
+
+def test_harness_says_eligibility_terms_only_in_eligibility():
+    assert "졸업 예정" in SYSTEM_PROMPT and "어느 쪽으로도 말하지 않습니다" in SYSTEM_PROMPT
+
