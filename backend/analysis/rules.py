@@ -899,12 +899,14 @@ class RuleBasedAnalyzer:
                     add("university_id", "eq", source.university_id, line)
                     matched = True
 
-                vague_dept = bool(RELATED_DEPT.search(line))
+                dept_text = DEPT_OPEN.sub(" ", line)  # '전 학과'·'학과 무관' 같은 제한 없음 표현을 뺀 줄
+                vague_dept = bool(RELATED_DEPT.search(dept_text))
                 named = [] if ORG_INTRO.search(line) or vague_dept else [m["id"] for m in majors if m["name_ko"] in line and re.search(re.escape(m["name_ko"]) + r"\s*(?:재학생|학생(?!회|자치)|대상|소속)", line)]
                 if named:
                     add("major_id", "eq" if len(named) == 1 else "in", named[0] if len(named) == 1 else named, line)
                     matched = True
-                elif ctx and DEPT_WORD.search(DEPT_OPEN.sub(" ", line)) and (status_added or tr.conf or vague_dept):
+                elif ctx and (vague_dept or (DEPT_WORD.search(dept_text) and (status_added or tr.conf))):
+                    # '관련 학부'처럼 범위가 정해지지 않은 학과 제한은 DEPT_WORD('학부'는 이름에 붙을 때만)와 상관없이 직접 확인
                     # 사전에 없는 학과 제한·'관련 학과'는 자동으로 비교하지 못한다. 재학 상태 조건을 이미 만들었거나
                     # '응모 대상:' 칸으로 읽은 줄(tr.conf)도 같다 (D-071: '응모 대상: … 관련 학과의 재학생'이 조건 충족으로 나옴)
                     unresolved.append((line, None))
