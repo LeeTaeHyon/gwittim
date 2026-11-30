@@ -698,7 +698,8 @@ String? graduatingNote(ExternalSearchItem item, DateTime today) {
 }
 
 /// 넘긴 공고로 저장할 글. 서버가 이 글을 넘긴 공고처럼 분석해 제목·마감·지원 조건 판정을 붙인다.
-/// 첫 줄이 제목, 원문 주소는 마지막 줄
+/// 첫 줄이 제목, 원문 주소는 마지막 줄. AI가 쓴 이유 문장(reason)은 넣지 않는다: 학생 프로필('컴퓨터공학과
+/// 2학년 학생이')이 들어 있어 서버 분석이 이를 공고 조건(2학년만)으로 잘못 뽑고, 프로필이 넘긴 글로 저장된다(12/1 폰 확인)
 String externalShareText(ExternalSearchItem item) {
   final target = externalTarget(item);
   final deadline = item.deadline == null ? null : DateTime.tryParse(item.deadline!);
@@ -707,7 +708,6 @@ String externalShareText(ExternalSearchItem item) {
     if (item.organizer != null) '주최: ${item.organizer}',
     if (target != null) '응모 대상: $target',
     if (deadline != null) '신청 마감: ${deadline.year}년 ${deadline.month}월 ${deadline.day}일까지',
-    item.reason,
     '원문: ${item.url}',
   ].join('\n');
 }
