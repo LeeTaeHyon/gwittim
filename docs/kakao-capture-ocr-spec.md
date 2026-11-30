@@ -1,7 +1,7 @@
 # 카톡 캡처 인식 정리 보강 · 안내 글 구분 명세 (하위 에이전트용)
 
 - 작성: 2026-11-29 (팀장 실기기 확인: 캡처 4장)
-- 상태: 구현 전. §4(안내 글)는 팀장 결정(11/29), 세부는 AI 추천안 → 바꿔야 하면 구현 전에 보고
+- 상태: 구현 완료(11/30, D-068, 브랜치 `fix/capture-ocr`). §4(안내 글)는 팀장 결정(11/29), 세부는 AI 추천안. 후속·측정 결과는 decisions D-068
 - 기준: `origin/main` 최신 (작성 시점 `782a885`). 새 worktree `.claude/worktrees/capture-ocr`, 브랜치 `fix/capture-ocr`
 - 커밋·PR·배포·Firestore 변경 금지. 작업 트리에만 남기고 보고
 - 기준 캡처: 메인 체크아웃 `data/local/kakao_share_captures/1129/` (git 제외, 실제 이름 포함 → 저장소·fixtures에 복사 금지)

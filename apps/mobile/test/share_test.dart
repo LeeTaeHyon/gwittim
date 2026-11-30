@@ -233,7 +233,7 @@ void main() {
         _confirm(repo, share, text: _notice, input: ShareInput.text),
         repo,
       );
-      expect(findText('학번·휴대폰·교수 이름·받는 사람 이름 2곳을 가렸습니다.'), findsOneWidget);
+      expect(findText('학번 1곳·휴대폰 번호 1곳을 가렸습니다.'), findsOneWidget);
       final preview = tester.widget<Text>(
         find.descendant(
           of: find.byKey(const ValueKey('share-preview')),
@@ -356,6 +356,60 @@ void main() {
       await tester.pumpAndSettle();
       expect(repo.sent.single.input, ShareInput.imageOcr);
       expect(repo.sent.single.ocrEdited, isTrue);
+    });
+
+    testWidgets('캡처 입력 글에 주소가 있을 때만 주소 확인 안내를 입력칸 아래에 보인다', (tester) async {
+      const note = '캡처에서 읽은 주소는 틀릴 수 있습니다. 원문에서 확인하십시오.';
+      const withUrl = '$_notice\n- 신청: https://example.kr/apply';
+      final repo = _ShareRepo();
+      ShareServices services(String text) => ShareServices(
+        inbox: ShareInbox(),
+        ocr: _FakeOcr(text),
+        consent: MemoryShareConsentStore(shareConsentVersion),
+      );
+
+      // 캡처 + 주소: 보인다. 위쪽 '인식한 글자' 안내와 따로, 입력칸 아래에 있다
+      await _pump(
+        tester,
+        _confirm(repo, services(withUrl), input: ShareInput.imageOcr, image: '/cache/a.img'),
+        repo,
+      );
+      expect(findText(note), findsOneWidget);
+      expect(findText('인식한 글자가 틀릴 수 있습니다. 확인 뒤 보내십시오.'), findsOneWidget);
+      final input = tester.getRect(find.byKey(const ValueKey('share-input')));
+      final noteRect = tester.getRect(find.byKey(const ValueKey('share-ocr-url-note')));
+      expect(noteRect.top, greaterThanOrEqualTo(input.bottom));
+      expect(
+        tester.getRect(findText('인식한 글자가 틀릴 수 있습니다. 확인 뒤 보내십시오.')).bottom,
+        lessThan(input.top),
+      );
+
+      // 주소를 지우면 사라진다
+      await tester.enterText(find.byKey(const ValueKey('share-input')), _notice);
+      await tester.pumpAndSettle();
+      expect(findText(note), findsNothing);
+
+      // www. 도 주소로 본다
+      await _pump(
+        tester,
+        _confirm(repo, services('$_notice\n- 안내: www.example.kr'), input: ShareInput.imageOcr, image: '/cache/b.img'),
+        repo,
+      );
+      expect(findText(note), findsOneWidget);
+
+      // 캡처지만 주소 없음: 안 보인다
+      await _pump(
+        tester,
+        _confirm(repo, services(_notice), input: ShareInput.imageOcr, image: '/cache/c.img'),
+        repo,
+      );
+      expect(findText(note), findsNothing);
+
+      // 붙여넣기·텍스트 공유는 주소가 있어도 안 보인다
+      for (final input in [ShareInput.paste, ShareInput.text]) {
+        await _pump(tester, _confirm(repo, services(''), text: withUrl, input: input), repo);
+        expect(findText(note), findsNothing, reason: '$input');
+      }
     });
   });
 

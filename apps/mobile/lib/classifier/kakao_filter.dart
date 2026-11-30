@@ -68,7 +68,12 @@ final RegExp _acctAfter = _re('$_acctNum(?=[^\\n$_d]{0,6}(?:은행|뱅크|농협
 final RegExp _holderParen = _re('(<계좌>$_s*[(（\\[])[가-힣]{2,4}(?=[)）\\]])');
 final RegExp _holderLabel = _re('(예금주$_s*[:：]$_s*|예금주$_s+)[가-힣]{2,4}');
 final RegExp _honorific = _re('([가-힣]{2,4})님');
-const Set<String> _notNames = {'학생', '교수', '선생', '담당자', '여러분', '고객', '회원', '사용자', '참여자', '신청자', '재학생', '학우'};
+const Set<String> _notNames = {
+  '학생', '교수', '선생', '담당자', '여러분', '고객', '회원', '사용자', '참여자', '신청자', '재학생', '학우',
+  // 넘기기는 한 번만 나와도 이름으로 보므로(D-068) 3글자 호칭을 더 뺀다
+  '수강생', '졸업생', '신입생', '편입생', '휴학생', '복학생', '유학생', '학부모', '보호자', '지원자', '합격자', '대상자',
+  '이용자', '관리자', '작성자', '응시자', '수상자', '당첨자', '교직원', '학과장', '센터장', '위원장', '부회장', '부총장',
+};
 final RegExp _greeting = _re('^$_notW*안녕하세요$_notW*(?:<?이름>?$_s*님$_notW*)?');
 final RegExp _intro = _re(
   '^$_notW*(?:명지전문대학$_s*)?[가-힣A-Za-z·$_space]{0,20}(?:센터|팀|실|과|처|원|단|관|본부|위원회|대학)$_s*'
@@ -114,6 +119,14 @@ Set<String> detectNames(Iterable<String> texts) {
       if (e.value >= 2 && !_notNames.contains(e.key) && e.key.runes.length == 3) e.key,
   };
 }
+
+/// 넘기기 전용(D-068, docs/kakao-capture-ocr-spec.md §2): 글 1건 안의 '○○○님'(한글 3자, 호칭 제외)을 한 번만 나와도 이름으로 본다.
+/// 넘기기는 글이 1건이라 [detectNames]의 '두 번 이상' 기준으로는 받는 사람 이름을 못 찾는다. 과하게 가려도 되는 쪽이다.
+/// 알림톡 정기 수집(파서)에는 대응 함수가 없다. 수집 쪽 기준은 바꾸지 않는다.
+Set<String> detectNamesInOne(String text) => {
+  for (final m in _honorific.allMatches(text))
+    if (!_notNames.contains(m.group(1)) && m.group(1)!.runes.length == 3) m.group(1)!,
+};
 
 /// 알림톡 종류 판정 (parser.classify). [text]는 cleanBody를 거친 본문.
 String kakaoKind(String text, Set<String> names) {

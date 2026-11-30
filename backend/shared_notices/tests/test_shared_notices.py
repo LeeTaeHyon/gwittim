@@ -259,3 +259,88 @@ def test_account_lines_are_masked_before_store(client, deps):
     assert "123456" not in stored and "홍길동" not in stored
     assert "<계좌>" in stored and "30,000원" in stored
     assert "123456" not in str(resp.json())
+
+
+# ── 안내 글 구분 (D-068, docs/kakao-capture-ocr-spec.md §4) ──
+
+INFO_TEXT = (
+    "[합성 샘플] 합성학과 학생회장 선거 결과 안내\n"
+    "학생회장 찬반 투표 결과 찬성 40표, 반대 5표로 선출안이 승인되었습니다.\n"
+    "투표에 참여해 주신 모든 학우 여러분께 감사드립니다.\n"
+    "제1대 합성학과 학생회"
+)
+
+
+@pytest.mark.parametrize(
+    "notice, text, kind",
+    [
+        ({}, "투표 결과를 알려 드립니다. 감사합니다.", "info"),  # 신청 말·마감 없음
+        ({"application_deadline": {"date": "2026-12-03"}}, "행사 안내입니다. 12월 3일까지 회신 바랍니다.", "application"),  # 마감만
+        ({"application_start": {"date": "2026-12-01"}}, "행사 안내입니다.", "application"),  # 신청 시작만
+        ({}, "선착순으로 접수합니다.", "application"),  # 신청 말만
+        ({}, "합성대학 교수학습지원 채널에서 안내드립니다. 내일 특강이 진행됩니다.", "info"),  # '지원' 단독은 세지 않음
+        ({}, "지원센터 방문 시 지원금 안내를 받으실 수 있습니다.", "info"),
+        ({}, "지원 자격: 재학생", "application"),
+        ({}, "지원방법은 아래 링크", "application"),
+        ({}, "많이 지원하세요!", "application"),
+        ({}, "신청하신 분들께 장소를 안내드립니다.", "application"),  # 신청자 안내는 신청 글로 남는다(알려진 한계)
+    ],
+)
+def test_notice_kind_rules(notice, text, kind):
+    from backend.shared_notices.service import notice_kind
+
+    assert notice_kind(notice, text) == kind
+
+
+def test_info_notice_is_stored_and_returned_with_eligibility(client, deps):
+    item = post(client, body(text=INFO_TEXT)).json()
+    assert schema_errors("shared_notice_response", item) == []
+    assert item["notice_kind"] == "info"
+    assert "eligibility" in item and "condition_results" in item["eligibility"]  # 조건 결과는 그대로 준다
+    [stored] = deps.shared.list("alice")
+    assert stored["notice_kind"] == "info"
+    listed = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert schema_errors("shared_notice_list_response", listed) == []
+    assert listed["items"][0]["notice_kind"] == "info"
+
+
+def test_application_notice_kind(client):
+    assert post(client, body()).json()["notice_kind"] == "application"
+
+
+def test_year_end_assembly_stays_application(client):
+    """후속 명세 §7 종강총회형 합성 글: 신청 말은 없지만 입금 마감이 있어 신청 글로 남는다."""
+    text = (
+        "[합성 샘플] 합성학과 연합종강총회 안내\n"
+        "일시: 12월 14일(월) 18시\n"
+        "참가비 30,000원, 11월 27일 18시까지 입금 바랍니다.\n"
+        "입금계좌: 국민은행 123456-78-901234 (홍길동)"
+    )
+    item = post(client, body(text=text)).json()
+    assert item["notice"]["application_deadline"] is not None
+    assert item["notice_kind"] == "application"
+
+
+def test_old_document_without_kind_is_computed_on_read(client, deps):
+    item = post(client, body(text=INFO_TEXT)).json()
+    for doc in deps.shared.list("alice"):
+        doc.pop("notice_kind")  # 예전 문서 흉내: 값 없이 저장됨
+    assert "notice_kind" not in deps.shared.list("alice")[0]
+    listed = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert listed["items"][0]["id"] == item["id"] and listed["items"][0]["notice_kind"] == "info"
+    again = post(client, body(text=INFO_TEXT)).json()  # 같은 글 다시 넘기기도 예전 문서에서 계산
+    assert again["notice_kind"] == "info"
+
+
+def test_shared_title_bracket_line():
+    from backend.collectors.mjc_kakao.parser import title_of
+    from backend.shared_notices.service import shared_title
+
+    nl = chr(10)
+    rest = nl + "안녕하세요. 합성 대학입니다." + nl + "- 신청 기간: 12월 3일까지"
+    assert shared_title("[2027학년도 합성학생회 임원 선거 결과 안내]" + rest) == "2027학년도 합성학생회 임원 선거 결과 안내"
+    assert shared_title(nl + "  [합성 취업특강 신청]" + rest) == "합성 취업특강 신청"
+    # 짧은 기관 태그는 기존 title_of 동작
+    assert shared_title("[명지전문대학]" + rest) == title_of("[명지전문대학]" + rest, "")
+    assert shared_title("[명지전문대학 상담센터]" + nl + "합성 상담 프로그램 참여자 명단") == "합성 상담 프로그램 참여자 명단"
+    assert shared_title("[" + "가" * 100 + "]") == "가" * 80

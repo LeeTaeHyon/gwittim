@@ -4,11 +4,14 @@
 - 개인 알림·잡음이면 분석·저장하지 않는다. LLM 호출·크레딧 차감 없음.
 - 분석은 알림톡 분석기(Gemma 없음)를 쓴다. 연도 없는 날짜는 넘긴 날(KST) 기준 가까운 해로 읽는다 (D-019).
 - 원문 이미지는 받지 않는다. 글·uid·분석 결과는 로그에 남기지 않는다.
+- 글 종류(notice_kind): 신청·접수·모집 말도 마감도 없는 글은 안내 글(info), 그 밖은 신청 글(application) (D-068).
+  앱이 안내 글이면 지원 전 체크리스트를 숨긴다. 조건 추출 결과(eligibility)는 그대로 저장·반환한다.
 """
 from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
@@ -32,8 +35,25 @@ SHARE_CONSENT_VERSION = "2026-11-26"  # 동의 문구가 바뀌면 올린다. �
 DAILY_LIMIT = 30
 LIST_LIMIT = 50
 DEFAULT_TITLE = "카카오톡에서 넘긴 공고"
+
+_BRACKET_LINE_RE = re.compile(r"\[([^\]]*)\]")
+_TITLE_WORDS = ("안내", "결과", "모집", "공지", "신청", "접수", "선발", "개최", "특강", "행사", "대회", "공모")
+
+
+def shared_title(masked: str) -> str:
+    """넘긴 글 제목. 첫 줄이 제목처럼 보이는 대괄호 한 줄이면 괄호를 벗겨 쓴다(짧은 기관 태그는 기존 title_of)."""
+    first = next((l.strip() for l in masked.splitlines() if l.strip()), "")
+    m = _BRACKET_LINE_RE.fullmatch(first)
+    if m:
+        inner = m.group(1).strip()
+        if inner and (any(w in inner for w in _TITLE_WORDS) or len(re.sub(r"\s+", "", inner)) > 15):
+            return inner[:80]
+    return title_of(masked, "") or DEFAULT_TITLE
 # 분석·저장하지 않는 종류 (개인 알림·잡음). participant(참여 학생 대상 안내)는 본인이 받은 글이라 분석한다
 NOT_ANALYZED = {"personal_course", "personal_account", "noise"}
+
+# 신청 글로 보는 말 (D-068). '지원' 단독은 세지 않는다('교수학습지원', '지원센터', '지원금')
+_APPLICATION_WORDS = re.compile(r"신청|접수|모집|응모|지원서|지원자|지원\s*자격|지원\s*방법|지원하")
 
 _KST = timezone(timedelta(hours=9), "Asia/Seoul")
 _EMPTY_PROFILE = {
@@ -72,14 +92,25 @@ def _text_hash(masked: str) -> str:
     return hashlib.sha256(" ".join(masked.split()).encode("utf-8")).hexdigest()
 
 
+def notice_kind(notice: dict, text: str) -> str:
+    """안내 글(info) / 신청 글(application). 신청 시작·마감이 없고 가린 본문에 신청 말이 없을 때만 안내 글.
+    애매하면 신청 글(체크리스트를 보여 주는 쪽). '신청하신 분들께' 같은 신청자 안내도 신청 글로 남는다(알려진 한계)."""
+    if notice.get("application_deadline") or notice.get("application_start"):
+        return "application"
+    return "application" if _APPLICATION_WORDS.search(text or "") else "info"
+
+
 def _item(doc: dict, profile: dict | None) -> dict:
     status, results = evaluate(doc["notice"]["eligibility"], profile or _EMPTY_PROFILE)
+    # 예전 문서(값 없음)는 저장된 가린 본문으로 계산한다. 기존 데이터는 고치지 않는다
+    kind = doc.get("notice_kind") or notice_kind(doc["notice"], doc.get("text", ""))
     return {
         "id": doc["id"],
         "created_at": doc["created_at"],
         "input": doc["input"],
         "notice": doc["notice"],
         "eligibility": {"eligibility_status": status, "condition_results": results},
+        "notice_kind": kind,
     }
 
 
@@ -114,7 +145,7 @@ def submit(uid: str, body: dict, deps: Deps) -> dict:
         "source_id": SOURCE_ID,
         "source_notice_id": share_id,
         "source_url": None,
-        "title": title_of(masked, "") or DEFAULT_TITLE,
+        "title": shared_title(masked),
         "body_text": masked,
         # 카톡 공유 글에는 발송일이 없다. 넘긴 날을 기준일로 쓴다(알려진 한계). 시각·시간대는 모름
         "published": {
@@ -150,6 +181,7 @@ def submit(uid: str, body: dict, deps: Deps) -> dict:
         "input": body["input"],
         "text": masked,  # 가린 본문. 학습용으로 저장
         "notice": notice,
+        "notice_kind": notice_kind(notice, masked),
         "analysis_version": notice["analysis_version"],
         "model_version": MODEL_VERSION,
         "consent_version": body["consent_version"],

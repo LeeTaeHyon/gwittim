@@ -13,6 +13,7 @@ class ShareServices {
     ShareImagePicker? picker,
     ClipboardSuggester? suggester,
     ShareGuideStore? guide,
+    this.accountName,
   }) : ocr = ocr ?? MlkitTextOcr(),
        consent = consent ?? PrefsShareConsentStore(),
        picker = picker ?? GalleryShareImagePicker(),
@@ -27,4 +28,7 @@ class ShareServices {
 
   /// 홈 처음 안내 카드를 닫았는지(기기에만)
   final ShareGuideStore guide;
+
+  /// 로그인 계정 표시 이름. 확인 화면에서 글 속 같은 이름을 가리는 데만 쓰고 서버로 보내지 않는다(D-068). 없으면 null
+  final String? Function()? accountName;
 }

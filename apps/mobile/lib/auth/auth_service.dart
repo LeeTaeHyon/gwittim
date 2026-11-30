@@ -37,6 +37,16 @@ class FirebaseAuthService implements AuthService {
   final FirebaseAuth _auth;
   final GoogleSignIn _google;
 
+  /// 지금 로그인한 계정의 표시 이름(카톡 넘기기에서 글 속 같은 이름을 가릴 때만, D-068).
+  /// Firebase를 초기화하지 않은 실행(샘플 자료·로컬 서버)이나 이름이 없으면 null.
+  static String? currentDisplayName() {
+    try {
+      return FirebaseAuth.instance.currentUser?.displayName;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// main()에서 한 번 부른다. serverClientId는 google-services.json의 웹 클라이언트를 플러그인이 읽는다.
   static Future<void> initializeGoogle() => GoogleSignIn.instance.initialize();
 

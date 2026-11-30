@@ -53,7 +53,12 @@ class MlkitTextOcr implements TextOcr {
               ],
             ),
       ];
-      final cleaned = cleanOcrLines(lines, imageHeight: await _height(imagePath));
+      final image = await _decode(imagePath);
+      final cleaned = cleanOcrLines(
+        lines,
+        imageHeight: image?.height,
+        surface: image?.probe,
+      );
       // 정리가 거의 다 지웠다면 틀린 정리일 수 있어 원문을 그대로 쓴다(어차피 확인·수정 단계가 있다)
       return cleaned.trim().length < 20 ? result.text : cleaned;
     } finally {
@@ -61,16 +66,33 @@ class MlkitTextOcr implements TextOcr {
     }
   }
 
-  Future<double?> _height(String path) async {
+  /// 이미지를 한 번 풀어 높이와 픽셀 읽기를 만든다. 색을 못 읽으면 높이만, 그것도 못 하면 null(위치로는 거르지 않는다).
+  Future<({double height, SurfaceProbe? probe})?> _decode(String path) async {
     try {
       final codec = await ui.instantiateImageCodec(
         await File(path).readAsBytes(),
       );
       final frame = await codec.getNextFrame();
-      final h = frame.image.height.toDouble();
-      frame.image.dispose();
+      final image = frame.image;
+      final w = image.width;
+      final h = image.height;
+      SurfaceProbe? probe;
+      try {
+        final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        if (data != null) {
+          // 바탕색 비교로 말풍선 경계를 찾는다 (D-068). 이미지는 기기 안에서만 읽고 버린다
+          probe = SurfaceProbe((x, y) {
+            if (x < 0 || y < 0 || x >= w || y >= h) return null;
+            final i = (y * w + x) * 4;
+            return (data.getUint8(i) << 16) | (data.getUint8(i + 1) << 8) | data.getUint8(i + 2);
+          });
+        }
+      } catch (_) {
+        probe = null; // 색을 못 읽으면 비율 자르기로 거른다
+      }
+      image.dispose();
       codec.dispose();
-      return h;
+      return (height: h.toDouble(), probe: probe);
     } catch (_) {
       return null; // 크기를 모르면 위치로는 거르지 않는다
     }
