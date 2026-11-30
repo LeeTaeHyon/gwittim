@@ -8,21 +8,28 @@
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
+from urllib.parse import quote
 
 from backend.collectors.common.external import (
     CollectResult,
     ListDetailSource,
     clean_text,
     collect_list_detail,
+    clean_poster_url,
     html_to_text,
     mask_contacts,
+    og_poster,
+    poster_fields,
 )
 
 from .parser import ListRow, parse_list
 
 SOURCE_ID = "thinkgood_contest"
 BASE_URL = "https://www.thinkcontest.com/thinkgood/user/contest/"
+# D-069: 포스터는 목록 JSON의 poster_path·poster_name으로 사이트 표시 주소를 만든다. 상세 og:image도 같은 주소(채우기 스크립트가 씀)
+POSTER_ALLOW = re.compile(r"https://www\.thinkcontest\.com/thinkgood/common/display\.do\?filepath=contest_poster/[^\s]+")
 RECORDS_PER_PAGE = 10  # 서버가 정하는 값(요청해도 10건)
 
 
@@ -51,7 +58,15 @@ def _text(item: dict, key: str) -> str:
     return clean_text((item.get(key) or "").replace("\ufeff", ""))
 
 
-def build(row: ListRow, _html: str) -> tuple[str, str, dict]:
+def poster_from_item(item: dict) -> str | None:
+    path, name = _text(item, "poster_path"), _text(item, "poster_name")
+    if not path or not name:
+        return None
+    url = f"https://www.thinkcontest.com/thinkgood/common/display.do?filepath={quote(path, safe='/')}&filename={quote(name)}&filegubun=poster"
+    return clean_poster_url(url, POSTER_ALLOW)
+
+
+def build(row: ListRow, html: str) -> tuple[str, str, dict]:
     it = row.item
     organizer = _text(it, "host_company")
     prize = " ".join(x for x in (_text(it, "award_type_nm"), _text(it, "prize_money")) if x) or None
@@ -74,6 +89,7 @@ def build(row: ListRow, _html: str) -> tuple[str, str, dict]:
         "prize": prize,
         "official_url": _text(it, "hompage_url") or None,
         "body_image_count": images,
+        **poster_fields(SOURCE_ID, poster_from_item(it) or og_poster(html, POSTER_ALLOW)),
         "category_hint": "contest",
         "category_hint_replaces": ["other"],
     }
