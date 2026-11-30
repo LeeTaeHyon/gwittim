@@ -84,10 +84,15 @@ def same_notice(a: dict, b: dict) -> bool:
 _LEAD = re.compile(r"^\s*\[([^\]]*)\]")
 
 
+# 마감임박·연장 같은 상태 표시는 지역·기수를 가르지 않는다(11/30: 같은 행사를 '[마감임박]'만 붙여 다시 올린 글이 원글과 따로 나옴)
+_STATUS_LEAD = re.compile(r"^(마감\s*임박|마감\s*연장|기간\s*연장|연장|긴급|급구|오늘\s*마감|재공고|d-?\d+|new|hot)!*$", re.I)
+
+
 def _lead(title: str) -> str:
-    """제목 맨 앞 [..] 머리말(없으면 빈 문자열). [서울]·[경상권]처럼 지역·기수를 가르는 데 쓴다."""
+    """제목 맨 앞 [..] 머리말(없으면 빈 문자열). [서울]·[경상권]처럼 지역·기수를 가르는 데 쓴다. 상태 표시는 빈 문자열."""
     m = _LEAD.match(title or "")
-    return m.group(1).strip() if m else ""
+    lead = m.group(1).strip() if m else ""
+    return "" if _STATUS_LEAD.match(lead) else lead
 
 
 def _key_order(key: str) -> tuple:
