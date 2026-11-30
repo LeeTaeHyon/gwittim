@@ -670,3 +670,55 @@ def test_sender_intro_is_not_major_condition(body):
 def test_major_student_condition_still_read():
     elig = RuleBasedAnalyzer().analyze(raw_notice("대상: 컴퓨터공학과 학생\n컴퓨터공학과 학생회에서 안내합니다."), MJC)["eligibility"]
     assert {c["field"]: c["value"] for c in elig["conditions"]}["major_id"] == "mjc.computer_engineering"
+
+
+# ---------- D-071: 범위가 정해지지 않은 학과 제한은 직접 확인 ----------
+
+PROFILE_CS2 = {"university_id": "mjc", "major_id": None, "grade": 2, "enrollment_status": "enrolled"}
+
+
+def _dept_elig(body: str) -> dict:
+    return RuleBasedAnalyzer().analyze(raw_notice(body), MJC)["eligibility"]
+
+
+def _major_id(name: str) -> str:
+    from backend.analysis.rules import _dictionary
+    return next(m["id"] for m in _dictionary("majors") if m["name_ko"] == name)
+
+
+@pytest.mark.parametrize("body", [
+    "응모 대상: 인공지능·소프트웨어·데이터·산업안전 관련 학과의 재학생 및 학생 동아리",  # '응모 대상:' 칸 (12/1 폰 확인)
+    "모집 대상: IT 계열 전공 재학생",
+    "지원 자격: 컴퓨터공학과 등 관련 학과 재학생",
+    "모집 대상: 재학생\n모집 대상: 반도체 관련 전공 학생",  # 재학 조건을 앞 줄에서 이미 만든 두 번째 대상 줄
+])
+def test_related_department_is_direct_check(body):
+    elig = _dept_elig(body)
+    assert not any(c["field"] == "major_id" for c in elig["conditions"])
+    assert any(("관련" in u["evidence"] or "계열" in u["evidence"]) for u in elig["unresolved_conditions"])
+    assert elig["extraction_complete"] is False
+    status, _ = evaluate(elig, {**PROFILE_CS2, "major_id": _major_id("컴퓨터공학과")})
+    assert status == "needs_check"
+
+
+@pytest.mark.parametrize("body", [
+    "모집 대상: 전 학과 재학생",
+    "모집 대상: 재학생(학과 상관없이 지원 가능)",
+    "모집 대상: 학부생 및 대학원생",
+    "모집 대상: 국내 4년제 대학 재학생(학부)",  # 12/1 기존 공고 비교에서 찾은 오탐
+])
+def test_open_department_or_undergraduate_is_not_department_limit(body):
+    elig = _dept_elig(body)
+    assert not any(("학과" in u["evidence"] or "학부" in u["evidence"]) and u["note"] is None
+                   for u in elig["unresolved_conditions"] if "대학원" not in u["evidence"])
+
+
+def test_department_name_with_hakbu_is_direct_check():
+    elig = _dept_elig("모집 대상: 반도체공학부 재학생")  # 사전에 없는 학부 이름
+    assert any("반도체공학부" in u["evidence"] for u in elig["unresolved_conditions"])
+
+
+def test_named_major_without_related_word_stays_condition():
+    elig = _dept_elig("모집 대상: 전자공학과 재학생")
+    assert [c["value"] for c in elig["conditions"] if c["field"] == "major_id"] == [_major_id("전자공학과")]
+
