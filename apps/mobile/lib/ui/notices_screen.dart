@@ -10,7 +10,7 @@ import 'common.dart';
 import 'components.dart';
 import 'external_search_screen.dart';
 import 'format.dart';
-import 'home_widgets.dart' show PosterFill, coverFaceOf, coverGlyph, schoolOf;
+import 'home_widgets.dart' show PosterFill;
 import 'icons.dart';
 import 'report_screen.dart';
 import 'skeleton.dart';
@@ -477,12 +477,14 @@ class _SearchRow extends StatelessWidget {
   }
 }
 
-/// 추천 공고 카드 (2026-11-01 단순화). 자세한 내용은 눌러서 리포트로 본다.
-/// - 첫 줄: 분류 · 마감(날짜와 D-day). 마감일이 없으면 '마감일 없음' 또는 원문 설명(선착순 등)
-/// - 오른쪽 칩은 하나: 7일 안 마감이면 D-day, 아니면 조건 상태(리포트와 같은 색)
-/// - 마지막 줄: 추천 이유만. 조건 상태는 칩에만 둔다(체크 표시를 이유 앞에 두면 관련도로 읽힌다)
-/// - 카카오톡 알림톡 공고는 말풍선 카드에 첫 줄 앞 말풍선 아이콘. 열어 보지 않아도 게시판 공고와 구분된다 (2026-11-03 팀장 요청)
-/// - 왼쪽 썸네일 56: 포스터가 있으면 포스터 윗부분, 없으면 학교 공지는 학교 로고, 나머지는 분류색 면 + 아이콘 (11/30 팀장, 홈 썸네일과 같은 규칙)
+/// 추천 공고 카드 (2026-11-01 단순화, 11/30 포스터 썸네일). 자세한 내용은 눌러서 리포트로 본다.
+/// - 첫 줄: 분류(13 `muted`). 카카오톡 알림톡 공고는 말풍선 카드에 첫 줄 앞 말풍선 아이콘 (2026-11-03 팀장 요청)
+/// - 제목 17/600
+/// - 마감·조건 한 줄: 마감('오늘 마감'·'D-3'·'12월 28일 마감'·'마감일 없음', 7일 안이면 `urgent`) · 조건 상태
+///   (충족 `onChip`, 확인 필요 `check`, 미충족 `urgent`. 리포트 체크리스트 배지와 같은 색 계열)
+/// - 마지막 줄: 추천 이유(`accent`)만
+/// - 포스터가 있으면 오른쪽에 80 썸네일(포스터 윗부분). 없거나 못 받으면 비우고 글이 폭 전체를 쓴다.
+///   분류 아이콘·학교 로고로 채우지 않는다. 썸네일은 알아보는 용도이고 전체는 리포트에서 본다 (11/30 팀장)
 class NoticeCard extends StatefulWidget {
   const NoticeCard({
     super.key,
@@ -499,7 +501,7 @@ class NoticeCard extends StatefulWidget {
   final DateTime today;
   final VoidCallback onTap;
 
-  /// 포스터 주소. 있으면 썸네일을 포스터 윗부분으로 채운다.
+  /// 포스터 주소. 있으면 오른쪽 썸네일을 포스터 윗부분으로 채운다.
   final String? poster;
 
   /// 카드가 화면에 만들어진 뒤 공고 상세(포스터)를 부탁한다.
@@ -510,6 +512,9 @@ class NoticeCard extends StatefulWidget {
 }
 
 class _NoticeCardState extends State<NoticeCard> {
+  /// 불러오지 못한 포스터 주소. 이 주소면 썸네일 자리를 없애고 글만 둔다.
+  String? _failed;
+
   @override
   void initState() {
     super.initState();
@@ -533,113 +538,111 @@ class _NoticeCardState extends State<NoticeCard> {
   @override
   Widget build(BuildContext context) {
     final entry = widget.entry;
-    final category = widget.category;
     final today = widget.today;
-    final onTap = widget.onTap;
     final n = entry.notice;
     final r = entry.recommendation;
     final c = context.gw;
     final left = daysLeft(n, today);
     final soon = left != null && left <= urgentDays;
     final status = r.eligibilityStatus;
-    // 리포트 체크리스트 배지와 같은 연한 칩: 충족 네이비, 확인 필요 주황, 미충족 빨강 (2026-11-01 팀장 요청)
-    final Widget? chip = soon
-        ? ddayPill(n, today)
-        : switch (status) {
-            'met' => const Pill('조건 충족'),
-            'not_met' => const Pill('조건 미충족', tone: PillTone.urgent),
-            _ => const Pill('확인 필요', tone: PillTone.check),
-          };
     final reason = r.reasonCodes.any(personalReasons.containsKey)
         ? r.reasonCodes.map(reasonText).firstWhere((t) => t.isNotEmpty, orElse: () => '')
         : '';
     final deadline = n.applicationDeadline;
-    final meta = TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.muted);
+    final String when;
+    if (deadline == null) {
+      when = n.deadlineNote ?? '마감일 없음';
+    } else if (left != null && left <= 14) {
+      // 2주 안은 남은 날, 시각이 있으면 붙인다(요일은 리포트에 있음)
+      final day = left == 0 ? '오늘' : 'D-$left';
+      when = deadline.hasTime ? '$day ${deadline.time} 마감' : (left == 0 ? '오늘 마감' : day);
+    } else {
+      when = '${deadline.day.month}월 ${deadline.day.day}일 마감';
+    }
+    final (statusText, statusColor) = switch (status) {
+      'met' => ('조건 충족', c.onChip),
+      'not_met' => ('조건 미충족', c.urgent),
+      _ => ('확인 필요', c.check),
+    };
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    if (n.isKakao)
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 5),
-                          child: GwIcon(GwGlyph.today, size: 16, color: c.muted, semanticLabel: '카카오톡 알림톡'),
-                        ),
-                      ),
-                    TextSpan(text: category),
-                    const TextSpan(text: ' · '),
-                    if (deadline != null) ...[
-                      TextSpan(
-                        // 한 줄에 들어가게 요일은 빼고(리포트에 있음), 시각은 남긴다
-                        text:
-                            '${deadline.day.month}월 ${deadline.day.day}일${deadline.hasTime ? ' ${deadline.time}' : ''} 마감',
-                        style: TextStyle(fontWeight: FontWeight.w600, color: soon ? c.urgent : c.body),
-                      ),
-                      if (left != null && !soon) TextSpan(text: ' · ${left == 0 ? '오늘' : 'D-$left'}'),
-                    ] else
-                      TextSpan(text: n.deadlineNote ?? '마감일 없음'),
-                  ],
+        Text.rich(
+          TextSpan(
+            children: [
+              if (n.isKakao)
+                WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 5),
+                    child: GwIcon(GwGlyph.today, size: 16, color: c.muted, semanticLabel: '카카오톡 알림톡'),
+                  ),
                 ),
-                style: meta,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 8),
-            ?chip,
-          ],
+              TextSpan(text: widget.category),
+            ],
+          ),
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.muted),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Text(
           keepTitle(n.title),
           style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: c.ink, height: 1.45),
         ),
-        if (reason.isNotEmpty || (soon && status != 'met')) ...[
-          const SizedBox(height: 6),
-          Text.rich(
-            TextSpan(
-              children: [
-                if (reason.isNotEmpty)
-                  TextSpan(
-                    text: reason,
-                    style: TextStyle(fontWeight: FontWeight.w500, color: c.accent),
-                  ),
-                // 칩 자리를 D-day가 차지하면 조건 상태는 여기에 둔다.
-                if (soon && status != 'met')
-                  TextSpan(
-                    text: '${reason.isEmpty ? '' : ' · '}${status == 'not_met' ? '조건 미충족' : '조건 확인 필요'}',
-                    style: TextStyle(color: c.muted),
-                  ),
-              ],
-            ),
-            style: const TextStyle(fontSize: 14),
+        const SizedBox(height: 6),
+        Text.rich(
+          TextSpan(
+            children: [
+              TextSpan(
+                text: when,
+                style: TextStyle(color: soon ? c.urgent : c.body),
+              ),
+              const TextSpan(text: ' · '),
+              TextSpan(
+                text: statusText,
+                style: TextStyle(color: statusColor),
+              ),
+            ],
+          ),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.muted),
+        ),
+        if (reason.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+            reason,
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.accent),
           ),
         ],
       ],
     );
-    final thumb = Container(
-      width: 56,
-      height: 56,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(color: coverFaceOf(c, n), borderRadius: BorderRadius.circular(14)),
-      alignment: Alignment.center,
-      child: widget.poster != null
-          ? SizedBox.expand(child: PosterFill(url: widget.poster!, width: 56))
-          : coverGlyph(n, size: schoolOf(n) == null ? 28 : 32, color: GwColors.onCover),
-    );
+    final poster = widget.poster;
+    final showThumb = poster != null && poster != _failed;
     return GwCard(
-      onTap: onTap,
+      onTap: widget.onTap,
       bubble: n.isKakao,
-      padding: const EdgeInsets.fromLTRB(14, 16, 16, 16),
+      padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [thumb, const SizedBox(width: 12), Expanded(child: body)],
+        children: [
+          Expanded(child: body),
+          if (showThumb) ...[
+            const SizedBox(width: 12),
+            Container(
+              width: 80,
+              height: 80,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(12)),
+              child: PosterFill(
+                url: poster,
+                width: 80,
+                onError: () {
+                  if (mounted) setState(() => _failed = poster);
+                },
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

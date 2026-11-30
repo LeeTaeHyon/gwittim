@@ -75,9 +75,12 @@ Widget coverGlyph(NoticeSummary n, {required double size, required Color color, 
 /// 포스터 윗부분으로 채우는 층 (§6.1). 이미지가 오면 200ms 흐려지며 나타나고(애니메이션 줄이기면 바로),
 /// 못 받으면 아무것도 그리지 않아 아래 색 면이 그대로 보인다. 화면 읽기에서는 뺀다.
 class PosterFill extends StatelessWidget {
-  const PosterFill({super.key, required this.url, required this.width});
+  const PosterFill({super.key, required this.url, required this.width, this.onError});
 
   final String url;
+
+  /// 이미지를 못 받았을 때(다음 프레임에 한 번). 공고 탭은 썸네일 자리를 없앤다.
+  final VoidCallback? onError;
 
   /// 보이는 폭(논리 픽셀). 기기 픽셀 비율을 곱해 디코드 크기를 줄인다(1~2MB 원본 PNG 대비).
   final double width;
@@ -100,7 +103,11 @@ class PosterFill extends StatelessWidget {
                 curve: Curves.easeOut,
                 child: child,
               ),
-        errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+        errorBuilder: (context, error, stack) {
+          final report = onError;
+          if (report != null) WidgetsBinding.instance.addPostFrameCallback((_) => report());
+          return const SizedBox.shrink();
+        },
       ),
     );
   }

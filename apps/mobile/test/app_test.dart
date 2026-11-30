@@ -8,6 +8,7 @@ import 'package:gwittim/ui/briefing_screen.dart';
 import 'package:gwittim/ui/components.dart';
 import 'package:gwittim/ui/home_screen.dart';
 import 'package:gwittim/ui/icons.dart';
+import 'package:gwittim/ui/home_widgets.dart' show PosterFill;
 import 'package:gwittim/ui/notices_screen.dart';
 import 'package:gwittim/ui/report_screen.dart';
 import 'package:gwittim/ui/theme.dart';
@@ -945,6 +946,29 @@ void main() {
     await tester.tap(find.descendant(of: home, matching: find.text('다시 시도')));
     await tester.pumpAndSettle();
     expect(repo.calls, before + 1);
+  });
+
+  // 11/30 팀장: 포스터가 있으면 오른쪽 80 썸네일, 없거나 못 받으면 자리를 없애고 글이 폭 전체를 쓴다
+  testWidgets('공고 카드 포스터 썸네일은 오른쪽에만, 못 받으면 사라짐', (tester) async {
+    final e = entry('포스터 공고', deadline: '2026-10-30');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: gwittimTheme(),
+        home: Scaffold(
+          body: Column(
+            children: [
+              NoticeCard(entry: e, category: '공모전', today: today, onTap: () {}, poster: 'https://example.invalid/p.png'),
+            ],
+          ),
+        ),
+      ),
+    );
+    final thumb = find.byType(PosterFill);
+    expect(thumb, findsOneWidget);
+    expect(tester.getTopLeft(thumb).dx, greaterThan(tester.getTopRight(findText('포스터 공고')).dx));
+    expect(tester.getSize(find.ancestor(of: thumb, matching: find.byType(Container)).first), const Size(80, 80));
+    await tester.pumpAndSettle(); // 시험 환경의 네트워크 이미지는 실패한다
+    expect(thumb, findsNothing);
   });
 
   testWidgets('알림톡 공고 카드는 말풍선 모양과 말풍선 아이콘, 게시판 공고는 일반 카드', (tester) async {
