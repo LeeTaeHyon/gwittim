@@ -597,7 +597,7 @@ void main() {
       });
     }
 
-    testWidgets('공고 탭 카드는 분류 아이콘·상태 원 없이 글자 칩 그대로', (tester) async {
+    testWidgets('공고 탭 카드는 상태 원 없이 글자 칩, 왼쪽에 분류색 썸네일(포스터 없을 때 분류 아이콘, 11/30)', (tester) async {
       bigScreen(tester);
       await pumpApp(tester, MemoryBriefingStore(alwaysShown: true));
       await tester.pumpAndSettle();
@@ -607,7 +607,7 @@ void main() {
       final tabCards = find.descendant(of: find.byType(NoticesScreen), matching: find.byType(NoticeCard));
       expect(tabCards, findsWidgets);
       expect(find.descendant(of: tabCards, matching: find.byType(EligibilityDot)), findsNothing);
-      expect(find.descendant(of: tabCards, matching: find.byIcon(Icons.emoji_events_rounded)), findsNothing);
+      expect(find.descendant(of: tabCards, matching: find.byIcon(Icons.emoji_events_rounded)), findsWidgets);
       expect(find.descendant(of: tabCards, matching: find.byType(Pill)), findsWidgets);
     });
   });

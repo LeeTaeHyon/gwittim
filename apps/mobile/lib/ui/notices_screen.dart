@@ -10,6 +10,7 @@ import 'common.dart';
 import 'components.dart';
 import 'external_search_screen.dart';
 import 'format.dart';
+import 'home_widgets.dart' show PosterFill, coverFaceOf, coverGlyph, schoolOf;
 import 'icons.dart';
 import 'report_screen.dart';
 import 'skeleton.dart';
@@ -51,6 +52,25 @@ class NoticesScreenState extends State<NoticesScreen> {
   /// 칩 줄 자리에 검색 칸을 연 상태
   bool _typing = false;
 
+  /// 공고 상세에서 받은 포스터 주소('공고id:버전' → 주소). 카드가 화면에 만들어진 뒤 부탁한다(홈과 같은 방식).
+  final _posters = <String, String>{};
+  final _posterAsked = <String>{};
+
+  static String _posterKey(NoticeSummary n) => '${n.noticeId}:${n.noticeVersion}';
+
+  Future<void> _needPoster(NoticeSummary n) async {
+    final key = _posterKey(n);
+    if (!_posterAsked.add(key)) return;
+    try {
+      final notice = await widget.repository.getNotice(n.noticeId).timeout(const Duration(seconds: 5));
+      final url = notice?.posterUrl;
+      if (!mounted || url == null || notice!.summary.noticeVersion != n.noticeVersion) return;
+      setState(() => _posters[key] = url);
+    } catch (_) {
+      // 못 받으면 색 면 그대로. 당겨서 새로 고치면 다시 부탁한다
+    }
+  }
+
   DateTime get _today => widget.today ?? DateTime.now();
   bool get _filtering => _query.trim().isNotEmpty || _category != null;
 
@@ -71,6 +91,7 @@ class NoticesScreenState extends State<NoticesScreen> {
   /// 당겨서 새로 고침: 탭끼리 나눠 쓰는 응답도 버리고 서버에서 다시 받는다.
   Future<void> refresh() {
     forgetCached(widget.repository);
+    _posterAsked.clear();
     return reload();
   }
 
@@ -272,6 +293,8 @@ class NoticesScreenState extends State<NoticesScreen> {
                     category: _categories[e.notice.category] ?? e.notice.category,
                     today: _today,
                     onTap: () => _open(e),
+                    poster: _posters[_posterKey(e.notice)],
+                    onNeedPoster: () => _needPoster(e.notice),
                   );
                 },
               ),
@@ -459,13 +482,16 @@ class _SearchRow extends StatelessWidget {
 /// - 오른쪽 칩은 하나: 7일 안 마감이면 D-day, 아니면 조건 상태(리포트와 같은 색)
 /// - 마지막 줄: 추천 이유만. 조건 상태는 칩에만 둔다(체크 표시를 이유 앞에 두면 관련도로 읽힌다)
 /// - 카카오톡 알림톡 공고는 말풍선 카드에 첫 줄 앞 말풍선 아이콘. 열어 보지 않아도 게시판 공고와 구분된다 (2026-11-03 팀장 요청)
-class NoticeCard extends StatelessWidget {
+/// - 왼쪽 썸네일 56: 포스터가 있으면 포스터 윗부분, 없으면 학교 공지는 학교 로고, 나머지는 분류색 면 + 아이콘 (11/30 팀장, 홈 썸네일과 같은 규칙)
+class NoticeCard extends StatefulWidget {
   const NoticeCard({
     super.key,
     required this.entry,
     required this.category,
     required this.today,
     required this.onTap,
+    this.poster,
+    this.onNeedPoster,
   });
 
   final RecommendationEntry entry;
@@ -473,8 +499,43 @@ class NoticeCard extends StatelessWidget {
   final DateTime today;
   final VoidCallback onTap;
 
+  /// 포스터 주소. 있으면 썸네일을 포스터 윗부분으로 채운다.
+  final String? poster;
+
+  /// 카드가 화면에 만들어진 뒤 공고 상세(포스터)를 부탁한다.
+  final VoidCallback? onNeedPoster;
+
+  @override
+  State<NoticeCard> createState() => _NoticeCardState();
+}
+
+class _NoticeCardState extends State<NoticeCard> {
+  @override
+  void initState() {
+    super.initState();
+    _request();
+  }
+
+  @override
+  void didUpdateWidget(NoticeCard old) {
+    super.didUpdateWidget(old);
+    if (widget.poster == null && old.entry.notice.noticeId != widget.entry.notice.noticeId) _request();
+  }
+
+  void _request() {
+    final ask = widget.onNeedPoster;
+    if (ask == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && widget.poster == null) ask();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    final entry = widget.entry;
+    final category = widget.category;
+    final today = widget.today;
+    final onTap = widget.onTap;
     final n = entry.notice;
     final r = entry.recommendation;
     final c = context.gw;
@@ -562,11 +623,24 @@ class NoticeCard extends StatelessWidget {
         ],
       ],
     );
+    final thumb = Container(
+      width: 56,
+      height: 56,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: coverFaceOf(c, n), borderRadius: BorderRadius.circular(14)),
+      alignment: Alignment.center,
+      child: widget.poster != null
+          ? SizedBox.expand(child: PosterFill(url: widget.poster!, width: 56))
+          : coverGlyph(n, size: schoolOf(n) == null ? 28 : 32, color: GwColors.onCover),
+    );
     return GwCard(
       onTap: onTap,
       bubble: n.isKakao,
-      padding: const EdgeInsets.all(18),
-      child: body,
+      padding: const EdgeInsets.fromLTRB(14, 16, 16, 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [thumb, const SizedBox(width: 12), Expanded(child: body)],
+      ),
     );
   }
 }

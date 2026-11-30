@@ -817,6 +817,14 @@ class CaseSteps extends StatelessWidget {
 
   final int current;
 
+  /// 단계마다 다른 색 (11/30 팀장: 한 색이면 단계가 구분되지 않음). 저장 남색, 준비 중 주황(확인 필요와 같은 값),
+  /// 신청함 초록(장학 분류색 값을 빌려 씀). 지나온 단계도 제 색을 유지해 어디까지 왔는지 보인다.
+  static Color colorOf(GwColors c, int step) => switch (step) {
+    0 => c.point,
+    1 => c.check,
+    _ => c.category('scholarship'),
+  };
+
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
@@ -834,7 +842,7 @@ class CaseSteps extends StatelessWidget {
                   Container(
                     height: 4,
                     decoration: BoxDecoration(
-                      color: i <= current ? c.point : c.chip,
+                      color: i <= current ? colorOf(c, i) : c.chip,
                       borderRadius: BorderRadius.circular(2),
                     ),
                   ),
@@ -844,7 +852,7 @@ class CaseSteps extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: i == current ? FontWeight.w700 : FontWeight.w500,
-                      color: i == current ? c.ink : c.muted,
+                      color: i == current ? colorOf(c, i) : c.muted,
                     ),
                   ),
                 ],
