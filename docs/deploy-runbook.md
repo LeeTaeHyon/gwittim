@@ -96,6 +96,7 @@ gcloud run services update-traffic gwittim-api --project=gwittim-dev --region=as
 - `backend/sources.py`에서 그 출처의 `poster=True`를 `False`로 바꾸고 배포·배치 반영(새로 수집되는 공고부터 포스터 주소를 넣지 않음)
 - 이미 게시된 공고의 포스터는 `uv run python -m backend.collectors.common.backfill_posters --in data/local/notices.json --clear-disabled --firestore-project <프로젝트>`(요청 없이 꺼진 출처의 `poster_url`만 지움, 팀장 지시 뒤). 로컬 사본만 고치려면 `--out <새 파일>`
 - 기존 공고에 포스터를 채울 때도 같은 명령(`--clear-disabled` 없이, 시험은 `--out <새 파일> --limit 2`). 꺼진 출처는 건너뜀
+- **정기 배치 자료와 함께 맞춰야 한다**(11/30: Firestore만 고쳤더니 18시 배치가 다시 게시하면서 포스터를 지움). 배치가 돌지 않는 시간에 배치 폴더에서 `uv run python -m backend.collectors.common.backfill_posters --in <data/local>/notices.json --in-place --store-dir <data/local>/pipeline --state-path <data/local>/external_site_stops.json --firestore-project gwittim-dev`(원문 기록 `source_fields.poster_url`·notices.json·게시본을 같이 고침, notices.json은 `.bak`으로 먼저 복사)
 
 ## 8. 비용 확인
 
