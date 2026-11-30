@@ -177,6 +177,9 @@ class Notice {
     this.relatedNotices = const [],
     this.bodyPreview = false,
     this.posterUrl,
+    this.interestTags = const [],
+    this.relatedRoles = const [],
+    this.relatedMajors = const [],
   });
 
   final NoticeSummary summary;
@@ -201,6 +204,11 @@ class Notice {
   final bool bodyPreview;
   final String? posterUrl;
 
+  /// 공고에 붙은 관심 분야·직무·전공 코드 (notice.schema.json). 홈 커버 카드의 추천 이유에 쓴다. 없으면 빈 목록.
+  final List<String> interestTags;
+  final List<String> relatedRoles;
+  final List<String> relatedMajors;
+
   factory Notice.fromJson(Map<String, dynamic> m) => Notice(
     summary: NoticeSummary.fromJson(m),
     description: m['summary'] as String?,
@@ -216,7 +224,12 @@ class Notice {
     ],
     posterUrl: m['poster_url'] as String?,
     bodyPreview: m['body_preview'] as bool? ?? false,
+    interestTags: _codes(m['interest_tags']),
+    relatedRoles: _codes(m['related_roles']),
+    relatedMajors: _codes(m['related_majors']),
   );
+
+  static List<String> _codes(Object? v) => [for (final c in (v as List?) ?? const []) '$c'];
 }
 
 /// 조건별 비교 결과 (recommendation_item.condition_result). 서버가 판정한 값을 표시만 한다.

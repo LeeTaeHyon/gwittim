@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
+import 'package:gwittim/ui/components.dart';
 import 'package:gwittim/ui/notices_screen.dart';
 import 'package:gwittim/ui/theme.dart';
 
@@ -132,10 +133,13 @@ void main() {
     expect(chip('전체').hitTestable(), findsOneWidget);
   });
 
-  testWidgets('카드 첫 줄에 분류와 마감, 조건 상태는 오른쪽 칩에만 (체크 없음)', (tester) async {
+  // 11/30 팀장: 오른쪽은 포스터 썸네일 자리라 칩을 없애고 마감·조건 상태를 제목 아래 한 줄로
+  testWidgets('카드 첫 줄은 분류, 제목 아래 마감 · 조건 상태 한 줄, 칩 없음 (체크 없음)', (tester) async {
     await pumpNotices(tester, LongRepository(1));
-    expect(findTextContaining('공모전·경진대회 · '), findsWidgets);
-    expect(findTextContaining('마감'), findsWidgets);
+    expect(findText('공모전·경진대회'), findsWidgets);
+    final line = RegExp(r'(마감|D-\d+) · (조건 충족|확인 필요|조건 미충족)');
+    expect(find.byWidgetPredicate((w) => w is RichText && line.hasMatch(w.text.toPlainText())), findsWidgets);
+    expect(find.descendant(of: find.byType(NoticeCard), matching: find.byType(Pill)), findsNothing);
     expect(find.byIcon(Icons.check_rounded), findsNothing);
     expect(findText('공고에 마감일 없음'), findsNothing);
   });

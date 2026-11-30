@@ -8,6 +8,7 @@ import 'package:gwittim/ui/briefing_screen.dart';
 import 'package:gwittim/ui/components.dart';
 import 'package:gwittim/ui/home_screen.dart';
 import 'package:gwittim/ui/icons.dart';
+import 'package:gwittim/ui/home_widgets.dart' show PosterFill;
 import 'package:gwittim/ui/notices_screen.dart';
 import 'package:gwittim/ui/report_screen.dart';
 import 'package:gwittim/ui/theme.dart';
@@ -554,12 +555,12 @@ void main() {
     expect(find.descendant(of: find.byType(HomeScreen), matching: find.byType(NoticeCard)), findsNothing);
     expect(find.textContaining('합격 가능성'), findsNothing); // 홈 끝 문구는 뺐다 (브리핑·리포트에만)
     expect(findText(projectTitle), findsOneWidget); // 같은 공고는 홈에서 한 번만
-    expect(findText('D-13 · 17:00 마감 · 행사'), findsOneWidget); // 남은 날·시각이 앞
-    expect(find.text('관심·직무·전공'), findsOneWidget); // 이유는 줄여 제목 위 칩으로
-    expect(find.text('새 공고'), findsOneWidget); // 마감 줄에 이미 나온 새 공고는 표시만, 새 공고 구역은 없다
+    expect(findText('D-13'), findsOneWidget); // 커버 카드 마감 알약
+    expect(find.text('관심 분야 소프트웨어 개발'), findsOneWidget); // 상세 조회로 바뀐 추천 이유(처음 문구는 관심·직무·전공)
+    expect(find.text('새 맞춤 공고'), findsNothing); // 가로 목록에 이미 나온 공고는 새 맞춤 공고 구역에 없다
     expect(find.text('마감이 먼 맞춤 공고'), findsNothing); // 관련 공고가 이 하나뿐이다
-    // 귀띔 말풍선은 달라진 것의 건수만 (D-050)
-    expect(findText('새 공고 1건'), findsOneWidget);
+    // 브리핑 한 줄: 오늘 마감 · 새 소식 숫자 (D-067)
+    expect(findText('오늘 마감 없음 · 새 소식 1건'), findsOneWidget);
     expect(find.text('브리핑 다시 보기'), findsNothing);
     expect(find.text('맞춤 공고 7건'), findsNothing); // 홈 숫자를 다시 세는 배지는 없앴다 (D-018)
     expect(find.textContaining('0건'), findsNothing); // 0건인 칸은 숨긴다
@@ -885,7 +886,7 @@ void main() {
     await tester.tap(find.text('확인'));
     await tester.pumpAndSettle();
     expect(find.text('다음 마감'), findsOneWidget);
-    expect(findText('새 공고 1건'), findsOneWidget); // 닫은 뒤에도 말풍선에서 다시 열 수 있다
+    expect(findText('오늘 마감 없음 · 새 소식 1건'), findsOneWidget); // 닫은 뒤에도 한 줄에서 다시 열 수 있다
 
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(
@@ -945,6 +946,49 @@ void main() {
     await tester.tap(find.descendant(of: home, matching: find.text('다시 시도')));
     await tester.pumpAndSettle();
     expect(repo.calls, before + 1);
+  });
+
+  // 11/30 팀장: 모든 카드에 같은 '관심 분야 연관 공고'가 반복되지 않게, 구체적인 이유가 있을 때만 이유 칸
+  testWidgets('공고 카드 추천 이유는 구체적인 것만, 없으면 이유 줄 없음', (tester) async {
+    final e = entry('이유 공고', deadline: '2026-10-30');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: gwittimTheme(),
+        home: Scaffold(
+          body: Column(
+            children: [
+              NoticeCard(entry: e, category: '공모전', today: today, onTap: () {}, reason: '관심 분야 AI·데이터'),
+              NoticeCard(entry: e, category: '공모전', today: today, onTap: () {}),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(findText('관심 분야 AI·데이터'), findsOneWidget);
+    expect(findTextContaining('연관 공고'), findsNothing);
+  });
+
+  // 11/30 팀장: 포스터가 있으면 오른쪽 80 썸네일, 없거나 못 받으면 자리를 없애고 글이 폭 전체를 쓴다
+  testWidgets('공고 카드 포스터 썸네일은 오른쪽에만, 못 받으면 사라짐', (tester) async {
+    final e = entry('포스터 공고', deadline: '2026-10-30');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: gwittimTheme(),
+        home: Scaffold(
+          body: Column(
+            children: [
+              NoticeCard(entry: e, category: '공모전', today: today, onTap: () {}, poster: 'https://example.invalid/p.png'),
+            ],
+          ),
+        ),
+      ),
+    );
+    final thumb = find.byType(PosterFill);
+    expect(thumb, findsOneWidget);
+    expect(tester.getTopLeft(thumb).dx, greaterThan(tester.getTopRight(findText('포스터 공고')).dx));
+    expect(tester.getSize(find.ancestor(of: thumb, matching: find.byType(Container)).first), const Size(80, 80));
+    await tester.pumpAndSettle(); // 시험 환경의 네트워크 이미지는 실패한다
+    expect(thumb, findsNothing);
   });
 
   testWidgets('알림톡 공고 카드는 말풍선 모양과 말풍선 아이콘, 게시판 공고는 일반 카드', (tester) async {

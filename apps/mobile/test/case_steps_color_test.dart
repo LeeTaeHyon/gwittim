@@ -1,0 +1,23 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:gwittim/ui/components.dart';
+import 'package:gwittim/ui/theme.dart';
+
+void main() {
+  // 11/30 팀장: 진행 막대가 한 색이면 단계가 구분되지 않음 → 저장 남색, 준비 중 주황, 신청함 초록
+  testWidgets('진행 막대는 단계마다 제 색이고 지금 단계 이름도 그 색', (tester) async {
+    await tester.pumpWidget(MaterialApp(theme: gwittimTheme(), home: const Scaffold(body: CaseSteps(current: 1))));
+    final c = GwColors.light;
+    Color barColor(int i) {
+      final bars = tester.widgetList<Container>(find.byWidgetPredicate((w) => w is Container && w.constraints?.maxHeight == 4));
+      return (bars.elementAt(i).decoration! as BoxDecoration).color!;
+    }
+
+    expect(barColor(0), c.point);
+    expect(barColor(1), c.check);
+    expect(barColor(2), c.chip); // 아직 안 온 단계
+    expect(tester.widget<Text>(find.text('준비 중')).style!.color, c.check);
+    expect(tester.widget<Text>(find.text('저장')).style!.color, c.muted);
+    expect(CaseSteps.colorOf(c, 2), c.category('scholarship'));
+  });
+}

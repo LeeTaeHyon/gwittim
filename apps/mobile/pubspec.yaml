@@ -70,6 +70,7 @@ flutter:
     - assets/dictionaries/
     - assets/stats/
     - assets/classifier/
+    - assets/school/
     - assets/fonts/Pretendard-LICENSE.txt
 
   # Pretendard (SIL OFL 1.1, assets/fonts/Pretendard-LICENSE.txt) — D-009

@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../data/application_case.dart';
 import '../data/models.dart';
+import 'case_view.dart';
 import 'format.dart';
 import 'icons.dart';
 import 'logo.dart';
@@ -371,16 +373,25 @@ class AnswerChipWrap extends StatelessWidget {
 }
 
 class SectionTitle extends StatelessWidget {
-  const SectionTitle(this.text, {super.key, this.trailing});
+  const SectionTitle(this.text, {super.key, this.trailing, this.count});
 
   final String text;
   final Widget? trailing;
 
+  /// 제목 옆 건수(남색 굵은 숫자, 11/30 팀장: '이번 주 맞춤 기회 11'). 바로 아래 목록의 공고 수와 같아야 한다.
+  final int? count;
+
   @override
   Widget build(BuildContext context) {
-    final title = Text(
-      text,
-      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: context.gw.ink, letterSpacing: -0.5),
+    final c = context.gw;
+    final title = Text.rich(
+      TextSpan(
+        text: text,
+        children: [
+          if (count case final n?) TextSpan(text: ' $n', style: TextStyle(color: c.onChip)),
+        ],
+      ),
+      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: c.ink, letterSpacing: -0.5),
     );
     if (trailing == null) return Row(children: [Expanded(child: title)]);
     // 큰 글꼴에서 제목과 오른쪽 글이 한 줄에 안 들어가면 오른쪽 글을 아랫줄로 보낸다.
@@ -800,6 +811,64 @@ class _GwTopBarState extends State<GwTopBar> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 진행 단계: 저장 → 준비 중 → 신청함
+const caseSteps = [CaseState.saved, CaseState.preparing, CaseState.applied];
+
+/// 지금 단계까지 막대를 채우고 지금 단계 이름만 진하게. 이름은 모든 화면의 상태 이름과 같다.
+/// 리포트 '내 지원' 카드와 홈 '지금 할 일' 카드가 함께 쓴다 (home-v2-spec §5.2).
+class CaseSteps extends StatelessWidget {
+  const CaseSteps({super.key, required this.current});
+
+  final int current;
+
+  /// 단계마다 다른 색 (11/30 팀장: 한 색이면 단계가 구분되지 않음). 저장 남색, 준비 중 주황(확인 필요와 같은 값),
+  /// 신청함 초록(장학 분류색 값을 빌려 씀). 지나온 단계도 제 색을 유지해 어디까지 왔는지 보인다.
+  static Color colorOf(GwColors c, int step) => switch (step) {
+    0 => c.point,
+    1 => c.check,
+    _ => c.category('scholarship'),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return Semantics(
+      label: '진행 ${current + 1}/${caseSteps.length}단계, ${stateLabels[caseSteps[current]]}',
+      excludeSemantics: true,
+      child: Row(
+        children: [
+          for (final (i, s) in caseSteps.indexed) ...[
+            if (i > 0) const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: i <= current ? colorOf(c, i) : c.chip,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    stateLabels[s]!,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: i == current ? FontWeight.w700 : FontWeight.w500,
+                      color: i == current ? colorOf(c, i) : c.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }
