@@ -4,20 +4,27 @@ import 'briefing_data.dart';
 import 'case_view.dart';
 import 'format.dart';
 
-// 홈 한 목록 (D-050): 이번 주 마감 → 새 공고 → 마감이 먼 맞춤 공고. 같은 공고는 홈 줄에 한 번만 나온다.
-// 화면과 떼어 둔 계산이다. 점수는 쓰지 않고 서버가 준 추천 순서만 쓴다.
+// 홈 구성 (D-067): 지금 할 일 → 이번 주 맞춤 기회(커버 카드) → 새 맞춤 공고 → 마감이 먼 맞춤 공고.
+// 같은 공고는 홈에 한 번만 나온다(위 구역이 먼저 가져간다). 화면과 떼어 둔 계산이다.
+// 점수는 쓰지 않고 서버가 준 추천 순서만 쓴다.
 
-/// 이번 주 마감 줄 수 (맞춤 추천)
-const homeWeekRows = 5;
+// ── 조정할 수 있는 값 (home-v2-spec §9) ──
 
-/// 최신 모드(프로필에 관심 분야·직무·전공이 없음)의 마감 줄 수
-const homeLatestRows = 3;
+/// 가로 목록(이번 주 맞춤 기회) 최대 장 수
+const homeWeekMax = 10;
 
-/// 새 공고 줄 수
+/// 새 맞춤 공고 줄 수
 const homeFreshRows = 3;
 
 /// 마감이 먼 맞춤 공고 줄 수
 const homeLaterRows = 3;
+
+/// '그 외 챙기는 공고' 펼침 최대 줄 수
+const homeCaseMoreMax = 5;
+
+/// 커버 카드의 커버 높이·카드 폭
+const homeCoverHeight = 118.0;
+const homeCoverWidth = 236.0; // 11/30: 1.5장 보이게(214 → 236)
 
 /// 7일 안 마감이 없을 때 '다음 마감'을 찾는 범위(일)
 const homeNextDays = 14;
@@ -56,106 +63,83 @@ class HomeRow {
 
   String get id => notice.noticeId;
 
-  /// 저장한 뒤 마감이 바뀐 공고(리포트에서 이미 본 변경은 빼다)
+  /// 저장한 뒤 마감이 바뀐 공고(리포트에서 이미 본 변경은 뺀다)
   bool get deadlineChanged => (saved?.deadlineChanged ?? false) && !changeSeen;
 }
 
-/// 홈 귀띔 말풍선의 건수 (§4.4). 셋 다 0이면 말풍선을 만들지 않는다.
+/// 홈 브리핑 한 줄의 숫자 (§4.1)
 class HomeNudge {
-  const HomeNudge({this.dueToday = 0, this.startToday = 0, this.changed = 0, this.fresh = 0, this.caseIds = const {}});
+  const HomeNudge({this.dueToday = 0, this.startToday = 0, this.changed = 0, this.fresh = 0});
 
-  /// 오늘 마감: 저장한 공고와 마감 후보(관련 공고) 중 오늘 마감. 졸업생 진로 추천은 세지 않는다.
-  /// 끝난 지원 건과, 오늘 앞선 실행에서 이미 강조한 지원 건은 세지 않는다(D-052).
+  /// 오늘 마감(전체 현황): 홈 '지금 할 일'·'이번 주 맞춤 기회'에 들어가는 공고 중 오늘 마감인 것.
+  /// 졸업생 진로 추천도 이번 주 구역에 나오면 센다. 앱을 다시 열어도 줄지 않는다.
   final int dueToday;
 
   /// 신청 시작: 저장한 공고(지원 건) 중 저장·준비 중이고 신청 시작일이 오늘인 것 (팀장 결정 2026-11-23)
   final int startToday;
 
-  /// 건수에 들어간 지원 건. 홈이 그린 뒤 오늘 강조한 것으로 기록한다(하루 1번).
-  final Set<String> caseIds;
-
-  /// 저장한 뒤 마감이 바뀐 모집 중 공고 (브리핑 '마감 변경'과 같은 규칙)
+  /// 저장한 뒤 마감이 바뀐 모집 중 공고 (브리핑 '마감 변경'과 같은 규칙, 리포트에서 본 것은 뺌)
   final int changed;
 
   /// 최근 3일 안에 게시된 관련 공고 전체 (브리핑 '새 공고'와 같은 규칙)
   final int fresh;
+
+  /// 새 소식(새로 안내할 것): 마감 변경 + 신청 시작 + 새 맞춤 공고
+  int get news => changed + startToday + fresh;
 }
 
 class HomeSections {
   const HomeSections({
     required this.personalized,
-    this.deadlines = const [],
+    this.now = const [],
     this.week = const [],
+    this.next,
     this.fresh = const [],
     this.later = const [],
-    this.changed = const [],
-    this.nudge,
+    this.nudge = const HomeNudge(),
   });
 
   /// 맞춤 추천인지. 아니면 최신 모드다.
   final bool personalized;
 
-  /// 마감 구역에 보이는 줄. 7일 안 후보 앞의 몇 건이고, 7일 안이 없으면 '다음 마감' 1건, 그것도 없으면 비어 있다.
-  final List<HomeRow> deadlines;
+  /// 지금 할 일 후보 전체(저장·준비 중인 지원 건, §5.1 순서). 첫 번째가 카드에 오르고 나머지는 '그 외'.
+  final List<HomeRow> now;
 
-  /// 7일 안 후보 전체 (공고 ID로 중복을 뺀 마감순). 접힌 마감 카드에 안 나온 것과 아래 구역에 나온 것도 들어 있다.
+  /// 이번 주 맞춤 기회 후보 전체(7일 안, 마감 가까운 순). 보이는 것은 [weekShown].
   final List<HomeRow> week;
 
-  /// 7일 안 후보 전체 수
-  int get weekTotal => week.length;
+  /// 7일 안이 없을 때 8~14일 안 가장 가까운 1건
+  final HomeRow? next;
 
-  /// 마감 카드를 펼치면 더 보이는 7일 안 후보 수 ('N건 더 보기'). 0이면 펼침 줄이 없다.
-  int get moreCount => isNext ? 0 : week.length - deadlines.length;
-
-  /// 새 공고 구역 줄
+  /// 새 맞춤 공고 구역 줄
   final List<HomeRow> fresh;
 
   /// 마감이 먼 맞춤 공고 구역 줄
   final List<HomeRow> later;
 
-  /// 홈 맨 아래 마감 변경 카드: 마감이 바뀐 저장 공고 중 홈 줄 어디에도 나오지 않은 것 (§5.5)
-  final List<SavedEntry> changed;
+  /// 브리핑 한 줄의 숫자
+  final HomeNudge nudge;
 
-  /// 귀띔 말풍선. 달라진 것이 없으면 null
-  final HomeNudge? nudge;
+  /// 가로 목록에 보이는 커버 카드
+  List<HomeRow> get weekShown => week.take(homeWeekMax).toList();
 
-  /// 마감 구역이 7일 안이 아니라 '다음 마감' 1건인지
-  bool get isNext => weekTotal == 0 && deadlines.isNotEmpty;
+  /// 가로 목록 끝의 '공고 탭에서 더 보기' 카드가 있는지
+  bool get weekHasMore => week.length > homeWeekMax;
 
-  /// 마감 카드를 펼친 홈 (home-report-clarity-spec A2): 마감 카드에 7일 안 후보 전부.
-  /// 아래 구역에서는 마감 카드와 같은 공고 줄만 빼고, 같은 공고의 마감 변경 카드도 뺀다. 말풍선은 그대로.
-  HomeSections expanded() {
-    if (moreCount == 0) return this;
-    final ids = {for (final r in week) r.id};
-    return HomeSections(
-      personalized: personalized,
-      deadlines: week,
-      week: week,
-      fresh: [
-        for (final r in fresh)
-          if (!ids.contains(r.id)) r,
-      ],
-      later: [
-        for (final r in later)
-          if (!ids.contains(r.id)) r,
-      ],
-      changed: [
-        for (final s in changed)
-          if (!ids.contains(s.notice.noticeId)) s,
-      ],
-      nudge: nudge,
-    );
-  }
+  /// 지금 할 일 카드에 오르는 1건
+  HomeRow? get nowFirst => now.firstOrNull;
 
-  /// 홈 줄에 나온 공고 ID (순서대로)
+  /// 홈에 나온 공고 ID (지금 할 일 전체, 가로 목록, 다음 마감, 새 맞춤 공고, 마감이 먼 맞춤 공고)
   List<String> get rowIds => [
-    for (final r in [...deadlines, ...fresh, ...later]) r.id,
+    for (final r in [...now, ...weekShown, ?next, ...fresh, ...later]) r.id,
   ];
+
+  /// 이번 주·다음 마감이 모두 비어 문구 카드를 보이는지
+  bool get weekEmpty => week.isEmpty && next == null;
 }
 
 /// [picks]·[majorId]: 졸업생 진로 추천을 보일지 정하는 기기 기록과 프로필 학과 (D-021).
-/// [cases]: 지원 건 기록(D-052). 있으면 끝난 지원 건은 홈 줄에서 빼고, 저장한 공고 줄에 지원 건 문구를 붙인다.
-/// [emphasizedEarlier]: 오늘 앞선 실행에서 이미 강조한 지원 건(말풍선 건수에서 빼다).
+/// [cases]: 지원 건 기록(D-052). 저장한 공고 중 진행 중인 것(기록이 없으면 '저장')이 '지금 할 일'이 되고, 끝난 것은 홈에서 뺀다.
 HomeSections buildHomeSections(
   RecommendationList list,
   List<SavedEntry> saved,
@@ -163,18 +147,15 @@ HomeSections buildHomeSections(
   MajorPickState picks = const MajorPickState(),
   String? majorId,
   Map<String, ApplicationCase>? cases,
-  bool Function(String id)? emphasizedEarlier,
 }) {
+  final cs = cases ?? const <String, ApplicationCase>{};
   final ended = <String>{};
   final views = <String, CaseView>{};
-  if (cases != null) {
-    for (final s in saved) {
-      final id = s.notice.noticeId;
-      if (isEnded(stateOfSaved(s, cases[id], today))) ended.add(id);
-      views[id] = caseView(s.notice, cases[id], now: today);
-    }
+  for (final s in saved) {
+    final id = s.notice.noticeId;
+    if (isEnded(stateOfSaved(s, cs[id], today))) ended.add(id);
+    views[id] = caseView(s.notice, cs[id], now: today);
   }
-  bool early(String id) => cases?[id] != null && (emphasizedEarlier?.call(id) ?? false);
   final personalized = list.personalized;
   final rank = <String, int>{};
   for (final (i, e) in list.items.indexed) {
@@ -197,20 +178,44 @@ HomeSections buildHomeSections(
       majorPick: pickIds.contains(id),
       fresh: freshIds.contains(id),
       view: views[id],
-      changeSeen: s != null && cases != null && changeSeenFor(s, cases[id]),
+      changeSeen: s != null && changeSeenFor(s, cs[id]),
     );
   }
 
-  // 마감 후보: A 저장한 공고, B 관련 공고(최신 모드는 목록 전체), C 졸업생 진로 추천 중 [from]~[to]일 안 마감.
-  // 마감 가까운 순 → 같은 날이면 저장한 공고 먼저 → 추천 순서(추천 목록에 없는 저장 공고는 뒤).
+  // 1. 지금 할 일: 저장한 공고 중 지원 건 상태가 저장·준비 중인 것 (§5.1 순서)
+  final nowRows = <HomeRow>[];
+  {
+    final entries = [
+      for (final (i, s) in saved.indexed)
+        if (!ended.contains(s.notice.noticeId)) (i: i, s: s),
+    ];
+    int preparingFirst(SavedEntry s) =>
+        stateOfSaved(s, cs[s.notice.noticeId], today) == CaseState.preparing ? 0 : 1;
+    entries.sort((a, b) {
+      final da = _deadlineDays(a.s.notice, today);
+      final db = _deadlineDays(b.s.notice, today);
+      if (da != db) {
+        if (da == null) return 1; // 마감일 없는 것은 맨 뒤
+        if (db == null) return -1;
+        return da.compareTo(db);
+      }
+      final byTime = _timeKey(a.s.notice).compareTo(_timeKey(b.s.notice));
+      if (byTime != 0) return byTime;
+      final byState = preparingFirst(a.s).compareTo(preparingFirst(b.s));
+      if (byState != 0) return byState;
+      final bySaved = a.s.saved.savedAt.compareTo(b.s.saved.savedAt);
+      return bySaved != 0 ? bySaved : a.i.compareTo(b.i);
+    });
+    nowRows.addAll([for (final e in entries) row(e.s.notice)]);
+  }
+  final taken = {for (final r in nowRows) r.id};
+
+  // 2. 마감 후보: 관련 공고(최신 모드는 목록 전체), 졸업생 진로 추천 중 [from]~[to]일 안 마감.
+  // 마감 가까운 순 → 추천 순서. 1에 나온 공고와 끝난 지원 건은 뺀다.
   List<HomeRow> within(int from, int to) {
     final found = <String, NoticeSummary>{};
-    for (final n in [
-      for (final s in saved) s.notice,
-      for (final e in candidates) e.notice,
-      for (final e in pickEntries) e.notice,
-    ]) {
-      if (ended.contains(n.noticeId)) continue; // 끝난 지원 건은 추천 목록에 있어도 뺀다 (D-052)
+    for (final n in [for (final e in candidates) e.notice, for (final e in pickEntries) e.notice]) {
+      if (ended.contains(n.noticeId) || taken.contains(n.noticeId)) continue;
       final left = daysLeft(n, today);
       if (left != null && left >= from && left <= to) found.putIfAbsent(n.noticeId, () => n);
     }
@@ -219,18 +224,14 @@ HomeSections buildHomeSections(
     return [for (final n in found.values) row(n)]..sort((a, b) {
       final byDay = daysLeft(a.notice, today)!.compareTo(daysLeft(b.notice, today)!);
       if (byDay != 0) return byDay;
-      final bySaved = (a.saved == null ? 1 : 0).compareTo(b.saved == null ? 1 : 0);
-      if (bySaved != 0) return bySaved;
       final byRank = (rank[a.id] ?? noRank).compareTo(rank[b.id] ?? noRank);
       return byRank != 0 ? byRank : order[a.id]!.compareTo(order[b.id]!);
     });
   }
 
   final week = within(0, urgentDays);
-  final deadlines = week.isEmpty
-      ? within(urgentDays + 1, homeNextDays).take(1).toList()
-      : week.take(personalized ? homeWeekRows : homeLatestRows).toList();
-  final shown = {for (final r in deadlines) r.id};
+  final next = week.isEmpty ? within(urgentDays + 1, homeNextDays).firstOrNull : null;
+  final shown = {...taken, for (final r in week.take(homeWeekMax)) r.id, if (next != null) next.id};
 
   List<HomeRow> pick(bool Function(RecommendationEntry e) test, int count) {
     final out = <HomeRow>[];
@@ -249,51 +250,34 @@ HomeSections buildHomeSections(
       ? pick((e) => isRelated(e) && !weekIds.contains(e.notice.noticeId), homeLaterRows)
       : const <HomeRow>[];
 
+  // 브리핑 한 줄의 두 숫자 (§4.1)
+  final dueToday = [...nowRows, ...week].where((r) => daysLeft(r.notice, today) == 0).length;
+  final startToday = saved.where((s) => startsToday(s, cs[s.notice.noticeId], today)).length;
   final changed = [
     for (final s in changedSaved(saved))
-      if (cases == null || !changeSeenFor(s, cases[s.notice.noticeId])) s,
+      if (!changeSeenFor(s, cs[s.notice.noticeId])) s,
   ];
-  final dueIds = {
-    for (final s in saved)
-      if (daysLeft(s.notice, today) == 0) s.notice.noticeId,
-    // 최신 모드에서는 목록 전체가 후보라 저장한 공고만 센다.
-    if (personalized)
-      for (final e in candidates)
-        if (daysLeft(e.notice, today) == 0) e.notice.noticeId,
-  }..removeWhere((id) => ended.contains(id) || early(id));
-  final startIds = {
-    if (cases != null)
-      for (final s in saved)
-        if (startsToday(s, cases[s.notice.noticeId], today) && !early(s.notice.noticeId)) s.notice.noticeId,
-  };
-  final caseIds = {
-    for (final id in {...dueIds, ...startIds})
-      if (cases?[id] != null) id,
-  };
-  final nudge = dueIds.length + startIds.length + changed.length + freshIds.length == 0
-      ? null
-      : HomeNudge(
-          dueToday: dueIds.length,
-          startToday: startIds.length,
-          changed: changed.length,
-          fresh: freshIds.length,
-          caseIds: caseIds,
-        );
 
-  // 홈 줄(마감·새 공고·마감이 먼 맞춤 공고)에 나온 공고는 줄 메타에 변경 문구를 두고 카드는 그리지 않는다.
   return HomeSections(
     personalized: personalized,
-    deadlines: deadlines,
+    now: nowRows,
     week: week,
+    next: next,
     fresh: fresh,
     later: later,
-    changed: [
-      for (final s in changed)
-        if (!shown.contains(s.notice.noticeId)) s,
-    ],
-    nudge: nudge,
+    nudge: HomeNudge(dueToday: dueToday, startToday: startToday, changed: changed.length, fresh: freshIds.length),
   );
 }
+
+/// 마감일까지 남은 날(모집 상태와 상관없이 날짜만). 마감일이 없으면 null.
+int? _deadlineDays(NoticeSummary n, DateTime today) {
+  final d = n.applicationDeadline;
+  if (d == null) return null;
+  return d.day.difference(DateTime(today.year, today.month, today.day)).inDays;
+}
+
+/// 같은 날 안의 순서: 마감 시각이 이른 것 먼저, 시각 없는 것은 그날 맨 뒤.
+String _timeKey(NoticeSummary n) => n.applicationDeadline?.time ?? '99:99';
 
 /// 줄 메타의 추천 이유 (§5.6): 관련 이유가 하나면 '관심 분야'·'희망 직무'·'전공', 둘 이상이면 '관심·직무'처럼 줄여 잇는다.
 /// 관련 이유가 없으면(졸업생 진로 추천만, 저장만 한 공고, 최신 모드) 빈 문자열.
@@ -305,6 +289,38 @@ String homeReason(Recommendation? r, {required bool personalized}) {
   ];
   if (codes.length == 1) return personalReasons[codes.single]!;
   return codes.map((c) => _reasonShort[c]!).join('·');
+}
+
+/// 커버 카드 추천 이유 (§6.2): 서버가 준 reason_codes 중 관심 → 직무 → 전공 순 첫 번째로, 공고의 태그와 프로필이
+/// 실제로 겹친 것 한 조각만. 겹친 것이 없거나 사전에 이름이 없으면 건너뛰고, 모두 없으면 null(처음 문구를 그대로 둔다).
+/// [names]: 'interests'·'roles'·'majors' 사전(id → 이름).
+String? detailedReason(
+  Recommendation? r,
+  Notice notice,
+  UserProfile? profile,
+  Map<String, Map<String, String>> names,
+) {
+  if (r == null || profile == null) return null;
+  for (final code in _reasonOrder) {
+    if (!r.reasonCodes.contains(code)) continue;
+    switch (code) {
+      case 'interest_match':
+        final hit = notice.interestTags.where(profile.interestIds.contains).firstOrNull;
+        final name = hit == null ? null : names['interests']?[hit];
+        if (name != null) return '관심 분야 $name';
+      case 'role_match':
+        final hit = notice.relatedRoles.where(profile.targetRoleIds.contains).firstOrNull;
+        final name = hit == null ? null : names['roles']?[hit];
+        if (name != null) return '희망 직무 $name';
+      case 'major_match':
+        final id = profile.majorId;
+        if (id != null && notice.relatedMajors.contains(id)) {
+          final name = names['majors']?[id];
+          if (name != null) return '$name 전공';
+        }
+    }
+  }
+  return null;
 }
 
 const _reasonOrder = ['interest_match', 'role_match', 'major_match'];

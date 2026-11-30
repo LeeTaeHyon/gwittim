@@ -168,8 +168,19 @@ class GwColors extends ThemeExtension<GwColors> {
 
   Color category(String id) => categoryColors[id] ?? categoryColors['other']!;
 
+  /// 홈 커버·썸네일 면 위의 흰 아이콘·글자 (두 테마 모두 같은 흰색)
+  static const onCover = Color(0xFFFFFFFF);
+
+  /// 학교 공지 커버·썸네일 면: 학교 대표색 (home-v2-spec §6.1). 위 흰 심볼·글자는 [onCover].
+  static const mjcFace = Color(0xFF071D49);
+  static const sewuFace = Color(0xFF205A9C);
+
+  /// 홈 커버·썸네일 면: 분류색의 라이트 값을 두 테마 모두에 쓴다. 모르는 분류는 기타 색.
+  /// 흰 아이콘이 3:1 이상, 흰 12/600 분류 이름이 4.5:1 이상이어야 한다(theme_test).
+  static Color coverFace(String id) => light.category(id);
+
   static const light = GwColors(
-    bg: Color(0xFFF3F4F8),
+    bg: Color(0xFFECEFF3), // 11/30 팀장: 그림자 없이 흰 카드 경계가 살도록 한 단계 어둡게
     card: Color(0xFFFFFFFF),
     cardSoft: Color(0xFFF7F8FB),
     neutral: Color(0xFFF3F4F8),
@@ -213,12 +224,12 @@ class GwColors extends ThemeExtension<GwColors> {
     heroUrgent: Color(0xFFFFA8AE),
     categoryColors: {
       'contest': Color(0xFF7C4DDB),
-      'scholarship': Color(0xFF1E8E50),
+      'scholarship': Color(0xFF1A8247),
       'job': Color(0xFF2563D8),
-      'internship': Color(0xFF0E8A8A),
+      'internship': Color(0xFF0B7F7F),
       'education_program': Color(0xFF4B52C8),
       'extracurricular': Color(0xFF5B7F12),
-      'global': Color(0xFF0B7FB8),
+      'global': Color(0xFF0A76AB),
       'startup': Color(0xFFC2367A),
       'volunteer': Color(0xFFA0612E),
       'event': Color(0xFFA23BB5),

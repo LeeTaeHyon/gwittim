@@ -19,7 +19,7 @@ import 'skeleton.dart';
 import 'theme.dart';
 
 /// 수집 게시판 이름 (D-013). 서버 출처 설정(backend/sources.py)과 맞춘다.
-const _sourceNames = {
+const sourceNames = {
   'mjc_www_notice': '명지전문대 공지사항',
   'mjc_www_scholarship': '명지전문대 장학공지',
   'mjc_www_job': '명지전문대 채용공지',
@@ -602,7 +602,7 @@ class _ReportScreenState extends State<ReportScreen> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          _sourceNames[notice.sourceId] ?? '학교 공지',
+                          sourceNames[notice.sourceId] ?? '학교 공지',
                           style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub),
                         ),
                         if (n.published != null)
@@ -635,7 +635,7 @@ class _ReportScreenState extends State<ReportScreen> {
                   view: caseView(n, kase, now: today),
                   kase: kase,
                   onStart: () => _caseAction(cases.startPreparing),
-                  onApplied: () => _caseAction(cases.markApplied, done: '신청함으로 표시했습니다.'),
+                  onApplied: () => _caseAction(cases.markApplied, done: '신청 완료로 표시했습니다.'),
                   onSkip: () => _caseAction(cases.markSkipped, done: '이번엔 안 함으로 표시했습니다.'),
                   onUndo: () => _caseAction(cases.undo),
                   onOpen: _open,
@@ -946,7 +946,7 @@ class _CaseCard extends StatelessWidget {
       ],
       if (state == CaseState.preparing) ...[
         if (openUrl != null) primary(openUrl == kase.applyUrl ? '신청 사이트 열기' : '원문 열기', () => onOpen(openUrl)),
-        if (openUrl != null) SoftButton(label: '신청함', onPressed: onApplied, icon: null) else primary('신청함', onApplied),
+        if (openUrl != null) SoftButton(label: '신청 완료 표시', onPressed: onApplied, icon: null) else primary('신청 완료 표시', onApplied),
         plain('이번엔 안 함', onSkip),
       ],
       if (kase.state == CaseState.applied || kase.state == CaseState.skipped) plain('되돌리기', onUndo),
@@ -961,7 +961,7 @@ class _CaseCard extends StatelessWidget {
     final remaining = Text(keepAll(view.remaining), style: TextStyle(fontSize: 13, color: c.sub));
 
     // 끝난 건(신청함·안 함·마감 지남·모집 끝남·삭제됨): 한 줄로 낮게. 되돌릴 수 있으면 오른쪽에 되돌리기
-    final step = _steps.indexOf(kase.state);
+    final step = caseSteps.indexOf(kase.state);
     if (view.ended || step < 0) {
       return Container(
         margin: const EdgeInsets.fromLTRB(20, 14, 20, 0),
@@ -1000,7 +1000,7 @@ class _CaseCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          _CaseSteps(current: step),
+          CaseSteps(current: step),
           if (next != null) ...[
             const SizedBox(height: 14),
             Row(
@@ -1023,55 +1023,6 @@ class _CaseCard extends StatelessWidget {
           if (buttons.isNotEmpty) ...[
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: buttons),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-/// 진행 단계: 저장 → 준비 중 → 신청함
-const _steps = [CaseState.saved, CaseState.preparing, CaseState.applied];
-
-/// 지금 단계까지 막대를 채우고 지금 단계 이름만 진하게. 이름은 모든 화면의 상태 이름과 같다.
-class _CaseSteps extends StatelessWidget {
-  const _CaseSteps({required this.current});
-
-  final int current;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.gw;
-    return Semantics(
-      label: '진행 ${current + 1}/${_steps.length}단계, ${stateLabels[_steps[current]]}',
-      excludeSemantics: true,
-      child: Row(
-        children: [
-          for (final (i, s) in _steps.indexed) ...[
-            if (i > 0) const SizedBox(width: 6),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: i <= current ? c.point : c.chip,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    stateLabels[s]!,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: i == current ? FontWeight.w700 : FontWeight.w500,
-                      color: i == current ? c.ink : c.muted,
-                    ),
-                  ),
-                ],
-              ),
-            ),
           ],
         ],
       ),

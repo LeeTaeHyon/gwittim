@@ -105,6 +105,20 @@ void main() {
       });
     }
 
+    test('홈 커버·썸네일 면(분류색 라이트 값, 알림톡은 hero): 흰 아이콘 3:1 이상, 흰 12/600 분류 이름 4.5:1 이상, 두 테마 모두', () {
+      for (final c in [GwColors.light, GwColors.dark]) {
+        for (final id in GwColors.categoryIds) {
+          final face = GwColors.coverFace(id);
+          expect(contrast(GwColors.onCover, face), greaterThanOrEqualTo(4.5), reason: '$id 흰 글자');
+          expect(contrast(GwColors.onCover, face), greaterThanOrEqualTo(3), reason: '$id 흰 아이콘');
+        }
+        expect(contrast(GwColors.onCover, c.hero), greaterThanOrEqualTo(4.5), reason: '알림톡 hero 면');
+        for (final face in [GwColors.mjcFace, GwColors.sewuFace]) {
+          expect(contrast(GwColors.onCover, face), greaterThanOrEqualTo(4.5), reason: '학교색 면 위 흰 글자 $face');
+        }
+      }
+    });
+
     test('다크에서 라임은 면으로만: 글자색 토큰에 라임이 없다', () {
       const c = GwColors.dark;
       for (final text in [c.ink, c.body, c.sub, c.muted, c.accent, c.onChip, c.urgent, c.check, c.onCta, c.onPoint]) {
