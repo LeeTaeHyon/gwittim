@@ -35,6 +35,9 @@ class SavedScreen extends StatefulWidget {
   State<SavedScreen> createState() => SavedScreenState();
 }
 
+/// 저장 목록 아래 안내. 저장 목록 요약에는 출처가 없어 학교 공지·교외 공고 모두에 맞는 말을 쓴다.
+const savedRefreshNote = '마감일과 모집 상태는 공고 원문을 다시 확인할 때마다 최신으로 갱신됩니다.';
+
 /// 마감일 오름차순. 확정 마감이 없는 공고(선착순·미상)는 뒤로, 그 안에서는 저장 최신순.
 List<SavedEntry> sortByDeadline(List<SavedEntry> entries) {
   final list = [...entries];
@@ -196,7 +199,7 @@ class SavedScreenState extends State<SavedScreen> {
     }
   }
 
-  /// 학교 공지에서 삭제된 공고를 저장 목록에서 지운다 (delete_saved_notice).
+  /// 원문에서 삭제된 공고를 저장 목록에서 지운다 (delete_saved_notice).
   Future<void> _dismiss(SavedEntry e) async {
     final id = e.notice.noticeId;
     if (!_busy.add(id)) return;
@@ -249,6 +252,9 @@ class SavedScreenState extends State<SavedScreen> {
     if (mounted) reload();
   }
 
+  /// 머리줄 '카톡 공고 넘기기' 아이콘: 홈과 같은 바텀시트([캡처 고르기] [붙여넣기])
+  Future<void> _openShareSheet() => showShareEntrySheet(context, onPickImage: _pickImage, onPaste: _paste);
+
   Future<void> _openShared(SharedNoticeItem item) async {
     await Navigator.of(context).push(
       gwRoute(
@@ -297,6 +303,9 @@ class SavedScreenState extends State<SavedScreen> {
     final cases = {for (final k in store?.all ?? const <ApplicationCase>[]) k.noticeId: k};
     final changed = deadlineChangedEntries(entries, cases: cases);
     final count = entries.where((e) => !_unsaved.contains(e.notice.noticeId)).length;
+    final canShare = widget.share != null && sharedApiOf(widget.repository) != null;
+    final shared = canShare ? _shared : const <SharedNoticeItem>[];
+    // 순서(ux-feedback-1201-spec §D): 머리(넘기기 아이콘) → 마감 바뀐 공고 → 저장한 공고 → 카톡에서 넘긴 공고
     return RefreshIndicator(
       onRefresh: refresh,
       child: CustomScrollView(
@@ -306,21 +315,20 @@ class SavedScreenState extends State<SavedScreen> {
           SliverToBoxAdapter(
             child: ScreenHeader(
               '저장한 공고',
-              trailing: _shared.isEmpty
+              trailing: shared.isEmpty
                   ? (entries.isEmpty ? null : '$count건')
-                  : '저장 $count · 넘긴 공고 ${_shared.length}',
+                  : '저장 $count · 넘긴 공고 ${shared.length}',
+              // 카톡 공고 넘기기는 홈처럼 머리줄 아이콘 하나(보조 동작, 2026-11-29 홈 팀장 결정을 저장함에도)
+              action: canShare
+                  ? IconButton(
+                      key: const ValueKey('saved-share'),
+                      tooltip: '카톡 공고 넘기기',
+                      onPressed: _openShareSheet,
+                      icon: Icon(Icons.ios_share_rounded, size: 22, color: c.sub),
+                    )
+                  : null,
             ),
           ),
-          if (widget.share != null && sharedApiOf(widget.repository) != null)
-            SliverToBoxAdapter(
-              child: SharedNoticesSection(
-                items: _shared,
-                onPaste: _paste,
-                onPickImage: _pickImage,
-                onOpen: _openShared,
-                onDelete: _deleteShared,
-              ),
-            ),
           if (changed.isNotEmpty)
             SliverToBoxAdapter(
               child: Padding(
@@ -332,20 +340,42 @@ class SavedScreenState extends State<SavedScreen> {
                 ),
               ),
             ),
-          if (entries.isEmpty)
+          if (entries.isEmpty && shared.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
               child: MessageView(
-                title: '저장된 공고가 없습니다',
-                detail: '공고 리포트에서 북마크를 누르면 여기에 모입니다.',
+                title: _emptyTitle,
+                detail: _emptyDetail,
                 action: widget.onBrowse == null ? null : (label: '공고 둘러보기', onPressed: widget.onBrowse!),
               ),
             )
-          else
-            // 위 '카톡 공고 넘기기' 카드와 같은 흰 카드(11/30 팀장: 바닥까지 붙은 시트는 위아래 무게가 달라 보임)
+          else if (entries.isEmpty)
+            // 넘긴 공고만 있으면 빈 화면을 남은 높이로 펴지 않고, 저장 카드 자리에 같은 안내를 담은 흰 카드
             SliverToBoxAdapter(
               child: Container(
-                margin: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+                key: const ValueKey('saved-empty-card'),
+                margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+                decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(20)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(_emptyTitle, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.ink)),
+                    const SizedBox(height: 6),
+                    Text(keepAll(_emptyDetail), style: TextStyle(fontSize: 14, height: 1.5, color: c.sub)),
+                    if (widget.onBrowse != null) ...[
+                      const SizedBox(height: 14),
+                      SoftButton(label: '공고 둘러보기', onPressed: widget.onBrowse!),
+                    ],
+                  ],
+                ),
+              ),
+            )
+          else
+            // 위 '카톡에서 넘긴 공고' 묶음과 같은 흰 카드(11/30 팀장: 바닥까지 붙은 시트는 위아래 무게가 달라 보임)
+            SliverToBoxAdapter(
+              child: Container(
+                margin: EdgeInsets.fromLTRB(12, 12, 12, shared.isEmpty ? 32 : 0),
                 padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
                 decoration: BoxDecoration(
                   color: c.card,
@@ -386,15 +416,26 @@ class SavedScreenState extends State<SavedScreen> {
                         ),
                     ],
                     const SizedBox(height: 20),
-                    Text(keepAll('마감일과 모집 상태는 학교 공지를 다시 확인할 때마다 최신으로 갱신됩니다.'), style: captionStyle(context)),
+                    // 저장 목록 요약에는 출처가 없어 학교·교외를 가르지 않고 둘 다 맞는 말로 (ux-feedback-1201-spec §D)
+                    Text(keepAll(savedRefreshNote), style: captionStyle(context)),
                   ],
                 ),
+              ),
+            ),
+          if (shared.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 32),
+                child: SharedNoticesSection(items: shared, onOpen: _openShared, onDelete: _deleteShared),
               ),
             ),
         ],
       ),
     );
   }
+
+  static const _emptyTitle = '저장된 공고가 없습니다';
+  static const _emptyDetail = '공고 리포트에서 북마크를 누르면 여기에 모입니다.';
 
   String _changeDetail(List<SavedEntry> changed) {
     final first = changed.first;
@@ -478,7 +519,7 @@ class _SavedRow extends StatelessWidget {
                   const SizedBox(height: 4),
                   if (removed)
                     Text(
-                      '학교 공지에서 삭제됨',
+                      stateLabels[CaseState.removed]!, // 지원 건 문구와 같은 말(D-052)
                       style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.urgent),
                     )
                   else

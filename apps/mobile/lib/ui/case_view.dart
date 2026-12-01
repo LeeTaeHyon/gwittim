@@ -7,7 +7,7 @@ import '../data/models.dart';
 class CaseView {
   const CaseView({required this.stateLabel, required this.next, required this.items, required this.remaining, required this.ended});
 
-  /// '저장' '준비 중' '신청함' '이번엔 안 함' '마감 지남' '모집 끝남' '학교 공지에서 삭제됨'. 지원 건이 아니면 null.
+  /// '저장' '준비 중' '신청함' '이번엔 안 함' '마감 지남' '모집 끝남' '원문에서 삭제됨'. 지원 건이 아니면 null.
   final String? stateLabel;
 
   /// 다음 할 일 하나. 끝난 상태면 null.
@@ -80,7 +80,8 @@ const stateLabels = {
   CaseState.skipped: '이번엔 안 함',
   CaseState.missed: '마감 지남',
   CaseState.closed: '모집 끝남',
-  CaseState.removed: '학교 공지에서 삭제됨',
+  // 학교 공지·교외 공고 모두에 맞게 '원문'(ux-feedback-1201-spec §D, 모든 화면 같은 문구 D-052)
+  CaseState.removed: '원문에서 삭제됨',
 };
 
 /// 신청 시작·신청 사이트는 목록 요약에 없어 지원 건에 복사해 둔 값([ApplicationCase.applicationStart]·
@@ -138,7 +139,7 @@ String _monthDay(DateInfo d) => '${d.day.month}월 ${d.day.day}일${d.hasTime ? 
 
 /// 남은 날 문구 (care-loop-impl-spec §3.3).
 String remainingText(NoticeSummary n, DateTime now) {
-  if (n.lifecycleStatus == 'removed') return '학교 공지에서 삭제됨';
+  if (n.lifecycleStatus == 'removed') return stateLabels[CaseState.removed]!;
   if (n.lifecycleStatus == 'closed') return '모집 끝남';
   final d = n.applicationDeadline;
   if (d == null) return '마감일 미상';

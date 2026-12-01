@@ -206,9 +206,13 @@ void main() {
       expect(findText('D-3 · 10월 23일 마감 · 공모전'), findsOneWidget); // 남은 날은 지원 건 문구(모든 화면 같음, D-052)
       expect(findText('마감일 미상 · 공모전'), findsOneWidget); // 마감 설명 원문은 리포트 일정에만
       expect(findText('모집 끝남 · 공모전'), findsOneWidget);
-      expect(find.text('학교 공지에서 삭제됨'), findsOneWidget);
+      expect(find.text('원문에서 삭제됨'), findsOneWidget);
       expect(find.text('목록에서 지우기'), findsOneWidget);
-      expect(findText('마감일과 모집 상태는 학교 공지를 다시 확인할 때마다 최신으로 갱신됩니다.'), findsOneWidget);
+      // 저장 목록 요약에는 출처가 없어 학교·교외 모두에 맞는 말 (ux-feedback-1201-spec §D)
+      expect(findText('마감일과 모집 상태는 공고 원문을 다시 확인할 때마다 최신으로 갱신됩니다.'), findsOneWidget);
+      expect(findTextContaining('학교 공지를 다시 확인할 때마다'), findsNothing);
+      expect(find.text('학교 공지에서 삭제됨'), findsNothing);
+      expect(find.byTooltip('카톡 공고 넘기기'), findsNothing); // 넘기기 도구가 없으면 머리줄 아이콘도 없다
 
       // 삭제된 공고에는 북마크 대신 지우기 버튼만 있다
       expect(find.byTooltip('저장 취소'), findsNWidgets(3));
@@ -222,7 +226,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repo.deleted, ['removed']);
-      expect(find.text('학교 공지에서 삭제됨'), findsNothing);
+      expect(find.text('원문에서 삭제됨'), findsNothing);
       expect(find.text('목록에서 삭제되었습니다.'), findsOneWidget);
       expect(find.text('3건'), findsOneWidget);
     });
@@ -249,8 +253,8 @@ void main() {
     testWidgets('다크 테마에서도 같은 내용', (tester) async {
       await pump(tester, mode: ThemeMode.dark);
       expect(Theme.of(tester.element(find.byType(SavedScreen))).brightness, Brightness.dark);
-      expect(find.text('학교 공지에서 삭제됨'), findsOneWidget);
-      final removed = tester.widget<Text>(find.text('학교 공지에서 삭제됨'));
+      expect(find.text('원문에서 삭제됨'), findsOneWidget);
+      final removed = tester.widget<Text>(find.text('원문에서 삭제됨'));
       expect(removed.style?.color, GwColors.dark.urgent);
     });
 
@@ -258,6 +262,52 @@ void main() {
       repo = SavedRepository([]);
       await pump(tester);
       expect(find.textContaining('저장된 공고가 없습니다'), findsOneWidget);
+      expect(find.text('공고 둘러보기'), findsNothing); // 둘러보기 연결이 없으면 버튼 없음
+      expect(find.byKey(const ValueKey('saved-empty-card')), findsNothing); // 넘긴 공고가 없으면 흰 카드가 아닌 빈 화면
+    });
+
+    testWidgets('처음 불러오기가 실패하면 오류와 다시 시도, 다시 시도하면 목록', (tester) async {
+      final flaky = _FlakySaved([saved('soon', deadline: '2026-10-23')], failures: 1);
+      repo = flaky;
+      await pump(tester);
+      expect(find.text('불러오기 실패'), findsOneWidget);
+      expect(findTextContaining('공고 soon'), findsNothing);
+      await tester.tap(find.text('다시 시도'));
+      await tester.pumpAndSettle();
+      expect(find.text('불러오기 실패'), findsNothing);
+      expect(findText('공고 soon'), findsOneWidget);
+      expect(flaky.calls, 2);
+    });
+
+    testWidgets('새로 고침이 실패하면 보이던 목록은 그대로 두고 알린다', (tester) async {
+      final flaky = _FlakySaved([saved('soon', deadline: '2026-10-23')], failures: 0);
+      repo = flaky;
+      await pump(tester);
+      expect(findText('공고 soon'), findsOneWidget);
+      flaky.failures = 1;
+      await tester.state<SavedScreenState>(find.byType(SavedScreen)).reload();
+      await tester.pumpAndSettle();
+      expect(findText('공고 soon'), findsOneWidget);
+      expect(find.text('불러오기 실패'), findsNothing);
+      expect(findTextContaining('새로 불러오지 못했습니다'), findsOneWidget);
     });
   });
+}
+
+/// 앞의 [failures]번은 저장 목록을 받지 못하는 저장소
+class _FlakySaved extends SavedRepository {
+  _FlakySaved(super.entries, {required this.failures});
+
+  int failures;
+  int calls = 0;
+
+  @override
+  Future<List<SavedEntry>> listSaved() async {
+    calls++;
+    if (failures > 0) {
+      failures--;
+      throw const RepositoryException(RepositoryErrorKind.unavailable);
+    }
+    return super.listSaved();
+  }
 }

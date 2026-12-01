@@ -117,7 +117,7 @@ void main() {
   bool ended(Combo c) => c.view.ended;
 
   test('표본: 7상태가 모두 들어 있고 끝난 상태 판정이 맞음', () {
-    expect(all.map((c) => c.view.stateLabel).toSet(), {'저장', '준비 중', '신청함', '이번엔 안 함', '마감 지남', '모집 끝남', '학교 공지에서 삭제됨'});
+    expect(all.map((c) => c.view.stateLabel).toSet(), {'저장', '준비 중', '신청함', '이번엔 안 함', '마감 지남', '모집 끝남', '원문에서 삭제됨'});
     expect(all.where((c) => c.kind == 'morning').single.view.remaining, '내일 10:00 마감');
   });
 
@@ -140,7 +140,7 @@ void main() {
       final texts = rowTexts(tester, c.title);
       final v = c.view;
       if (c.state == 'removed') {
-        expect(texts, contains('학교 공지에서 삭제됨'), reason: c.title);
+        expect(texts, contains('원문에서 삭제됨'), reason: c.title);
         continue;
       }
       expect(texts.any((t) => t.startsWith('${v.remaining} · ')), isTrue, reason: '${c.title} $texts');

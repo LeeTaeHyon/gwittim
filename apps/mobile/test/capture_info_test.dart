@@ -134,7 +134,7 @@ void main() {
           theme: gwittimTheme(),
           home: Scaffold(
             body: SingleChildScrollView(
-              child: SharedNoticesSection(items: [info, old], onPaste: () {}, onPickImage: () {}, onOpen: (_) {}, onDelete: (_) {}),
+              child: SharedNoticesSection(items: [info, old], onOpen: (_) {}, onDelete: (_) {}),
             ),
           ),
         ),
