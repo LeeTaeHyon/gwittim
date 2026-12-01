@@ -5,9 +5,10 @@ uv run python -m backend.collectors.common.analyze_queue --data-dir data/local -
 - 시간 상한(--max-seconds)에 닿으면 남은 건은 대기열에 두고 끝낸다. 건마다 시작 전에 확인하므로 마지막 한 건의 Ollama 응답
   대기(최대 120초)만큼 넘길 수 있다. 처리한 건은 대기열에서 빼므로 다음 실행에서 다시 분석하지 않는다.
 - Ollama 실패는 OllamaAnalyzer가 규칙 분석으로 폴백하고 버전 접미사를 그대로 남긴다(기존 동작).
-- 대기열 밖 기존 공고는 네트워크·LLM 없이 날짜만 다시 따진다(마감이 지나면 closed). 분석 버전이 같아 이전 분석을 재사용하는 경우만
-  처리하고, 재분석이 필요한 건은 건드리지 않는다(재분석 금지). 단 분석 버전이 규칙 분석기 버전과 정확히 같은(= Gemma 실패 폴백) 게시 공고는
-  실행당 20건까지 llm_fallback으로 대기열에 다시 넣는다(--no-llm이면 안 넣음). 아직 대기 중인 공고도 건드리지 않는다.
+- 대기열 밖 기존 공고는 네트워크·LLM 없이 날짜만 다시 따진다(마감이 지나면 closed). 분석 버전이 같으면 이전 분석을 재사용하고,
+  분석 버전이 다르면 재분석하지 않고(재분석 금지) 날짜만 따져 공개본 자신의 상태·날짜로 open·unknown → closed만 상태 칸으로 게시한다(D-074).
+  단 분석 버전이 규칙 분석기 버전과 정확히 같은(= Gemma 실패 폴백) 진행 중 게시 공고는 실행당 20건까지 llm_fallback으로 대기열에
+  다시 넣는다(--no-llm이면 안 넣음). 아직 대기 중인 공고도 건드리지 않는다.
 - Gemma 언로드는 끝에 한 번. 같은 data/local을 쓰므로 다른 배치와 동시에 돌리지 않는다. 결과는 한 줄 JSON.
 """
 from __future__ import annotations
@@ -22,7 +23,7 @@ from pathlib import Path
 
 from backend.analysis.external_match import EXTERNAL_PRIORITY
 from backend.analysis.rules import Analyzer, RuleBasedAnalyzer
-from backend.batch import BatchReport, _external_notice, duplicate_to_take_down
+from backend.batch import BatchReport, _external_notice, close_past_by_date, public_duplicate_to_take_down
 from backend.publish import NoticeSink
 
 from .analysis_queue import QUEUE_FILE, AnalysisQueue
@@ -89,7 +90,7 @@ def analyze_queue(
 
     # 대기열 밖 기존 공고의 날짜 재판정 (네트워크·LLM 없음). 출처 우선순위 순서.
     guard = _NoAnalysis((analyzer or RuleBasedAnalyzer()).version)
-    rejudged = rejudge_skipped = requeued = 0
+    rejudged = rejudge_skipped = date_only_closed = requeued = 0
     # LLM 실패 폴백 버전: 지금 규칙 분석기 버전과 정확히 같은 것만(+ollama가 붙은 것·다른 규칙 버전은 대상 아님). --no-llm이면 다시 넣지 않는다
     fallback_version = getattr(getattr(analyzer, "base", None), "version", None) if analyzer is not None else None
     for src in EXTERNAL_PRIORITY:
@@ -98,18 +99,24 @@ def analyze_queue(
             if store.get(key) is None:
                 continue
             try:
-                _external_notice(key, store, sink, notices, today, guard, report)
+                _external_notice(key, store, sink, notices, today, guard, report, rejudge=True)
                 rejudged += 1
             except NeedsAnalysis:
                 rejudge_skipped += 1
                 n = notices[key]
-                # 분석 없이도 중복이면 내린다(기존 기록으로 판정, LLM·네트워크 없음). 남는 쪽이 게시돼 있을 때만
-                if (n.get("publication_status") == "published" and n.get("notice_id")
-                        and sink.get_public(n["notice_id"]) is not None
-                        and duplicate_to_take_down(key, n, notices, sink)):
+                # 분석 없이도 중복이면 내린다(LLM·네트워크 없음). 로컬 기록이 지난 버전일 수 있어 지금 공개본 내용으로 판정하고,
+                # 남는 쪽 공개본과도 같은 공고이고 남는 쪽이 게시돼 있을 때만
+                public = (sink.get_public(n["notice_id"])
+                          if n.get("publication_status") == "published" and n.get("notice_id") else None)
+                if public is not None and public_duplicate_to_take_down(key, public, notices, sink):
                     sink.delete_public(n["notice_id"])
                     report.duplicates += 1
                     continue
+                # 분석 버전이 달라도 날짜는 따진다(D-074): 저장된 공고 그대로, 상태 칸만. 분석기·원문 요청 없음
+                closed0 = report.closed_by_date
+                if close_past_by_date(key, notices, sink, today, report):
+                    date_only_closed += report.closed_by_date - closed0
+                    continue  # 끝난 공고는 폴백 재대기열에 넣지 않는다
                 if (fallback_version and requeued < REQUEUE_LLM_FALLBACK_MAX
                         and n.get("analysis_version") == fallback_version
                         and n.get("publication_status") == "published"
@@ -124,7 +131,8 @@ def analyze_queue(
         "llm_analyzed": getattr(analyzer, "llm_analyzed", 0) - llm0[0],
         "fallback_rule_only": getattr(analyzer, "llm_failed", 0) - llm0[1],
         "rejudged": rejudged,
-        "rejudge_skipped_needs_analysis": rejudge_skipped,
+        "rejudge_skipped_needs_analysis": rejudge_skipped,  # 분석 버전이 달라 이전 분석을 쓰지 못한 수(재분석은 안 함)
+        "date_only_closed": date_only_closed,  # 그중 날짜만 따져 닫은 수 (D-074)
         "requeued_llm_fallback": requeued,
         "stopped": stopped,
     }

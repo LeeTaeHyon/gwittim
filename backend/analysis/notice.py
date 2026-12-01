@@ -54,9 +54,24 @@ def lifecycle(deadline: dict | None, today: date, title: str = "", activity: dic
     return "closed" if date.fromisoformat(deadline["date"]) < today else "open"
 
 
-def _lifecycle(notice: dict, today: date) -> str:
+def notice_lifecycle(notice: dict, today: date) -> str:
+    """Notice 한 건의 모집 상태를 오늘 날짜로 다시 계산한다(제목의 마감 표시, 마감일 < 오늘, 알림톡·넘긴 글의 활동 기간).
+    배치와 서버 읽기 보정(D-074)이 같은 기준을 쓴다. removed는 여기서 정하지 않는다."""
     activity = notice["activity_period"] if notice["source_id"] in ACTIVITY_CLOSES else None
     return lifecycle(notice["application_deadline"], today, notice["title"], activity)
+
+
+def closed_by_date(notice: dict, today: date) -> dict | None:
+    """날짜만으로 끝난 공고면 lifecycle_status만 closed로 바꾼 사본, 아니면 None (D-074).
+
+    저장된 상태가 open·unknown이고 오늘 기준으로 다시 계산한 값이 closed일 때만 바꾼다. 이미 closed·removed인 공고는 다시 열지 않고,
+    마감 날짜·시각·시간대를 포함한 다른 칸은 건드리지 않는다(날짜만 있는 마감에 시각을 붙이지 않음, 마감일 < 오늘 날짜만 봄).
+    """
+    if notice.get("lifecycle_status") not in ("open", "unknown"):
+        return None
+    if notice_lifecycle(notice, today) != "closed":
+        return None
+    return dict(notice, lifecycle_status="closed")
 
 
 def _without_evidence(value):
@@ -144,7 +159,7 @@ def build_notice(
             reused["poster_url"] = poster
         else:
             reused.pop("poster_url", None)
-        reused["lifecycle_status"] = "removed" if record.removed else _lifecycle(reused, today)
+        reused["lifecycle_status"] = "removed" if record.removed else notice_lifecycle(reused, today)
         if reused["lifecycle_status"] != previous["lifecycle_status"]:
             reused["changed_fields"] = ["lifecycle_status"]
         return reused, []
@@ -183,7 +198,7 @@ def build_notice(
         notice["apply_url"] = fields["apply_url"]
     if fields.get("body_preview"):  # 폰 알림으로만 받은 알림톡 (D-040)
         notice["body_preview"] = True
-    notice["lifecycle_status"] = "removed" if record.removed else _lifecycle(notice, today)
+    notice["lifecycle_status"] = "removed" if record.removed else notice_lifecycle(notice, today)
     if previous:
         notice["changed_fields"] = [
             f for f in CHANGE_TRACKED if _without_evidence(notice[f]) != _without_evidence(previous.get(f))
