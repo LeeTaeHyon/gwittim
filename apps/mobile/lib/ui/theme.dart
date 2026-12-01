@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -449,8 +450,12 @@ ThemeData gwittimTheme([Brightness brightness = Brightness.light]) {
     bottomSheetTheme: BottomSheetThemeData(backgroundColor: c.card, dragHandleColor: c.faint),
     // 당겨서 새로고침 표시
     progressIndicatorTheme: ProgressIndicatorThemeData(color: c.cta, refreshBackgroundColor: c.card),
+    // iOS(시연 빌드)는 기본 전환을 써서 화면 왼쪽 끝에서 밀어 뒤로 가기를 살린다. 나머지는 앱 전환
     pageTransitionsTheme: PageTransitionsTheme(
-      builders: {for (final p in TargetPlatform.values) p: const GwPageTransitions()},
+      builders: {
+        for (final p in TargetPlatform.values)
+          p: p == TargetPlatform.iOS ? const CupertinoPageTransitionsBuilder() : const GwPageTransitions(),
+      },
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: c.toast,
