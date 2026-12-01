@@ -642,3 +642,74 @@ def test_preview_follows_key_order_like_apply():
     assert by["linkareer_contest:l9"]["outcome"] == "published"  # 남는 쪽이 닫혀 뒤쪽이 다시 보임 (D-048)
     result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=later, analyzer=NewRules())
     assert result["counts"] == {"applied": 2}
+
+
+def test_old_written_entry_finishes_local_without_mark_id(world):
+    """예전 형식 'written' 기록(mark_id·public_before 없음)은 게시가 끝났다는 기록이라 로컬만 마무리한다."""
+    store, sink, notices = world
+    key = TARGETS[0]
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    after = doc["entries"][0]["after"]
+    journal = rk.Journal()
+    journal.mark(key, state="written", after=after, ops=[], public_after="x")  # c65b4d6 시절 기록 모양
+    sink.writes.clear()
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), journal=journal)
+    assert r["results"] == [{"key": key, "status": "resumed_local"}] and sink.writes == []
+    assert notices[key] == after and journal.get(key)["state"] == "done"
+    # writing은 여전히 재시도용 칸을 요구한다
+    journal2 = rk.Journal()
+    journal2.mark(key, state="writing", after=after, ops=[])
+    r2 = rk.apply_preview(doc, store=store, sink=sink, notices=copy.deepcopy(notices), today=TODAY,
+                          analyzer=NewRules(), journal=journal2)
+    assert r2["results"][0]["reason"] == "journal_entry_incomplete"
+
+
+def test_journal_save_error_stops_run(world, tmp_path, monkeypatch):
+    """진행 기록 저장 실패(디스크 가득 참)는 키 하나의 실패가 아니라 실행을 멈춘다. 쓰기 전이므로 게시 대상은 그대로."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    real = rk._write_json
+
+    def full(path, data):
+        if Path(path).name.startswith("journal"):
+            raise OSError(28, "No space left on device")
+        return real(path, data)
+
+    monkeypatch.setattr(rk, "_write_json", full)
+    journal = rk.Journal(tmp_path / "journal-x.json")
+    sink.writes.clear()
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), journal=journal)
+    assert r["stopped"] and "No space left" in r["stopped"]
+    assert [x["status"] for x in r["results"]] == ["not_run", "not_run"]  # 기록 못 남긴 키는 '쓰는 중'으로 보지 않음
+    assert sink.writes == [] and journal.entries == {}
+
+
+def test_notices_save_error_stops_cli_with_failure_code(world, tmp_path, monkeypatch, capsys):
+    """notices.json 저장 실패: 다음 키로 넘어가지 않고 실패 종료 코드. 쓴 키는 완료 표시가 있어 다음 실행이 로컬만 마무리."""
+    from dataclasses import asdict
+
+    monkeypatch.delenv("GWITTIM_FIREBASE_PROJECT_ID", raising=False)
+    store, _, notices = world
+    (tmp_path / "pipeline").mkdir()
+    (tmp_path / "pipeline" / "records.json").write_text(
+        json.dumps({k: asdict(v) for k, v in store.records.items()}, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / "notices.json").write_text(json.dumps(notices, ensure_ascii=False), encoding="utf-8")
+    keys = tmp_path / "keys.txt"
+    keys.write_text("\n".join(TARGETS) + "\n", encoding="utf-8")
+    assert rk.main(["--data-dir", str(tmp_path), "--keys", str(keys), "--dry-run", "--no-llm", "--today", "2026-11-21",
+                    "--out", str(tmp_path / "p.json")]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(rk, "_now", lambda: datetime(2026, 11, 21, 14, 0, tzinfo=rk.KST))
+    real = rk._write_json
+
+    def full(path, data):
+        if Path(path).name == "notices.json":
+            raise OSError(28, "No space left on device")
+        return real(path, data)
+
+    monkeypatch.setattr(rk, "_write_json", full)
+    before = (tmp_path / "notices.json").read_bytes()
+    code = rk.main(["--data-dir", str(tmp_path), "--apply", str(tmp_path / "p.json"), "--no-llm"])
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code != 0 and out.get("interrupted") == 1 and out.get("not_run") == 1 and "notices.json" in out["stopped"]
+    assert (tmp_path / "notices.json").read_bytes() == before

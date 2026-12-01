@@ -370,9 +370,17 @@ class Journal:
         return self.entries.get(key)
 
     def mark(self, key: str, **fields) -> None:
-        self.entries[key] = {**self.entries.get(key, {}), **fields}
+        before = self.entries.get(key)
+        self.entries[key] = {**(before or {}), **fields}
         if self.path is not None:
-            _write_json(self.path, {"kind": "reprocess_journal", "entries": self.entries})
+            try:
+                _write_json(self.path, {"kind": "reprocess_journal", "entries": self.entries})
+            except OSError as ex:  # 진행 기록을 못 남기면 더 쓰지 않는다(디스크 가득 참 등). 메모리 기록도 되돌린다
+                if before is None:
+                    self.entries.pop(key)
+                else:
+                    self.entries[key] = before
+                raise ReprocessError(f"진행 기록 {self.path} 저장 실패로 멈춤({type(ex).__name__}: {ex})"[:300]) from ex
 
 
 def _counts_of(results: list[dict]) -> dict:
@@ -418,8 +426,8 @@ def apply_preview(
             checkpoint()
             results.append(_apply_one(e, pid=pid, store=store, sink=sink, notices=notices, today=today,
                                       analyzer=analyzer, journal=journal, save_notices=save_notices))
-        except ReprocessError as ex:
-            stopped = str(ex)
+        except (ReprocessError, OSError) as ex:  # 멈춤 조건, 그리고 파일·연결 오류(디스크 가득 참 등)는 키 하나의 실패가 아님
+            stopped = str(ex) if isinstance(ex, ReprocessError) else f"{type(ex).__name__}: {ex}"[:300]
             done = {r["key"] for r in results}
             for x in planned[i:]:
                 if x["key"] in done:
@@ -427,7 +435,7 @@ def apply_preview(
                 writing = (journal.get(x["key"]) or {}).get("state") in ("writing", "written")
                 results.append({"key": x["key"], "status": "interrupted" if writing else "not_run"})
             break
-        except Exception as ex:  # 한 키의 예기치 않은 오류로 나머지 키를 멈추지 않는다(게시 대상 쓰기 오류는 위에서 멈춤)
+        except Exception as ex:  # 그 밖의 한 키 오류(기록 형식 등)로 나머지 키를 멈추지 않는다
             results.append({"key": e["key"], "status": "failed", "error": f"{type(ex).__name__}: {ex}"[:300]})
     return {"kind": "reprocess_apply", "applied_at": datetime.now(KST).isoformat(timespec="seconds"),
             "today": today.isoformat(), "analyzer_version": analyzer.version, "preview_id": pid, "results": results,
@@ -497,7 +505,9 @@ def _write(key: str, after: dict, ops: list[dict], *, expected: str | None, pid:
     return True
 
 
-_RESUME_FIELDS = ("after", "ops", "public_before", "mark_id")
+# 재개에 필요한 칸. written은 게시 대상에 이미 썼다는 기록이라 로컬을 맞출 새 공고만 있으면 된다(예전 형식 기록 포함).
+# writing은 다시 쓸지 판단해야 하므로 쓰기 묶음·쓰기 전 공개본 지문·완료 표시 ID까지 필요하다
+_RESUME_FIELDS = {"written": ("after",), "writing": ("after", "ops", "public_before", "mark_id")}
 
 
 def _resume(e: dict, j: dict, current: dict, record, *, pid: str, sink, notices, journal: Journal,
@@ -505,7 +515,7 @@ def _resume(e: dict, j: dict, current: dict, record, *, pid: str, sink, notices,
     """지난 실행이 멈춘 키. 완료 표시가 있으면(쓰기와 같은 트랜잭션) 로컬만 마무리하고, 없으면 쓰기가 안 된 것이므로
     미리보기 때 공개본 그대로일 때만 쓴다. 그 사이 공개본이 바뀌었으면 보류한다(내린 공고를 다시 게시하지 않음)."""
     key = e["key"]
-    missing = [f for f in _RESUME_FIELDS if f not in j]
+    missing = [f for f in _RESUME_FIELDS[j["state"]] if f not in j]
     if missing:  # 예전 형식·손상된 진행 기록: 이 키만 보류하고 다음 키로
         return {"key": key, "status": "held", "reason": "journal_entry_incomplete", "missing": missing}
     local_ok = fingerprint(current) in (e["before_fingerprint"], fingerprint(j["after"]))
@@ -799,7 +809,10 @@ def main(argv: list[str] | None = None) -> int:
                 if _sha(notices_path) != expected["sha"]:
                     raise ReprocessError("notices.json이 실행 중 바뀌어 저장하지 않았습니다(배치와 겹침). "
                                          "진행 기록이 남았으니 나중에 같은 미리보기로 다시 적용하세요")
-                _write_json(notices_path, notices)
+                try:
+                    _write_json(notices_path, notices)
+                except OSError as ex:  # 디스크 가득 참 등: 키 하나의 실패가 아니라 실행 전체를 멈춘다
+                    raise ReprocessError(f"notices.json 저장 실패로 멈춤({type(ex).__name__}: {ex})"[:300]) from ex
                 expected["sha"] = _sha(notices_path)
 
             try:
@@ -814,8 +827,8 @@ def main(argv: list[str] | None = None) -> int:
                               "llm_unloaded": unloaded, **result["counts"], "stopped": result["stopped"],
                               "result_file": str(out)}, ensure_ascii=False))
             return 3 if result["stopped"] else 0
-    except ReprocessError as e:
-        print(json.dumps({"stage": "reprocess", "error": str(e)}, ensure_ascii=False))
+    except (ReprocessError, OSError) as e:  # 공용 파일 읽기·쓰기 오류도 실패 종료
+        print(json.dumps({"stage": "reprocess", "error": f"{e}"[:300]}, ensure_ascii=False))
         return 2
 
 
