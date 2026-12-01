@@ -518,6 +518,9 @@ def _resume(e: dict, j: dict, current: dict, record, *, pid: str, sink, notices,
     missing = [f for f in _RESUME_FIELDS[j["state"]] if f not in j]
     if missing:  # 예전 형식·손상된 진행 기록: 이 키만 보류하고 다음 키로
         return {"key": key, "status": "held", "reason": "journal_entry_incomplete", "missing": missing}
+    # 기록의 새 공고가 팀장이 본 미리보기 결과와 같을 때만 저장·게시한다 (손상·다른 미리보기의 기록이면 보류)
+    if not isinstance(j["after"], dict) or fingerprint(j["after"]) != e["after_fingerprint"]:
+        return {"key": key, "status": "held", "reason": "journal_after_mismatch"}
     local_ok = fingerprint(current) in (e["before_fingerprint"], fingerprint(j["after"]))
     if not local_ok or record.notice_version != e["record_notice_version"]:
         return {"key": key, "status": "held", "reason": "interrupted_then_changed",

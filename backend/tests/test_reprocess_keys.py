@@ -713,3 +713,24 @@ def test_notices_save_error_stops_cli_with_failure_code(world, tmp_path, monkeyp
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert code != 0 and out.get("interrupted") == 1 and out.get("not_run") == 1 and "notices.json" in out["stopped"]
     assert (tmp_path / "notices.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("bad_after", ["not-a-notice", None, "tampered"])
+def test_written_entry_with_bad_after_is_held(world, bad_after):
+    """written 기록의 새 공고가 객체가 아니거나 미리보기 결과와 지문이 다르면 notices에 저장하지 않고 그 키만 보류한다."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    first = doc["entries"][0]
+    if bad_after == "tampered":
+        bad_after = dict(first["after"], interest_tags=["electronics_hw"])  # 다른 내용의 공고
+    journal = rk.Journal()
+    journal.mark(first["key"], state="written", after=bad_after)
+    before = copy.deepcopy(notices[first["key"]])
+    sink.writes.clear()
+    saved = []
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), journal=journal,
+                         save_notices=lambda: saved.append(1))
+    assert r["results"][0] == {"key": first["key"], "status": "held", "reason": "journal_after_mismatch"}
+    assert notices[first["key"]] == before and journal.get(first["key"])["state"] == "written"
+    assert first["after"]["notice_id"] not in {n for _, n in sink.writes}
+    assert r["results"][1]["status"] == "applied" and len(saved) == 1  # 다음 키는 그대로 처리
