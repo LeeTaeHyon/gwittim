@@ -657,6 +657,31 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('한도(8초) 뒤 8.5초에 온 판정은 공고(9초)보다 먼저 와 있어도 버리고, 본문·원문 버튼은 보인다', (tester) async {
+      final repo = _SlowNoticeRepo(
+        delay: const Duration(seconds: 9),
+        eligAt: (_) => Future.delayed(const Duration(milliseconds: 8500), () => eligV(1)),
+      );
+      await pumpReport(tester, repo);
+      await tester.pump(const Duration(milliseconds: 8600)); // 한도 8초 지남, 판정 8.5초 도착, 공고는 아직
+      expect(find.text('지원 전 체크리스트'), findsNothing); // 아직 공고를 기다리는 화면
+      await tester.pump(const Duration(milliseconds: 400)); // 9초: 공고 도착
+      await tester.pump();
+      expect(_skeleton, findsNothing);
+      expect(find.text('[합성 샘플] 결론 카드 확인 공고'), findsWidgets);
+      expect(verdict(tester).first, '마감'); // 조건 줄 없음
+      expect(findText('프로필 미입력'), findsNothing);
+      expect(find.text('지원 전 체크리스트'), findsOneWidget);
+      final open = find.ancestor(of: findText('학교 공지에서 보기'), matching: find.byType(FilledButton));
+      expect(tester.widget<FilledButton>(open).onPressed, isNotNull);
+      expect(find.byTooltip('저장'), findsOneWidget);
+      expect(findText('다시 시도'), findsNothing);
+      expect(repo.eligCalls, 1);
+      await tester.pumpAndSettle();
+      expect(verdict(tester).first, '마감');
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('공고가 8초 넘게 늦고 판정도 아직 안 왔으면 다시 받지 않고 판정 없이 보인다', (tester) async {
       final late = Completer<Recommendation?>();
       final repo = _SlowNoticeRepo(delay: const Duration(seconds: 9), eligAt: (_) => late.future);

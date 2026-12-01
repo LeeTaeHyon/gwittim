@@ -362,10 +362,11 @@ class _ReportScreenState extends State<ReportScreen> {
     final noticeFuture = repo.getNotice(id);
     // 판정 요청이 시작되는 순간부터 8초 한도를 센다
     Completer<void>? deadline;
-    Future<Recommendation?>? early;
+    // 판정은 시작하는 순간 한도와 겨루게 묶는다. 나중에(공고가 온 뒤) 묶으면 어느 쪽이 먼저 끝났는지 알 수 없다
+    Future<Object?>? early;
     if (given == null) {
       deadline = _startDeadline();
-      early = _fetchEligibility(repo, id); // 공고와 함께 시작
+      early = _bounded(_fetchEligibility(repo, id), deadline); // 공고와 함께 시작
     }
     final notice = await noticeFuture;
     if (!live() || notice == null || given?.noticeVersion == notice.summary.noticeVersion) {
@@ -377,7 +378,7 @@ class _ReportScreenState extends State<ReportScreen> {
       return notice;
     }
     deadline ??= _startDeadline();
-    final settled = _settle(repo, id, notice, early ?? _fetchEligibility(repo, id), deadline, live);
+    final settled = _settle(repo, id, notice, early ?? _bounded(_fetchEligibility(repo, id), deadline), deadline, live);
     final quick = Completer<_Settled?>();
     _waitTimer = Timer(eligibilityFirstPaintWait, () {
       if (!quick.isCompleted) quick.complete(null);
@@ -426,6 +427,28 @@ class _ReportScreenState extends State<ReportScreen> {
     return c;
   }
 
+  /// 한도가 먼저 지났다는 표시 ([_bounded])
+  static final Object _expired = Object();
+
+  /// [work]와 [deadline] 중 **실제로 먼저 끝난 쪽**의 값. 한도가 먼저면 [_expired].
+  /// 일을 시작하는 순간에 불러야 한다(둘 다 끝난 뒤에 부르면 끝난 순서를 알 수 없다).
+  /// 한도 전에 끝난 판정은 공고가 늦어도 쓰고, 한도 뒤에 끝난 판정은 공고보다 먼저 와 있어도 버린다.
+  Future<Object?> _bounded(Future<Object?> work, Completer<void> deadline) {
+    final out = Completer<Object?>();
+    work.then(
+      (v) {
+        if (!out.isCompleted) out.complete(v);
+      },
+      onError: (Object e, StackTrace s) {
+        if (!out.isCompleted) out.completeError(e, s);
+      },
+    );
+    deadline.future.then((_) {
+      if (!out.isCompleted) out.complete(_expired);
+    });
+    return out.future;
+  }
+
   Future<Recommendation?> _fetchEligibility(NoticeRepository repo, String id) async {
     try {
       return await repo.getEligibility(id);
@@ -437,45 +460,28 @@ class _ReportScreenState extends State<ReportScreen> {
   /// 받은 판정이 공고와 같은 버전이면 그대로, 어긋나면 그 공고의 받아 둔 응답을 버리고 공고와 판정을 한 번만 다시 받는다.
   /// 그래도 어긋나면 판정 없이 둔다(무한 반복 없음). 다시 받는 일까지 합쳐 [deadline] 안에 끝나야 하고,
   /// 한도가 지나면 판정 없이 끝내며 그 뒤에 끝나는 일은 무시한다. 화면이 닫혔거나 새로 불러왔으면([live]가 false) 더 하지 않는다.
-  /// 한도 안에 이미 끝난 일은 버리지 않는다(공고가 8초 넘게 늦어도 1초에 온 판정은 쓴다).
+  /// [eligibility]는 판정 요청을 시작할 때 [_bounded]로 묶은 것이다. 한도 전에 끝난 판정은 공고가 늦어도 쓰고,
+  /// 한도 뒤에 끝난 판정은 공고보다 먼저 와 있어도 버린다.
   Future<_Settled> _settle(
     NoticeRepository repo,
     String id,
     Notice notice,
-    Future<Recommendation?> eligibility,
+    Future<Object?> eligibility,
     Completer<void> deadline,
     bool Function() live,
   ) async {
-    final expired = Object();
-    // 일과 한도를 겨룬다. 일에 먼저 귀를 대어, 둘 다 이미 끝나 있으면 일의 값이 이긴다
-    // (Future.any에 deadline.future.then(...)을 넘기면 한도 쪽 콜백이 먼저 돌아 이미 받은 판정을 버린다)
-    Future<Object?> race(Future<Object?> work) {
-      final out = Completer<Object?>();
-      work.then(
-        (v) {
-          if (!out.isCompleted) out.complete(v);
-        },
-        onError: (Object e, StackTrace s) {
-          if (!out.isCompleted) out.completeError(e, s);
-        },
-      );
-      deadline.future.then((_) {
-        if (!out.isCompleted) out.complete(expired);
-      });
-      return out.future;
-    }
     final _Settled none = (notice: notice, rec: null);
     try {
-      final got = await race(eligibility);
-      if (identical(got, expired) || !live()) return none;
+      final got = await eligibility;
+      if (identical(got, _expired) || !live()) return none;
       final rec = got as Recommendation?;
       if (rec == null || rec.noticeVersion == notice.summary.noticeVersion) return (notice: notice, rec: rec);
       if (deadline.isCompleted) return none; // 한도가 지났으면 다시 받지 않는다
       forgetCachedNotice(repo, id);
-      final fresh = await race(repo.getNotice(id));
-      if (identical(fresh, expired) || !live() || fresh == null) return none;
-      final again = await race(_fetchEligibility(repo, id));
-      if (identical(again, expired) || !live()) return none;
+      final fresh = await _bounded(repo.getNotice(id), deadline);
+      if (identical(fresh, _expired) || !live() || fresh == null) return none;
+      final again = await _bounded(_fetchEligibility(repo, id), deadline);
+      if (identical(again, _expired) || !live()) return none;
       final freshNotice = fresh as Notice;
       final againRec = again as Recommendation?;
       return (notice: freshNotice, rec: againRec?.noticeVersion == freshNotice.summary.noticeVersion ? againRec : null);
