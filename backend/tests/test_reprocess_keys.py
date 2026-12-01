@@ -461,35 +461,82 @@ def test_resume_does_not_republish_after_operator_takedown(world):
     assert sink.get_public(nid) is None and sink.writes == []
 
 
-def test_resume_writing_state_uses_public_state(world):
-    """'writing'에서 멈춘 키(쓰기 성공 여부를 모름): 공개본이 쓴 뒤 상태면 로컬만, 쓰기 전 상태면 쓰고, 둘 다 아니면 보류."""
+def _writing_entry(e, pid, ops):
+    nid = e["after"]["notice_id"]
+    return {"state": "writing", "after": e["after"], "ops": ops, "public_before": e["public_fingerprint"],
+            "mark_id": rk.mark_id(pid, nid)}
+
+
+def test_resume_writing_state_uses_completion_mark(world):
+    """'writing'에서 멈춘 키: 완료 표시(쓰기와 같은 트랜잭션)가 있으면 로컬만, 없으면 공개본이 쓰기 전 그대로일 때만 쓴다."""
     store, sink, notices = world
     key = TARGETS[0]
     doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
-    e = doc["entries"][0]
+    e, pid = doc["entries"][0], rk.preview_id(doc)
     nid = e["after"]["notice_id"]
     ops = [{"op": "put_public", "notice_id": nid, "notice": e["after"]}, {"op": "delete_review", "notice_id": nid}]
-    entry = {"state": "writing", "after": e["after"], "ops": ops, "public_before": e["public_fingerprint"],
-             "public_after": e["after_fingerprint"]}
 
-    # 1) 트랜잭션은 끝났는데 'written'을 남기기 전에 죽음 → 로컬만
-    sink.put_public(e["after"])
-    sink.writes.clear()
-    journal = rk.Journal()
-    journal.mark(key, **entry)
-    r = rk.apply_preview(doc, store=store, sink=sink, notices=copy.deepcopy(notices), today=TODAY,
-                         analyzer=NewRules(), journal=journal)
-    assert r["results"][0]["status"] == "resumed_local" and sink.writes == []
-
-    # 2) 운영자가 내림(쓰기 전·뒤 어느 쪽도 아님) → 보류, 쓰지 않음
+    # 1) 표시 없음 + 공개본이 다름(운영자가 내림) → 보류, 쓰지 않음
     sink.delete_public(nid)
     sink.writes.clear()
     journal = rk.Journal()
-    journal.mark(key, **entry)
+    journal.mark(key, **_writing_entry(e, pid, ops))
     r = rk.apply_preview(doc, store=store, sink=sink, notices=copy.deepcopy(notices), today=TODAY,
                          analyzer=NewRules(), journal=journal)
     assert r["results"][0]["reason"] == "public_changed_while_interrupted" and sink.writes == []
     assert journal.get(key)["state"] == "aborted"
+
+    # 2) 표시 있음(트랜잭션은 끝났고 'written' 전에 죽음) → 로컬만, 공개본이 그 뒤 없어졌어도 다시 쓰지 않음
+    sink.reprocess_marks = {rk.mark_id(pid, nid): {"key": key}}
+    journal = rk.Journal()
+    journal.mark(key, **_writing_entry(e, pid, ops))
+    local = copy.deepcopy(notices)
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=local, today=TODAY, analyzer=NewRules(), journal=journal)
+    assert r["results"][0]["status"] == "resumed_local" and sink.writes == [] and sink.get_public(nid) is None
+    assert local[key] == e["after"] and journal.get(key)["state"] == "done"
+
+
+def test_first_publish_interrupted_then_taken_down_is_not_republished(world):
+    """처음 게시하는 공고(쓰기 전 공개본 없음): 게시 직후 'written' 전에 멈추고 운영자가 내리면, 공개본 지문은 쓰기 전과
+    같은 '없음'이지만 완료 표시가 있어 다시 게시하지 않는다."""
+    store, sink, notices = world
+    key = TARGETS[0]
+    nid = notices[key]["notice_id"]
+    sink.delete_public(nid)  # 공개본 없는 상태에서 미리보기 → 첫 게시 계획
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert doc["entries"][0]["public_fingerprint"] is None and doc["entries"][0]["writes"][0] == ["put_public", nid]
+    journal, on_disk = rk.Journal(), copy.deepcopy(notices)
+    original_mark = journal.mark
+
+    def crash_before_written(k, **fields):  # 게시 트랜잭션은 끝나고 'written'을 남기기 전에 프로세스가 죽음
+        if fields.get("state") == "written":
+            raise rk.ReprocessError("프로세스 종료")
+        original_mark(k, **fields)
+
+    journal.mark = crash_before_written
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), journal=journal)
+    assert r["results"][0]["status"] == "interrupted" and sink.get_public(nid) is not None
+    journal.mark = original_mark
+    sink.delete_public(nid)  # 운영자가 내림 → 공개본 지문이 쓰기 전과 같은 None
+    sink.writes.clear()
+    again = rk.apply_preview(doc, store=store, sink=sink, notices=on_disk, today=TODAY, analyzer=NewRules(),
+                             journal=journal)
+    assert again["results"][0]["status"] == "resumed_local"
+    assert sink.get_public(nid) is None and sink.writes == []
+
+
+def test_incomplete_journal_entry_is_held_and_others_continue(world):
+    """예전 형식 진행 기록(완료 표시 ID 등이 없음): 그 키만 보류하고 다음 키는 처리한다."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    journal = rk.Journal()
+    first = doc["entries"][0]
+    journal.mark(first["key"], state="writing", after=first["after"], ops=[])  # public_before·mark_id 없음
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), journal=journal)
+    assert r["results"][0] == {"key": first["key"], "status": "held", "reason": "journal_entry_incomplete",
+                               "missing": ["public_before", "mark_id"]}
+    assert r["results"][1]["status"] == "applied" and r["stopped"] is None
+    assert first["after"]["notice_id"] not in {n for _, n in sink.writes}
 
 
 class TxSink(CountingSink):
@@ -499,14 +546,19 @@ class TxSink(CountingSink):
         super().__init__()
         self.public, self.review = base.public, base.review
         self.vanish = None
+        self.marks = {}
 
-    def commit_notice_ops(self, notice_id, check, ops):
+    def commit_notice_ops(self, notice_id, check, ops, mark=None):
         if self.vanish == notice_id:
             self.public.pop(notice_id, None)  # 재분석하는 사이 운영자가 내림
         if not check(self.public.get(notice_id)):
             return False
         rk._replay(ops, self)
+        self.marks[mark[0]] = mark[1]
         return True
+
+    def get_reprocess_mark(self, mark_id):
+        return self.marks.get(mark_id)
 
 
 def test_public_removed_during_reanalysis_is_not_revived(world):
@@ -522,6 +574,9 @@ def test_public_removed_during_reanalysis_is_not_revived(world):
     assert sink.get_public(nid) is None and nid not in {n for _, n in sink.writes}
     assert journal.get("wevity_contest:w1")["state"] == "aborted"
     assert _held(r, "mjc_www_job:BD2")["status"] == "applied"
+    bd2 = notices["mjc_www_job:BD2"]["notice_id"]
+    assert sink.get_reprocess_mark(rk.mark_id(rk.preview_id(doc), bd2))["key"] == "mjc_www_job:BD2"  # 쓰기와 함께 표시
+    assert rk.mark_id(rk.preview_id(doc), nid) not in sink.marks
 
 
 def test_local_same_but_public_missing_is_published(world):

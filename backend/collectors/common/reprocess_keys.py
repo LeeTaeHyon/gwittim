@@ -355,9 +355,9 @@ def _counts(entries: list[dict]) -> dict:
 class Journal:
     """키별 적용 진행 기록 (미리보기 파일 하나에 하나).
 
-    writing: 새 공고·쓰기 묶음·쓰기 전후 공개본 지문을 남기고 게시 대상에 쓰는 중 → written: 게시 대상에 씀(트랜잭션 한 번)
-    → done: notices.json까지 저장. aborted: 공개본이 달라 쓰지 않음. 다음 실행은 written이면 notices.json만 마무리하고,
-    writing이면 공개본이 '쓴 뒤' 지문이면 로컬만, '쓰기 전' 지문이면 같은 묶음을 쓰고, 둘 다 아니면 보류한다.
+    writing: 새 공고·쓰기 묶음·쓰기 전 공개본 지문·완료 표시 ID를 남기고 게시 대상에 쓰는 중 → written: 게시 대상에 씀
+    → done: notices.json까지 저장. aborted: 공개본이 달라 쓰지 않음. 게시 대상의 쓰기와 완료 표시(reprocess_marks)는
+    트랜잭션 하나라, 다음 실행은 표시가 있으면 notices.json만 마무리하고, 없으면 공개본이 쓰기 전 그대로일 때만 다시 쓴다.
     """
 
     def __init__(self, path: Path | None = None) -> None:
@@ -409,14 +409,15 @@ def apply_preview(
         raise ReprocessError(f"분석기 버전이 미리보기({doc['analyzer_version']})와 다릅니다({analyzer.version})")
     check_limit(len(doc["keys"]), allow_over_limit)
     journal = journal or Journal()
+    pid = preview_id(doc)
     planned = [e for e in doc["entries"] if e["status"] == "planned"]
     results: list[dict] = []
     stopped = None
     for i, e in enumerate(planned):
         try:
             checkpoint()
-            results.append(_apply_one(e, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer,
-                                      journal=journal, save_notices=save_notices))
+            results.append(_apply_one(e, pid=pid, store=store, sink=sink, notices=notices, today=today,
+                                      analyzer=analyzer, journal=journal, save_notices=save_notices))
         except ReprocessError as ex:
             stopped = str(ex)
             done = {r["key"] for r in results}
@@ -426,51 +427,67 @@ def apply_preview(
                 writing = (journal.get(x["key"]) or {}).get("state") in ("writing", "written")
                 results.append({"key": x["key"], "status": "interrupted" if writing else "not_run"})
             break
+        except Exception as ex:  # 한 키의 예기치 않은 오류로 나머지 키를 멈추지 않는다(게시 대상 쓰기 오류는 위에서 멈춤)
+            results.append({"key": e["key"], "status": "failed", "error": f"{type(ex).__name__}: {ex}"[:300]})
     return {"kind": "reprocess_apply", "applied_at": datetime.now(KST).isoformat(timespec="seconds"),
-            "today": today.isoformat(), "analyzer_version": analyzer.version, "results": results,
+            "today": today.isoformat(), "analyzer_version": analyzer.version, "preview_id": pid, "results": results,
             "counts": _counts_of(results), "stopped": stopped}
 
 
-def _public_after(public: dict | None, notice_id: str, ops: list[dict]) -> str | None:
-    """쓰기 묶음을 공개본에 대면 남는 공개본의 지문 (끝난 쓰기인지 알아보는 데 씀)."""
-    from backend.publish import InMemorySink
-
-    mem = InMemorySink(public={notice_id: copy.deepcopy(public)} if public is not None else {})
-    _replay(ops, mem)
-    return fingerprint(mem.get_public(notice_id))
+def preview_id(doc: dict) -> str:
+    """미리보기 내용으로 정한 ID (같은 미리보기면 같은 ID). 완료 표시 문서 이름에 쓴다."""
+    body = json.dumps({"entries": doc["entries"], "today": doc["today"], "analyzer": doc["analyzer_version"]},
+                      ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
 
 
-def _commit(sink, notice_id: str, expected: str | None, ops: list[dict]) -> bool:
-    """공개본 지문이 expected일 때만 쓰기 묶음을 쓴다. Firestore는 확인과 쓰기를 트랜잭션 하나로(사이에 내려가도 되살리지 않음).
-    메모리 대상(로컬 사본·테스트)은 한 프로세스 안이라 확인 뒤 바로 쓴다. 공개본이 달라 쓰지 않았으면 False."""
+def mark_id(pid: str, notice_id: str) -> str:
+    return f"{pid}_{notice_id}"
+
+
+def _get_mark(sink, mid: str) -> dict | None:
+    if hasattr(sink, "get_reprocess_mark"):
+        return sink.get_reprocess_mark(mid)
+    return getattr(sink, "reprocess_marks", {}).get(mid)
+
+
+def _commit(sink, notice_id: str, expected: str | None, ops: list[dict], mark: tuple[str, dict]) -> bool:
+    """공개본 지문이 expected일 때만 쓰기 묶음과 완료 표시를 함께 쓴다. Firestore는 확인·쓰기·표시가 트랜잭션 하나
+    (사이에 내려가도 되살리지 않고, 쓰기와 표시가 따로 남지 않음). 메모리 대상(로컬 사본·테스트)은 한 프로세스 안이라
+    확인 뒤 바로 쓰고 표시는 sink.reprocess_marks에 둔다. 공개본이 달라 쓰지 않았으면 False."""
     if any(op["notice_id"] != notice_id for op in ops):
         raise ReprocessError(f"{notice_id}: 다른 공고에 쓰는 작업이 섞였습니다")
     if hasattr(sink, "commit_notice_ops"):
-        return sink.commit_notice_ops(notice_id, lambda public: fingerprint(public) == expected, ops)
+        return sink.commit_notice_ops(notice_id, lambda public: fingerprint(public) == expected, ops, mark=mark)
     if fingerprint(sink.get_public(notice_id)) != expected:
         return False
     _replay(ops, sink)
+    if not hasattr(sink, "reprocess_marks"):
+        sink.reprocess_marks = {}
+    sink.reprocess_marks[mark[0]] = mark[1]
     return True
 
 
 def _finish_local(key: str, after: dict, *, notices, journal: Journal, save_notices) -> None:
     notices[key] = after
-    save_notices()  # notices.json이 바뀌었으면 ReprocessError: 'written'이 남아 다음 실행이 로컬만 마무리한다
+    save_notices()  # notices.json이 바뀌었으면 ReprocessError: 완료 표시가 있으니 다음 실행이 로컬만 마무리한다
     journal.mark(key, state="done")
 
 
-def _write(key: str, after: dict, ops: list[dict], *, expected: str | None, sink, notices, journal: Journal,
-           save_notices) -> bool:
-    """진행 기록 'writing' → 게시 대상에 한 묶음으로 쓰기 → 'written' → notices 저장 → 'done'.
+def _write(key: str, after: dict, ops: list[dict], *, expected: str | None, pid: str, sink, notices,
+           journal: Journal, save_notices) -> bool:
+    """진행 기록 'writing' → 게시 대상에 쓰기 묶음+완료 표시를 한 번에 → 'written' → notices 저장 → 'done'.
     공개본이 expected가 아니면 쓰지 않고 False(기록은 'aborted')."""
     nid = after["notice_id"]
-    journal.mark(key, state="writing", after=after, ops=ops, public_before=expected,
-                 public_after=_public_after(sink.get_public(nid), nid, ops))
+    mid = mark_id(pid, nid)
+    journal.mark(key, state="writing", after=after, ops=ops, public_before=expected, mark_id=mid)
+    mark = (mid, {"preview_id": pid, "key": key, "notice_id": nid,
+                  "at": datetime.now(KST).isoformat(timespec="seconds")})
     try:
-        ok = _commit(sink, nid, expected, ops)
+        ok = _commit(sink, nid, expected, ops, mark)
     except ReprocessError:
         raise
-    except Exception as ex:  # 게시 대상 오류: Firestore는 트랜잭션이라 아무것도 쓰지 않았다. 이 키에서 멈춘다
+    except Exception as ex:  # 게시 대상 오류: 쓰였는지는 다음 실행이 완료 표시로 판단한다. 이 키에서 멈춘다
         raise ReprocessError(f"{key} 게시 중 오류로 멈춤({type(ex).__name__}: {ex})"[:300]) from ex
     if not ok:
         journal.mark(key, state="aborted")
@@ -480,28 +497,33 @@ def _write(key: str, after: dict, ops: list[dict], *, expected: str | None, sink
     return True
 
 
-def _resume(e: dict, j: dict, current: dict, record, *, sink, notices, journal: Journal, save_notices) -> dict:
-    """지난 실행이 멈춘 키. 게시 대상에 이미 썼으면 로컬만 마무리하고, 아직이면 미리보기 때 공개본 그대로일 때만 쓴다.
-    그 사이 운영자가 내리는 등 공개본이 둘 다 아니면 보류한다(다시 게시하지 않음)."""
+_RESUME_FIELDS = ("after", "ops", "public_before", "mark_id")
+
+
+def _resume(e: dict, j: dict, current: dict, record, *, pid: str, sink, notices, journal: Journal,
+            save_notices) -> dict:
+    """지난 실행이 멈춘 키. 완료 표시가 있으면(쓰기와 같은 트랜잭션) 로컬만 마무리하고, 없으면 쓰기가 안 된 것이므로
+    미리보기 때 공개본 그대로일 때만 쓴다. 그 사이 공개본이 바뀌었으면 보류한다(내린 공고를 다시 게시하지 않음)."""
     key = e["key"]
+    missing = [f for f in _RESUME_FIELDS if f not in j]
+    if missing:  # 예전 형식·손상된 진행 기록: 이 키만 보류하고 다음 키로
+        return {"key": key, "status": "held", "reason": "journal_entry_incomplete", "missing": missing}
     local_ok = fingerprint(current) in (e["before_fingerprint"], fingerprint(j["after"]))
     if not local_ok or record.notice_version != e["record_notice_version"]:
         return {"key": key, "status": "held", "reason": "interrupted_then_changed",
                 "since_preview": diff_fields(e["before"], _shown(current))}
-    nid = j["after"]["notice_id"]
-    public_now = fingerprint(sink.get_public(nid))
-    if j["state"] == "written" or (public_now == j["public_after"] and j["public_after"] != j["public_before"]):
+    if j["state"] == "written" or _get_mark(sink, j["mark_id"]) is not None:
         _finish_local(key, j["after"], notices=notices, journal=journal, save_notices=save_notices)
         return {"key": key, "status": "resumed_local"}  # 게시 대상은 끝났고 notices.json만 맞춤
-    if public_now != j["public_before"] or not _write(
-            key, j["after"], j["ops"], expected=j["public_before"], sink=sink, notices=notices, journal=journal,
-            save_notices=save_notices):
+    if fingerprint(sink.get_public(j["after"]["notice_id"])) != j["public_before"] or not _write(
+            key, j["after"], j["ops"], expected=j["public_before"], pid=pid, sink=sink, notices=notices,
+            journal=journal, save_notices=save_notices):
         journal.mark(key, state="aborted")
         return {"key": key, "status": "held", "reason": "public_changed_while_interrupted"}
     return {"key": key, "status": "resumed"}
 
 
-def _apply_one(e: dict, *, store, sink, notices, today, analyzer, journal: Journal, save_notices) -> dict:
+def _apply_one(e: dict, *, pid: str, store, sink, notices, today, analyzer, journal: Journal, save_notices) -> dict:
     key = e["key"]
     current = notices.get(key)
     record = store.get(key)
@@ -512,7 +534,8 @@ def _apply_one(e: dict, *, store, sink, notices, today, analyzer, journal: Journ
     if j.get("state") == "done":
         return {"key": key, "status": "already_applied"}  # 이 미리보기로 게시 대상과 notices.json 모두 끝낸 키만
     if j.get("state") in ("writing", "written"):
-        return _resume(e, j, current, record, sink=sink, notices=notices, journal=journal, save_notices=save_notices)
+        return _resume(e, j, current, record, pid=pid, sink=sink, notices=notices, journal=journal,
+                       save_notices=save_notices)
 
     reason = None
     if fingerprint(current) != e["before_fingerprint"]:
@@ -542,8 +565,8 @@ def _apply_one(e: dict, *, store, sink, notices, today, analyzer, journal: Journ
                 "vs_preview": diff_fields(e["after"], after), "writes_now": _op_shape(ops),
                 "writes_preview": e["writes"], "new_diff": diff_fields(current, after)}
     # 재분석하는 동안 공개본이 바뀌었을 수 있다: 미리보기 때 공개본 그대로인지 쓰기와 같은 트랜잭션에서 다시 본다
-    if not _write(key, after, ops, expected=e["public_fingerprint"], sink=sink, notices=notices, journal=journal,
-                  save_notices=save_notices):
+    if not _write(key, after, ops, expected=e["public_fingerprint"], pid=pid, sink=sink, notices=notices,
+                  journal=journal, save_notices=save_notices):
         return {"key": key, "status": "held", "reason": "public_changed_since_preview"}
     return {"key": key, "status": "applied", "outcome": outcome}
 

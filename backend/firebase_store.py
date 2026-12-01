@@ -15,7 +15,7 @@ from google.auth.credentials import AnonymousCredentials
 
 from backend.agent.credits import CreditState, Hold, LedgerEntry
 from backend.api.deps import Caller
-from backend.publish import NOTICES, REVIEW_QUEUE, SAVED, USERS
+from backend.publish import NOTICES, REPROCESS_MARKS, REVIEW_QUEUE, SAVED, USERS
 from backend.collectors.mjc_kakao.inbox import INBOX as KAKAO_INBOX
 
 _PROFILE_FIELDS = ("university_id", "major_id", "grade", "enrollment_status", "interest_ids", "target_role_ids", "updated_at", "agent_consent")
@@ -273,11 +273,12 @@ class FirestoreSink(_Base):
     def delete_review(self, notice_id):
         self.db.collection(REVIEW_QUEUE).document(notice_id).delete()
 
-    def commit_notice_ops(self, notice_id, check, ops) -> bool:
+    def commit_notice_ops(self, notice_id, check, ops, mark: tuple[str, dict] | None = None) -> bool:
         """한 공고의 쓰기 묶음을 트랜잭션 하나로: 공개본을 읽어 check(공개본 또는 None)가 참일 때만 ops를 모두 쓴다.
 
         선별 재처리(reprocess_keys)용. 확인과 쓰기 사이에 다른 실행이 공개본을 바꾸면 Firestore가 트랜잭션을 다시 돌려
         check를 다시 본다. ops는 같은 공고에 대한 put_public·delete_public·touch_public·put_review·delete_review 기록이다.
+        mark=(문서 ID, 내용)이면 같은 트랜잭션에서 reprocess_marks에 완료 표시를 남긴다(쓰기와 표시가 함께 되거나 둘 다 안 됨).
         """
         public = self.db.collection(NOTICES).document(notice_id)
         review = self.db.collection(REVIEW_QUEUE).document(notice_id)
@@ -306,9 +307,15 @@ class FirestoreSink(_Base):
                     transaction.delete(review)
                 else:
                     raise ValueError(kind)
+            if mark is not None:
+                transaction.set(self.db.collection(REPROCESS_MARKS).document(mark[0]), mark[1])
             return True
 
         return run(self.db.transaction())
+
+    def get_reprocess_mark(self, mark_id):
+        snap = self.db.collection(REPROCESS_MARKS).document(mark_id).get()
+        return snap.to_dict() if snap.exists else None
 
 
 class FirestoreKakaoInbox(_Base):

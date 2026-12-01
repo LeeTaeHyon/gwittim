@@ -128,8 +128,10 @@ def test_commit_notice_ops_checks_public_in_same_transaction(app):
     expected = fingerprint(sink.get_public(nid))
     ops = [{"op": "put_public", "notice_id": nid, "notice": new}, {"op": "delete_review", "notice_id": nid}]
 
-    assert sink.commit_notice_ops(nid, lambda doc: fingerprint(doc) == expected, ops) is True
+    mark = (f"test_{nid}", {"key": "synthetic:1", "notice_id": nid})
+    assert sink.commit_notice_ops(nid, lambda doc: fingerprint(doc) == expected, ops, mark=mark) is True
     assert sink.get_public(nid) == new
+    assert sink.get_reprocess_mark(f"test_{nid}") == mark[1]  # 쓰기와 같은 트랜잭션에서 완료 표시
     assert sink.db.collection("review_queue").document(nid).get().exists is False
 
     touch = [{"op": "touch_public", "notice_id": nid, "fields": {"poster_url": None}}]
@@ -137,5 +139,6 @@ def test_commit_notice_ops_checks_public_in_same_transaction(app):
     assert "poster_url" not in sink.get_public(nid)
 
     sink.delete_public(nid)  # 운영자가 내림
-    assert sink.commit_notice_ops(nid, lambda doc: fingerprint(doc) == expected, ops) is False
-    assert sink.get_public(nid) is None
+    refused = (f"test2_{nid}", {"key": "synthetic:1"})
+    assert sink.commit_notice_ops(nid, lambda doc: fingerprint(doc) == expected, ops, mark=refused) is False
+    assert sink.get_public(nid) is None and sink.get_reprocess_mark(f"test2_{nid}") is None  # 쓰지 않으면 표시도 없음
