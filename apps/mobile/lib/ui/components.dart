@@ -694,7 +694,12 @@ Widget gwTransition(Animation<double> animation, Widget child, {bool rise = fals
 }
 
 /// 공통 화면 이동. 애니메이션 줄이기 설정이면 바로 바뀐다.
+/// iOS(시연 빌드)는 테마의 기본 전환(MaterialPageRoute → CupertinoPageTransitionsBuilder)을 써서
+/// 화면 왼쪽 끝에서 밀어 뒤로 갈 수 있다. rise 화면은 아래에서 올라오고 밀어서 닫히지 않는다(닫기로 닫음).
 Route<T> gwRoute<T>(BuildContext context, WidgetBuilder builder, {bool rise = false}) {
+  if (Theme.of(context).platform == TargetPlatform.iOS) {
+    return MaterialPageRoute<T>(builder: builder, fullscreenDialog: rise);
+  }
   final duration = MediaQuery.maybeDisableAnimationsOf(context) == true
       ? Duration.zero
       : const Duration(milliseconds: 320);
