@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
 import 'format.dart' show keepAll;
+import 'icons.dart';
 import 'theme.dart';
 
 /// 마감 알림 권한을 묻기 전 앱 안 안내 창 (D-061, ui-style §6 예외, 2026-12-01 팀장 결정 B안).
 ///
+/// 처음 공고를 저장한 직후에만 뜨므로 제목은 저장 완료('공고를 저장했습니다')이고, 그 아래에서 알림을 묻는다
+/// ('나중에'를 골라도 저장이 끝난 것을 같은 창에서 알 수 있게, ux-feedback-1201-spec §B).
 /// 확인 팝업(글자 버튼 둘)과 달리 알림 시점을 세 줄로 보이고 아래에 꽉 찬 '알림 받기'를 둔다.
 /// '알림 받기'면 true, '나중에'나 바깥을 누르면 false. 시점 문구는 `reminders.dart`의 예약 규칙과 같아야 한다.
 Future<bool> showReminderAskDialog(BuildContext context) async {
@@ -43,17 +46,23 @@ class ReminderAskDialog extends StatelessWidget {
                   width: 56,
                   height: 56,
                   decoration: BoxDecoration(color: c.lime, shape: BoxShape.circle),
-                  child: Icon(Icons.notifications_rounded, size: 28, color: c.limeInk),
+                  child: GwIcon(GwGlyph.saved, filled: true, size: 28, color: c.limeInk),
                 ),
               ),
               const SizedBox(height: 14),
               Semantics(
                 header: true,
                 child: Text(
-                  '마감 알림을 받으시겠습니까?',
+                  '공고를 저장했습니다',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, height: 1.35, color: c.ink),
                 ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '마감 알림을 받으시겠습니까?',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink),
               ),
               const SizedBox(height: 16),
               Container(
