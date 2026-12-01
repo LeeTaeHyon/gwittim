@@ -6,6 +6,7 @@
   DELETE /v1/profile               탈퇴: 프로필·저장 삭제 (SPEC §10)
   GET    /v1/recommendations       list_recommendations
   GET    /v1/notices/{notice_id}   get_notice
+  GET    /v1/notices/{notice_id}/eligibility  get_notice_eligibility: 내 프로필 기준 판정만 (추천 제외 규칙 없음, D-073)
   GET    /v1/saved                 list_saved_notices
   PUT    /v1/saved/{notice_id}     save_notice (반복 요청 안전)
   DELETE /v1/saved/{notice_id}     delete_saved_notice (반복 요청 안전)
@@ -35,7 +36,8 @@ from backend.agent import service as agent
 from backend.collectors.mjc_kakao.inbox import InboxError, accept
 from backend.contracts import schema_errors
 from backend.dictionaries import codes, unknown_profile_codes, unlisted_with_major
-from backend.recommendation import recommend
+from backend.recommendation import evaluate, recommend
+from backend.recommendation.config import RANKING_VERSION
 from backend.shared_notices import service as shared
 
 from .deps import Caller, Deps, delete_user_data
@@ -189,6 +191,23 @@ def create_app(deps: Deps) -> FastAPI:
         if notice is None:
             raise ApiError("not_found")
         return notice
+
+    @app.get("/v1/notices/{notice_id}/eligibility")
+    def get_notice_eligibility(notice_id: str, uid: str = Depends(current_uid)):
+        # 판정만 돌려준다(D-073). 추천 제외 규칙·점수는 없고, 아무것도 저장하지 않는다
+        notice = deps.notices.get(notice_id)
+        if notice is None:
+            raise ApiError("not_found")
+        profile = deps.profiles.get(uid) or _empty_profile()
+        status, results = evaluate(notice["eligibility"], profile)
+        return {
+            "notice_id": notice["notice_id"],
+            "notice_version": notice["notice_version"],
+            "eligibility_status": status,
+            "condition_results": results,
+            "generated_at": deps.now_iso(),
+            "ranking_version": RANKING_VERSION,
+        }
 
     @app.get("/v1/saved")
     def list_saved(uid: str = Depends(current_uid)):

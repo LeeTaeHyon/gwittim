@@ -97,6 +97,9 @@ class FakeCaseRepository implements NoticeRepository {
   Future<RecommendationList> searchNotices({String query = '', String? category}) => listRecommendations();
 
   @override
+  Future<Recommendation?> getEligibility(String noticeId) async => null;
+
+  @override
   Future<Notice?> getNotice(String noticeId) async =>
       notices[noticeId] ??
       [

@@ -1,0 +1,21 @@
+{
+  "notice_id": "n_synthetic_0001",
+  "notice_version": 2,
+  "eligibility_status": "met",
+  "condition_results": [
+    {
+      "field": "grade",
+      "status": "met",
+      "evidence": "2~3학년",
+      "unknown_reason": null
+    },
+    {
+      "field": "enrollment_status",
+      "status": "met",
+      "evidence": "재학생",
+      "unknown_reason": null
+    }
+  ],
+  "generated_at": "2026-10-17T03:05:00Z",
+  "ranking_version": "rank-0.8"
+}

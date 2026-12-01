@@ -733,6 +733,14 @@ class CaseTrackingRepository implements NoticeRepository, WrappingRepository {
     return notice;
   }
 
+  /// 받은 판정은 지원 건에도 남긴다(저장 경로와 상관없이). 저장하지 않은 공고의 기록은 만들지 않는다.
+  @override
+  Future<Recommendation?> getEligibility(String noticeId) async {
+    final rec = await _inner.getEligibility(noticeId);
+    if (rec != null) _lastStatus[noticeId] = rec.eligibilityStatus;
+    return rec;
+  }
+
   @override
   Future<Map<String, String>> categoryNames() => _inner.categoryNames();
 

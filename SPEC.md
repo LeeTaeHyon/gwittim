@@ -285,6 +285,7 @@ balance(0~5), next_refill_at(다음 충전 시각, 최대 보유면 `null`, 게�
 | get/update_profile | 인증 사용자, 프로필 | UserProfile |
 | list_recommendations | 인증 사용자, limit, cursor, 선택: q(검색어, 50자 이내), category(분류 코드) | RecommendationItem + Notice 요약, next_cursor, generated_at. q·category가 있으면 추천 후보 중 제목·요약에 q가 든(띄어쓰기·대소문자 무시) 그 분류 공고만, 순서는 같다(D-026) |
 | get_notice | notice_id | 공개된 Notice 또는 not_found |
+| get_notice_eligibility | 인증 사용자, notice_id | 내 프로필 기준 지원 조건 판정(eligibility_status, condition_results, notice_version, generated_at, ranking_version) 또는 not_found. 추천 제외 규칙은 적용하지 않고 판정만 한다. 앱은 공고 본문과 notice_version이 같을 때만 판정을 보인다(D-073) |
 | save_notice | 인증 사용자, notice_id | SavedNotice |
 | delete_saved_notice | 인증 사용자, notice_id | 삭제 결과. 반복 요청 안전 |
 | list_saved_notices | 인증 사용자, cursor | SavedNotice + 최신 공고 상태 |

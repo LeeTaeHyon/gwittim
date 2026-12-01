@@ -55,6 +55,7 @@ Notice reportNotice({
 Recommendation rec(String status, {List<ConditionResult> results = const [], List<String> reasons = const []}) =>
     Recommendation(
       noticeId: 'n',
+      noticeVersion: 1, // reportNotice의 버전과 같아야 리포트가 판정을 쓴다 (D-073)
       score: null,
       eligibilityStatus: status,
       reasonCodes: reasons,

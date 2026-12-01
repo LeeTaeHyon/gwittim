@@ -82,7 +82,7 @@ void main() {
 
   testWidgets('결론 카드: 로그인 이름이 있으면 OO님 기준, 게스트면 없음', (tester) async {
     final a = summaryOf('a', deadline: seoul('2026-12-01', '10:00'));
-    const rec = Recommendation(noticeId: 'a', score: 0.5, eligibilityStatus: 'needs_check', reasonCodes: []);
+    const rec = Recommendation(noticeId: 'a', noticeVersion: 1, score: 0.5, eligibilityStatus: 'needs_check', reasonCodes: []);
     Future<void> show({required bool guest, String? name}) async {
       final store = ApplicationCaseStore(storage: MemoryCaseStorage());
       await store.load();

@@ -75,7 +75,8 @@ class ApiNoticeRepository implements NoticeRepository, SharedNoticeApi {
       request.body = jsonEncode(body);
     }
     try {
-      return await http.Response.fromStream(await _client.send(request).timeout(wait));
+      // 한도는 응답 머리와 본문 읽기를 합친 전체에 건다(본문이 끝나지 않아도 멈추지 않게)
+      return await (() async => http.Response.fromStream(await _client.send(request)))().timeout(wait);
     } on TimeoutException {
       throw const RepositoryException(RepositoryErrorKind.unavailable);
     } on SocketException {
@@ -110,6 +111,23 @@ class ApiNoticeRepository implements NoticeRepository, SharedNoticeApi {
       return await call();
     } on RepositoryException catch (e) {
       if (e.kind == RepositoryErrorKind.notFound) return null;
+      rethrow;
+    }
+  }
+
+  /// 공고 1건 판정 요청 제한 (eligibility-anywhere-spec §4.1). 일반 요청 15초와 따로 둔다. 응답 머리와 본문 읽기를 합친 전체에 건다.
+  static const eligibilityTimeout = Duration(seconds: 8);
+
+  @override
+  Future<Recommendation?> getEligibility(String noticeId) async {
+    try {
+      return await _orNullIfNotFound(
+        () async => Recommendation.fromJson(
+          _json(await _send('GET', 'v1/notices/${Uri.encodeComponent(noticeId)}/eligibility', wait: eligibilityTimeout)),
+        ),
+      );
+    } on RepositoryException catch (e) {
+      if (e.kind == RepositoryErrorKind.unavailable) return null;
       rethrow;
     }
   }
