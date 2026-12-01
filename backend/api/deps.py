@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any, Protocol
 
 from backend.agent.credits import CreditState
+from backend.analysis.notice import closed_by_date
 
 KST = timezone(timedelta(hours=9), "Asia/Seoul")
 
@@ -162,6 +163,43 @@ class CachedNoticeReader:
             self._cached = self.inner.list_published()
             self._at = self._now()
         return self._cached
+
+
+class DateCorrectedNoticeReader:
+    """읽을 때 날짜로 모집 상태를 바로잡는다 (D-074).
+
+    배치는 그때 다시 만든 공고의 상태만 계산한다. 목록에서 밀려난 학교 공고나 분석 버전이 다른 교외 공고는 마감이 지나도 저장된
+    open이 남을 수 있어, 서버가 돌려주기 전에 오늘(KST) 날짜로 한 번 더 본다. 저장된 상태가 open·unknown이고 다시 계산한 값이
+    closed일 때만 closed로 바꾼 사본을 돌려주고, 저장된 문서·캐시는 바꾸지 않는다. 이미 closed·removed인 공고는 다시 열지 않고,
+    마감 날짜·시각·시간대·changed_fields 등 다른 칸은 건드리지 않는다. 캐시(CachedNoticeReader) 바깥에 둬서 자정이 지나면
+    캐시 안의 공고도 바로 바뀐다.
+    """
+
+    def __init__(self, inner: NoticeReader, today: Callable[[], date]):
+        self.inner = inner
+        self._today = today
+
+    def __getattr__(self, name):
+        # get·list_published 밖의 속성(메모리 저장소의 notices 등)은 안쪽 저장소의 것을 그대로 쓴다
+        if name in ("inner", "_today"):  # 초기화 전(복사 등)에 스스로를 찾으며 끝없이 돌지 않게
+            raise AttributeError(name)
+        return getattr(self.inner, name)
+
+    def _fix(self, notice: dict | None, today: date) -> dict | None:
+        if notice is None:
+            return None
+        try:
+            closed = closed_by_date(notice, today)
+        except (KeyError, TypeError, ValueError):
+            return notice  # 꼴이 다른 문서는 그대로 둔다(읽기 보정이 응답을 깨지 않게)
+        return notice if closed is None else closed
+
+    def get(self, notice_id):
+        return self._fix(self.inner.get(notice_id), self._today())
+
+    def list_published(self):
+        today = self._today()
+        return [self._fix(n, today) for n in self.inner.list_published()]
 
 
 @dataclass
