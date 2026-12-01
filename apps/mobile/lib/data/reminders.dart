@@ -22,11 +22,11 @@ const eveHour = 20;
 /// 예약하는 최대 건수(앞날부터). 하루 최대 2번이라 60건이면 한 달 치다
 const maxScheduled = 60;
 
-enum ReminderKind { start, twoDays, due, dueEve }
+enum ReminderKind { start, sevenDays, threeDays, twoDays, due, dueEve }
 
 /// 알림을 만들 지원 건 한 건의 자료
 class ReminderInput {
-  const ReminderInput({required this.notice, this.applicationStart, this.todoLeft});
+  const ReminderInput({required this.notice, this.applicationStart, this.todoLeft, this.preparing = false});
 
   final NoticeSummary notice;
 
@@ -35,6 +35,9 @@ class ReminderInput {
 
   /// 남은 할 일 수. 상세 분석이 없으면 null
   final int? todoLeft;
+
+  /// 지금 상태가 준비 중인가(D-072: 준비 중이면서 할 일이 남았으면 마감 7일·3일 전도 알림)
+  final bool preparing;
 }
 
 /// 예약할 알림 한 건. [payload]는 한 공고면 공고 id, 묶음이면 '' (누르면 저장함으로).
@@ -73,6 +76,8 @@ DateTime _on(DateInfo d, int dayOffset, int hour) => DateTime(d.day.year, d.day.
 
 const _kindLabel = {
   ReminderKind.start: '오늘 신청 시작',
+  ReminderKind.sevenDays: '마감 7일 전',
+  ReminderKind.threeDays: '마감 3일 전',
   ReminderKind.twoDays: '마감 2일 전',
   ReminderKind.due: '오늘 마감',
   ReminderKind.dueEve: '내일 마감',
@@ -82,7 +87,9 @@ const _kindLabel = {
 ///
 /// | 언제 | 시각 | 문구 |
 /// | 신청 시작 당일 | 09:00 | 오늘 신청 시작 |
-/// | 마감 2일 전 | 09:00 | 마감 2일 전 · 할 일 N개 남음 |
+/// | 마감 7일 전 | 09:00 | 마감 7일 전 · 할 일 N개 남음 (준비 중이고 할 일이 남았을 때만, D-072) |
+/// | 마감 3일 전 | 09:00 | 마감 3일 전 · 할 일 N개 남음 (같은 조건) |
+/// | 마감 2일 전 | 09:00 | 마감 2일 전 · 준비 단계 문구([_stageText]) |
 /// | 마감 당일 | 09:00(마감 시각이 10:00 이전이면 전날 20:00) | 오늘 18:00 마감 / 오늘 마감 |
 ///
 /// 같은 시각이면 한 알림으로 묶는다. 시각이 하루 두 개(09:00·20:00)뿐이라 하루 최대 2번이다.
@@ -93,6 +100,10 @@ List<PlannedReminder> planReminders(Iterable<ReminderInput> inputs, DateTime now
     if (start != null) events.add(_Event(_on(start, 0, reminderHour), ReminderKind.start, input));
     final deadline = input.notice.applicationDeadline;
     if (deadline != null && !deadlinePassed(deadline, now)) {
+      if (input.preparing && (input.todoLeft ?? 0) > 0) {
+        events.add(_Event(_on(deadline, -7, reminderHour), ReminderKind.sevenDays, input));
+        events.add(_Event(_on(deadline, -3, reminderHour), ReminderKind.threeDays, input));
+      }
       events.add(_Event(_on(deadline, -2, reminderHour), ReminderKind.twoDays, input));
       final early = deadline.hasTime && deadline.time!.compareTo(earlyDeadlineBefore) < 0;
       events.add(
@@ -115,11 +126,24 @@ List<PlannedReminder> planReminders(Iterable<ReminderInput> inputs, DateTime now
   return out;
 }
 
+/// 마감 N일 전 알림 뒤에 붙는 준비 단계 문구(D-072). 사용자가 직접 누른 기록(상태·할 일 체크)만 옮긴다.
+/// 할 일 목록이 없는 공고(상세 분석 없음)는 붙이지 않는다.
+///
+/// | 저장만 함 | 준비 시작 전 |
+/// | 준비 중, 할 일 남음 | 할 일 N개 남음 |
+/// | 준비 중, 할 일 다 체크 | 할 일 완료, 신청 전 |
+String? _stageText(ReminderInput input) {
+  final left = input.todoLeft;
+  if (left == null) return null;
+  if (!input.preparing) return '준비 시작 전';
+  return left > 0 ? '할 일 $left개 남음' : '할 일 완료, 신청 전';
+}
+
 String _body(_Event e) => switch (e.kind) {
   ReminderKind.start => '오늘 신청 시작',
-  ReminderKind.twoDays => [
-    '마감 2일 전',
-    if ((e.input.todoLeft ?? 0) > 0) '할 일 ${e.input.todoLeft}개 남음',
+  ReminderKind.sevenDays || ReminderKind.threeDays || ReminderKind.twoDays => [
+    _kindLabel[e.kind]!,
+    ?_stageText(e.input),
   ].join(' · '),
   // 마감 문구는 앱 안 남은 날 문구와 같은 함수(care-loop-impl-spec §3.3). 울리는 시각 기준으로 만든다
   ReminderKind.due || ReminderKind.dueEve => remainingText(e.input.notice, e.at),
@@ -396,12 +420,15 @@ class ReminderService extends ChangeNotifier {
     if (cases != null) {
       for (final e in _saved) {
         final kase = cases[e.notice.noticeId];
-        if (kase == null || isEnded(effectiveState(kase, e.notice, now))) continue;
+        if (kase == null) continue;
+        final state = effectiveState(kase, e.notice, now);
+        if (isEnded(state)) continue;
         inputs.add(
           ReminderInput(
             notice: e.notice,
             applicationStart: kase.applicationStart,
             todoLeft: cases.todoRemaining(e.notice.noticeId),
+            preparing: state == CaseState.preparing,
           ),
         );
       }
