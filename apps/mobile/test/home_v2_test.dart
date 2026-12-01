@@ -338,8 +338,8 @@ void main() {
       expect(detailedReason(r(['role_match', 'interest_match']), notice, profile, names), '관심 분야 AI·데이터');
       expect(detailedReason(r(['interest_match']), notice, const UserProfile(interestIds: ['other']), names), isNull);
       expect(detailedReason(null, notice, profile, names), isNull);
-      // label: 공고 탭 카드 첫 줄용 이름만 (A.1). 전공은 어느 쪽이든 '… 전공'
-      expect(detailedReason(r(['interest_match']), notice, profile, names, label: true), 'AI·데이터');
+      // parts: 한 번 찾아 이름만(공고 탭 카드 첫 줄, A.1)·머리말 붙은 문구 둘 다. 전공은 둘 다 '… 전공'
+      expect(detailedReasonParts(r(['interest_match']), notice, profile, names)?.name, 'AI·데이터');
       final roleNotice = Notice(
         summary: n,
         sourceId: null,
@@ -352,10 +352,14 @@ void main() {
         relatedMajors: const ['ee'],
       );
       expect(detailedReason(r(['role_match']), roleNotice, profile, names), '희망 직무 전자·전기 엔지니어');
-      expect(detailedReason(r(['role_match']), roleNotice, profile, names, label: true), '전자·전기 엔지니어');
+      expect(
+        detailedReasonParts(r(['role_match']), roleNotice, profile, names),
+        (name: '전자·전기 엔지니어', spoken: '희망 직무 전자·전기 엔지니어'),
+      );
+      expect(detailedReasonParts(r(['role_match']), roleNotice, profile, names)?.name, '전자·전기 엔지니어');
       expect(detailedReason(r(['major_match']), roleNotice, profile, names), '전자공학과 전공');
-      expect(detailedReason(r(['major_match']), roleNotice, profile, names, label: true), '전자공학과 전공');
-      expect(detailedReason(r(['interest_match']), notice, const UserProfile(interestIds: ['other']), names, label: true), isNull);
+      expect(detailedReasonParts(r(['major_match']), roleNotice, profile, names)?.name, '전자공학과 전공');
+      expect(detailedReasonParts(r(['interest_match']), notice, const UserProfile(interestIds: ['other']), names)?.name, isNull);
     });
   });
 

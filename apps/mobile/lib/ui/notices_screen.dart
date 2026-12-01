@@ -11,7 +11,7 @@ import 'common.dart';
 import 'components.dart';
 import 'external_search_screen.dart';
 import 'format.dart';
-import 'home_sections.dart' show detailedReason;
+import 'home_sections.dart' show detailedReasonParts;
 import 'home_widgets.dart' show PosterFill;
 import 'icons.dart';
 import 'report_screen.dart';
@@ -84,10 +84,7 @@ class NoticesScreenState extends State<NoticesScreen> {
         ({String name, String spoken})? reason;
         if (personalized) {
           try {
-            final names = await (_names ??= _loadNames());
-            final spoken = detailedReason(e.recommendation, notice, _profile, names);
-            final name = detailedReason(e.recommendation, notice, _profile, names, label: true);
-            if (spoken != null && name != null) reason = (name: name, spoken: spoken);
+            reason = detailedReasonParts(e.recommendation, notice, _profile, await (_names ??= _loadNames()));
           } catch (_) {
             _names = null; // 사전을 못 받았으면 이유 없이 포스터만
           }
