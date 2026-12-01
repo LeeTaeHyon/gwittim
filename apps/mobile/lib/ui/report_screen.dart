@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data/application_case.dart';
+import '../data/cached_repository.dart' show forgetCachedNotice;
 import '../data/models.dart';
 import '../data/repository.dart';
 import 'agent_data.dart';
@@ -117,7 +120,7 @@ const notFoundOtherLabel = '그 밖의 지원 조건은 공고에서 찾지 못�
 final _privateCondition = RegExp(r'평점|학점|성적|소득|연령|나이');
 
 /// 지원 전 체크리스트 (D-009). 판정은 서버의 condition_results를 그대로 쓰고, 앱은 다시 판정하지 않는다.
-/// 추천을 거치지 않고 들어오면(저장 목록) 판정 없이 공고 조건과 근거만 보인다.
+/// [recommendation]이 null이면(판정을 못 받았을 때) 판정 없이 공고 조건과 근거만 보인다. 리포트는 어느 경로로 열어도 판정을 받아 쓴다(D-073).
 List<CheckRow> checklistRows(
   Notice notice,
   Recommendation? recommendation,
@@ -255,6 +258,7 @@ class ReportScreen extends StatefulWidget {
   final OpenUrl openUrl;
 
   /// 추천 목록에서 들어오면 조건 판정과 추천 이유를 함께 보인다.
+  /// 판정은 공고 본문과 notice_version이 같을 때만 쓰고, 없거나 어긋나면 서버에서 1건 판정을 받는다 (D-073).
   final Recommendation? recommendation;
   final DateTime? today;
 
@@ -268,10 +272,35 @@ class ReportScreen extends StatefulWidget {
   State<ReportScreen> createState() => _ReportScreenState();
 }
 
+/// 공고 응답이 온 뒤 판정을 기다리는 첫 그림 대기 한도 (eligibility-anywhere-spec §4.4).
+/// 넘으면 본문을 먼저 그리고 조건 줄·체크리스트는 자리표시로 둔다.
+const eligibilityFirstPaintWait = Duration(milliseconds: 1500);
+
+/// 판정 요청이 시작된 때부터 판정 전체(버전이 어긋나 다시 받는 일 포함)를 기다리는 한도 (eligibility-anywhere-spec §4.4).
+/// ApiNoticeRepository.eligibilityTimeout과 같은 8초다. 넘으면 판정 없이 두고 그 뒤에 끝나는 일은 무시한다.
+const eligibilityRequestDeadline = Duration(seconds: 8);
+
+typedef _Settled = ({Notice notice, Recommendation? rec});
+
 class _ReportScreenState extends State<ReportScreen> {
-  late Future<Notice?> _future = widget.shared != null
-      ? Future.value(widget.shared!.notice)
-      : widget.repository.getNotice(widget.noticeId);
+  late Future<Notice?> _future = _load();
+
+  /// 화면에 쓰는 판정. 공고 본문과 notice_version이 같은 것만 들어온다(없으면 판정 없는 화면). D-073
+  Recommendation? _rec;
+
+  /// 목록에서 넘긴 판정을 그대로 쓰는가(추천 이유는 이때만 그린다)
+  bool _recFromList = false;
+
+  /// 판정을 아직 기다리는 중(조건 줄·체크리스트는 자리표시)
+  bool _eligPending = false;
+
+  /// 늦게 온 판정과 함께 버전이 바뀐 공고를 다시 받았을 때의 새 본문
+  Notice? _refetched;
+  Timer? _waitTimer;
+  Timer? _deadlineTimer;
+
+  /// 불러오기 세대. 다시 불러오면 이전 일은 결과를 버린다
+  int _gen = 0;
   SavedEntry? _savedEntry;
   bool? _saved;
 
@@ -301,6 +330,164 @@ class _ReportScreenState extends State<ReportScreen> {
     super.initState();
     _loadExtras();
     _refreshAgent();
+  }
+
+  @override
+  void dispose() {
+    _waitTimer?.cancel();
+    _deadlineTimer?.cancel();
+    super.dispose();
+  }
+
+  /// 공고를 받고, 화면에 쓸 판정을 고른다 (eligibility-anywhere-spec §4.2~4.4).
+  /// 공고 응답 오류는 그대로 던진다(오류 화면). 판정 쪽 오류는 모두 '판정 없음'으로 처리한다.
+  Future<Notice?> _load() async {
+    final gen = ++_gen;
+    _waitTimer?.cancel();
+    _deadlineTimer?.cancel();
+    _rec = null;
+    _recFromList = false;
+    _eligPending = false;
+    _refetched = null;
+    // await 뒤에는 widget을 읽지 않는다(화면이 닫힌 뒤에도 끝나는 일이 있음)
+    final repo = widget.repository;
+    final id = widget.noticeId;
+    final given = widget.recommendation;
+    final shared = widget.shared;
+    bool live() => mounted && gen == _gen;
+    if (shared != null) {
+      _rec = shared.asRecommendation; // 같은 응답에서 온 판정이라 다시 묻지 않는다
+      return shared.notice;
+    }
+    final noticeFuture = repo.getNotice(id);
+    // 판정 요청이 시작되는 순간부터 8초 한도를 센다
+    Completer<void>? deadline;
+    // 판정은 시작하는 순간 한도와 겨루게 묶는다. 나중에(공고가 온 뒤) 묶으면 어느 쪽이 먼저 끝났는지 알 수 없다
+    Future<Object?>? early;
+    if (given == null) {
+      deadline = _startDeadline();
+      early = _bounded(_fetchEligibility(repo, id), deadline); // 공고와 함께 시작
+    }
+    final notice = await noticeFuture;
+    if (!live() || notice == null || given?.noticeVersion == notice.summary.noticeVersion) {
+      _deadlineTimer?.cancel();
+      if (live() && notice != null) {
+        _rec = given;
+        _recFromList = true;
+      }
+      return notice;
+    }
+    deadline ??= _startDeadline();
+    final settled = _settle(repo, id, notice, early ?? _bounded(_fetchEligibility(repo, id), deadline), deadline, live);
+    final quick = Completer<_Settled?>();
+    _waitTimer = Timer(eligibilityFirstPaintWait, () {
+      if (!quick.isCompleted) quick.complete(null);
+    });
+    settled.then(
+      (s) {
+        _waitTimer?.cancel();
+        _deadlineTimer?.cancel();
+        if (!quick.isCompleted) quick.complete(s);
+      },
+      onError: (Object _) {
+        if (!quick.isCompleted) quick.complete(null);
+      },
+    );
+    final first = await quick.future;
+    if (!live()) return notice;
+    if (first != null) {
+      _rec = first.rec;
+      return first.notice;
+    }
+    _eligPending = true;
+    settled.then(
+      (s) {
+        if (!live()) return;
+        setState(() {
+          _eligPending = false;
+          _rec = s.rec;
+          if (!identical(s.notice, notice)) _refetched = s.notice;
+        });
+      },
+      onError: (Object _) {
+        if (!live()) return;
+        setState(() => _eligPending = false); // 판정 없는 화면
+      },
+    );
+    return notice;
+  }
+
+  /// 판정 요청 시작 시각부터 [eligibilityRequestDeadline]이 지나면 끝나는 한도
+  Completer<void> _startDeadline() {
+    final c = Completer<void>();
+    _deadlineTimer?.cancel();
+    _deadlineTimer = Timer(eligibilityRequestDeadline, () {
+      if (!c.isCompleted) c.complete();
+    });
+    return c;
+  }
+
+  /// 한도가 먼저 지났다는 표시 ([_bounded])
+  static final Object _expired = Object();
+
+  /// [work]와 [deadline] 중 **실제로 먼저 끝난 쪽**의 값. 한도가 먼저면 [_expired].
+  /// 일을 시작하는 순간에 불러야 한다(둘 다 끝난 뒤에 부르면 끝난 순서를 알 수 없다).
+  /// 한도 전에 끝난 판정은 공고가 늦어도 쓰고, 한도 뒤에 끝난 판정은 공고보다 먼저 와 있어도 버린다.
+  Future<Object?> _bounded(Future<Object?> work, Completer<void> deadline) {
+    final out = Completer<Object?>();
+    work.then(
+      (v) {
+        if (!out.isCompleted) out.complete(v);
+      },
+      onError: (Object e, StackTrace s) {
+        if (!out.isCompleted) out.completeError(e, s);
+      },
+    );
+    deadline.future.then((_) {
+      if (!out.isCompleted) out.complete(_expired);
+    });
+    return out.future;
+  }
+
+  Future<Recommendation?> _fetchEligibility(NoticeRepository repo, String id) async {
+    try {
+      return await repo.getEligibility(id);
+    } catch (_) {
+      return null; // 오류 문구 없이 판정 없는 화면
+    }
+  }
+
+  /// 받은 판정이 공고와 같은 버전이면 그대로, 어긋나면 그 공고의 받아 둔 응답을 버리고 공고와 판정을 한 번만 다시 받는다.
+  /// 그래도 어긋나면 판정 없이 둔다(무한 반복 없음). 다시 받는 일까지 합쳐 [deadline] 안에 끝나야 하고,
+  /// 한도가 지나면 판정 없이 끝내며 그 뒤에 끝나는 일은 무시한다. 화면이 닫혔거나 새로 불러왔으면([live]가 false) 더 하지 않는다.
+  /// [eligibility]는 판정 요청을 시작할 때 [_bounded]로 묶은 것이다. 한도 전에 끝난 판정은 공고가 늦어도 쓰고,
+  /// 한도 뒤에 끝난 판정은 공고보다 먼저 와 있어도 버린다.
+  Future<_Settled> _settle(
+    NoticeRepository repo,
+    String id,
+    Notice notice,
+    Future<Object?> eligibility,
+    Completer<void> deadline,
+    bool Function() live,
+  ) async {
+    final _Settled none = (notice: notice, rec: null);
+    try {
+      final got = await eligibility;
+      if (identical(got, _expired) || !live()) return none;
+      final rec = got as Recommendation?;
+      if (rec == null || rec.noticeVersion == notice.summary.noticeVersion) return (notice: notice, rec: rec);
+      if (deadline.isCompleted) return none; // 한도가 지났으면 다시 받지 않는다
+      forgetCachedNotice(repo, id);
+      final fresh = await _bounded(repo.getNotice(id), deadline);
+      if (identical(fresh, _expired) || !live() || fresh == null) return none;
+      final again = await _bounded(_fetchEligibility(repo, id), deadline);
+      if (identical(again, _expired) || !live()) return none;
+      final freshNotice = fresh as Notice;
+      final againRec = again as Recommendation?;
+      return (notice: freshNotice, rec: againRec?.noticeVersion == freshNotice.summary.noticeVersion ? againRec : null);
+    } catch (_) {
+      return none;
+    }
   }
 
   /// 크레딧과 받은 분석을 다시 읽는다. 읽지 못하면 이전 값을 두고, 버튼은 서버가 확인하게 둔다.
@@ -350,7 +537,7 @@ class _ReportScreenState extends State<ReportScreen> {
         // 기다리는 화면 '공고 읽는 중' 단계에 보일 조건 이름(체크리스트 이름표, 중복 제외)
         readingHints: [
           for (final f in {
-            for (final row in checklistRows(notice, widget.recommendation ?? widget.shared?.asRecommendation, _profileValue))
+            for (final row in checklistRows(notice, _rec, _profileValue))
               ?row.field,
           })
             f,
@@ -403,8 +590,8 @@ class _ReportScreenState extends State<ReportScreen> {
             caseLineOf: () => _caseLine(notice.summary),
             receivedAt: _credits?.analysisReceivedAt(widget.noticeId),
             skippedExperience: skippedExperience,
-            // 추천 목록에서 들어온 공고만 서버 판정이 있다. 없으면 리포트는 기본 순서
-            eligibilityStatus: widget.recommendation?.eligibilityStatus,
+            // 화면에 보이는 판정(공고와 같은 버전)과 같은 값. 없으면 리포트는 기본 순서
+            eligibilityStatus: _rec?.eligibilityStatus,
             reveal: justReceived && !response.fromCache,
             // 리포트 아래 원문 버튼과 같은 곳을 연다(알림톡·넘긴 공고처럼 원문 링크가 없으면 버튼 없음)
             source: switch (notice.summary.sourceUrl) {
@@ -548,11 +735,11 @@ class _ReportScreenState extends State<ReportScreen> {
               return MessageView.error(
                 snapshot.error!,
                 onRetry: () => setState(() {
-                  _future = widget.repository.getNotice(widget.noticeId);
+                  _future = _load();
                 }),
               );
             }
-            final notice = snapshot.data;
+            final notice = _refetched ?? snapshot.data;
             if (notice == null) {
               return const MessageView(title: '공고를 찾을 수 없습니다', detail: '학교 공지에서 삭제되었거나 아직 정리 중일 수 있습니다.');
             }
@@ -599,7 +786,7 @@ class _ReportScreenState extends State<ReportScreen> {
   Widget _body(Notice notice) {
     final n = notice.summary;
     final today = widget.today ?? DateTime.now();
-    final rec = widget.recommendation ?? widget.shared?.asRecommendation;
+    final rec = _rec;
     final cases = ApplicationCaseScope.maybeOf(context);
     final kase = cases?[widget.noticeId];
     if (cases != null && kase != null) _recordSeen(cases, kase, n);
@@ -670,6 +857,7 @@ class _ReportScreenState extends State<ReportScreen> {
                 pastEvent: isPastSharedEvent(notice),
                 info: info,
                 benefits: widget.shared?.benefits ?? const [],
+                conditionPending: _eligPending,
               ),
               if (cases != null && kase != null)
                 _CaseCard(
@@ -696,11 +884,14 @@ class _ReportScreenState extends State<ReportScreen> {
               if (changed != null) _ChangeBanner(entry: changed),
               if (notice.posterUrl case final url?) NoticePoster(key: ValueKey(url), url: url),
               if (!info)
-                _Checklist(
-                  rows: checks,
-                  status: rec?.eligibilityStatus,
-                  notice: notice,
-                ),
+                if (_eligPending)
+                  const _ChecklistPlaceholder()
+                else
+                  _Checklist(
+                    rows: checks,
+                    status: rec?.eligibilityStatus,
+                    notice: notice,
+                  ),
               if (widget.shared == null)
               AnalysisAction(
                 loaded: _agentLoaded,
@@ -714,7 +905,7 @@ class _ReportScreenState extends State<ReportScreen> {
                 onPlayed: () => _actionPlayed = true,
               ),
               _Schedule(notice: notice, today: today, info: info),
-              if (rec != null && widget.shared == null) _Reasons(recommendation: rec),
+              if (rec != null && _recFromList && widget.shared == null) _Reasons(recommendation: rec),
               if (notice.relatedNotices.isNotEmpty) _Related(notices: notice.relatedNotices, onOpen: _openRelated),
             ],
           ),
@@ -820,9 +1011,13 @@ class _Verdict extends StatelessWidget {
     this.pastEvent = false,
     this.info = false,
     this.benefits = const [],
+    this.conditionPending = false,
   });
 
   final NoticeSummary notice;
+
+  /// 판정이 아직 오지 않아 '조건' 줄 자리를 자리표시로 둔다 (eligibility-anywhere-spec §4.4)
+  final bool conditionPending;
 
   /// 넘긴 공고의 혜택(D-068). 있으면 마감 줄 아래 '혜택' 줄에 한 줄씩. 공용 공고는 늘 빈 목록
   final List<String> benefits;
@@ -849,7 +1044,16 @@ class _Verdict extends StatelessWidget {
       final label = pastEvent ? '지난 행사' : lifecycleLabel(n.lifecycleStatus);
       lines.add((icon: Icons.event_rounded, name: '마감', value: label, color: c.sub, spoken: '모집 상태 $label', items: const []));
     } else {
-      if (rec != null && !info) {
+      if (conditionPending && !info) {
+        lines.add((
+          icon: Icons.checklist_rounded,
+          name: '조건',
+          value: '',
+          color: c.sub,
+          spoken: '조건 불러오는 중',
+          items: const [],
+        ));
+      } else if (rec != null && !info) {
         final (value, kind) = verdictCondition(rec.eligibilityStatus, rows);
         final color = switch (kind) {
           'met' => c.accent,
@@ -971,7 +1175,14 @@ class _Verdict extends StatelessWidget {
                     ),
                   ),
                   Expanded(
-                    child: l.items.isEmpty
+                    child: conditionPending && l.name == '조건' && l.value.isEmpty
+                        ? GwSkeleton(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: SkeletonBox(width: 160, height: firstLine),
+                            ),
+                          )
+                        : l.items.isEmpty
                         ? Text(
                             keepAll(l.value),
                             maxLines: 2,
@@ -1302,6 +1513,34 @@ class _ChangeBanner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 판정이 오기 전 '지원 전 체크리스트' 자리 (eligibility-anywhere-spec §4.4). 판정 없는 체크리스트를 먼저 그렸다가 바꾸지 않는다.
+class _ChecklistPlaceholder extends StatelessWidget {
+  const _ChecklistPlaceholder();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(24, 36, 24, 0),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SectionTitle('지원 전 체크리스트'),
+        const SizedBox(height: 8),
+        GwSkeleton(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < 3; i++) ...[
+                if (i > 0) const SizedBox(height: 12),
+                const SkeletonBox(height: 24),
+              ],
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _Checklist extends StatefulWidget {

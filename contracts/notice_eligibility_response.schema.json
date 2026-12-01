@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gwittim.invalid/contracts/notice_eligibility_response.schema.json",
+  "title": "get_notice_eligibility 응답",
+  "description": "공고 1건의 지원 조건 판정만 돌려줌(추천 점수·이유 없음, 추천 제외 규칙 적용 안 함). notice_version은 판정에 쓴 공고 문서의 버전. SPEC §7, D-073.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "notice_id",
+    "notice_version",
+    "eligibility_status",
+    "condition_results",
+    "generated_at",
+    "ranking_version"
+  ],
+  "properties": {
+    "notice_id": {
+      "$ref": "recommendation_item.schema.json#/properties/notice_id"
+    },
+    "notice_version": {
+      "$ref": "recommendation_item.schema.json#/properties/notice_version"
+    },
+    "eligibility_status": {
+      "$ref": "recommendation_item.schema.json#/properties/eligibility_status"
+    },
+    "condition_results": {
+      "$ref": "recommendation_item.schema.json#/properties/condition_results"
+    },
+    "generated_at": {
+      "$ref": "recommendation_item.schema.json#/properties/generated_at"
+    },
+    "ranking_version": {
+      "$ref": "recommendation_item.schema.json#/properties/ranking_version"
+    }
+  }
+}

@@ -260,9 +260,13 @@ class Recommendation {
     required this.eligibilityStatus,
     required this.reasonCodes,
     this.conditionResults = const [],
+    this.noticeVersion,
   });
 
   final String noticeId;
+
+  /// 판정에 쓴 공고 문서의 버전. 리포트는 공고 본문과 같을 때만 판정을 보인다 (D-073). 응답에 없으면 null
+  final int? noticeVersion;
 
   /// 내부 순위용. 표시하지 않는다.
   final double? score;
@@ -274,9 +278,11 @@ class Recommendation {
 
   factory Recommendation.fromJson(Map<String, dynamic> m) => Recommendation(
     noticeId: m['notice_id'] as String,
+    noticeVersion: m['notice_version'] as int?,
     score: (m['score'] as num?)?.toDouble(),
     eligibilityStatus: m['eligibility_status'] as String,
-    reasonCodes: [for (final r in m['reason_codes'] as List) r as String],
+    // 공고 1건 판정 응답(get_notice_eligibility)에는 reason_codes가 없다
+    reasonCodes: [for (final r in (m['reason_codes'] as List?) ?? const []) r as String],
     conditionResults: [
       for (final c in (m['condition_results'] as List?) ?? const [])
         ConditionResult.fromJson(c as Map<String, dynamic>),
@@ -735,5 +741,6 @@ class SharedNoticeItem {
     eligibilityStatus: eligibilityStatus,
     reasonCodes: const [],
     conditionResults: conditionResults,
+    noticeVersion: notice.summary.noticeVersion,
   );
 }
