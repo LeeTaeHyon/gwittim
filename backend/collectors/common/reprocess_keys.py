@@ -19,8 +19,14 @@
 - 키 목록은 한 줄에 키 하나(빈 줄·'#' 줄 무시). 키가 100개를 넘으면 멈춘다(대량 재분석 금지). 넘기려면 --allow-over-limit.
 - 경로: 명지 게시판(mjc_www_*)은 run_batch와 같은 build_notice → publish, 숭의·교외 출처는 _external_notice(끝난 공고·중복 처리 포함).
   알림톡·넘긴 글(mjc_kakao·user_share)은 다루지 않는다. 끝난 공고(closed·removed)와 게시되지 않은 공고는 대상이 아니다.
+- 지금 공개본도 본다: 공개본이 없거나(운영자가 내림·중복으로 내려감), 끝났거나(closed·removed·오늘 기준 마감 지남), 로컬과
+  원문 버전·마감·모집 상태가 어긋나면(공개본이 더 최신일 수 있음) 미리보기에서 빼고 쓰지 않는다. 꼬리표만 고치는 도구라
+  공고를 새로 게시·재개하거나 닫지 않는다(닫기는 정기 배치, D-074): 다시 분석한 결과가 closed·removed면 그 키도 뺀다.
+- 원문을 다시 받지 않으므로 포스터·원문 확인 시각은 지금 공개본 값을 그대로 둔다(로컬도 맞춤). 미리보기는 로컬 전후(changes)와
+  공개본 전후(public_changes)를 함께 남기고, 공개본에서 바뀌는 칸이 로컬 전후에 없으면 그 키를 뺀다.
 - 분석기: 배치와 같은 Gemma 보강(OllamaAnalyzer). --no-llm이면 규칙 분석만. 적용은 미리보기와 같은 분석기 버전이어야 한다.
-- 게시 대상: GWITTIM_FIREBASE_PROJECT_ID가 있으면 Firestore, 없으면 메모리(로컬 사본 확인용, 아무 데도 쓰지 않음).
+- 게시 대상: GWITTIM_FIREBASE_PROJECT_ID가 있으면 Firestore, 없으면 메모리(로컬 사본 확인용, 게시 중인 로컬 기록을 공개본으로
+  두고 시작, 아무 데도 쓰지 않음).
 - **정기 배치와 동시에 돌리지 않는다.** 배치와 같은 notices.json을 읽고 쓴다. 그래서
   · data-dir의 잠금 파일(data.lock)을 scripts/run_batch.ps1과 함께 쓴다. 배치가 쥐고 있으면 시작하지 않고, 이 도구가 쥐고 있으면
     배치가 기다린다. OS 잠금이라 프로세스가 끝나면 풀린다.
@@ -46,7 +52,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
-from backend.analysis import build_notice
+from backend.analysis import build_notice, closed_by_date
 from backend.analysis.external_match import EXTERNAL_PRIORITY, find_preferred_same
 from backend.analysis.rules import Analyzer, RuleBasedAnalyzer
 from backend.batch import BatchReport, _external_notice, _publish
@@ -66,10 +72,12 @@ SHOWN_FIELDS = (
 )
 # 원문을 다시 확인한 시각 등 실행마다 바뀌는 칸: 같은 공고인지 비교할 때 뺀다
 VOLATILE = ("last_collected_at", "last_verified_at", "changed_fields")
+# 재처리는 원문을 다시 받지 않으므로 지금 공개본 값을 그대로 두는 칸 (공개본에만 채운 포스터·출처 스위치로 뺀 포스터, D-069)
+KEEP_PUBLIC = ("poster_url", "last_collected_at", "last_verified_at")
 SCHOOL_BATCH_PREFIX = "mjc_www_"  # run_batch(build_notice → publish) 경로
 EXTERNAL_PATH_SOURCES = {"sewu_www_notice", *EXTERNAL_PRIORITY}  # run_external(_external_notice) 경로
 LOCK_NAME = "data.lock"  # scripts/run_batch.ps1과 같은 잠금 파일 (OS 잠금이라 프로세스가 끝나면 풀림)
-PREVIEW_FORMAT = 2  # 2: 공개본 지문(public_fingerprint)
+PREVIEW_FORMAT = 4  # 4: 포스터·확인 시각은 공개본 값 유지, 공개본 기준 전후(public_changes), 다시 분석해 닫히는 공고 제외. 3:공개본이 없거나 끝났거나 로컬과 어긋난 공고는 미리보기에서 제외(public_hold). 2: 공개본 지문(public_fingerprint)
 BATCH_HOURS = (9, 18)  # scripts/run_batch.ps1 (D-006)
 BATCH_BEFORE = timedelta(minutes=15)
 BATCH_AFTER = timedelta(minutes=90)  # 배치 전체 상한 60분 + 여유
@@ -201,6 +209,37 @@ def _skip_reason(key: str, notices: dict, store: PipelineStore) -> str | None:
     return None
 
 
+def public_hold(local: dict, public: dict | None, record_version, today: date) -> str | None:
+    """지금 공개본이 재처리해도 되는 상태가 아니면 그 이유. 이 도구는 꼬리표를 고칠 뿐 공고를 새로 게시·재개하거나 닫지 않는다.
+
+    - 공개본이 없음: 운영자가 내렸거나 같은 공고라 내려간 공고. 다시 게시하지 않는다
+    - 공개본이 끝남(closed·removed, 또는 오늘 기준 마감이 지남): 닫기는 정기 배치(D-074)가 한다
+    - 공개본이 로컬과 어긋남(원문 버전·마감·모집 상태): 공개본이 더 최신일 수 있어(마감 연장 v2 등) 로컬 기준으로 덮지 않는다
+    """
+    if public is None:
+        return "public_missing"
+    if public.get("lifecycle_status") not in ("open", "unknown"):
+        return "public_ended"
+    try:
+        if closed_by_date(public, today) is not None:
+            return "public_past_deadline"
+    except (KeyError, TypeError, ValueError):
+        return "public_unreadable"
+    if public.get("notice_version") != local.get("notice_version") or public.get("notice_version") != record_version:
+        return "public_version_mismatch"
+    if _plain(public.get("application_deadline")) != _plain(local.get("application_deadline")):
+        return "public_deadline_mismatch"
+    if public.get("lifecycle_status") != local.get("lifecycle_status"):
+        return "public_status_mismatch"
+    return None
+
+
+def _public_shown(public: dict | None) -> dict | None:
+    if public is None:
+        return None
+    return {k: public.get(k) for k in ("notice_version", "analysis_version", "lifecycle_status", "application_deadline")}
+
+
 def load_keys(path: Path) -> list[str]:
     keys: list[str] = []
     for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
@@ -243,10 +282,35 @@ def select_candidates(notices: dict[str, dict], store: PipelineStore) -> list[di
 
 # ---------- 2. 미리보기 ----------
 
-def _run(key: str, *, store, rec: RecordingSink, scratch: dict, today, analyzer) -> tuple[dict, list[dict], str]:
+def _keep_public(notice: dict, public: dict) -> dict:
+    """KEEP_PUBLIC 칸을 지금 공개본 값으로 (공개본에 없는 포스터는 빼고, 확인 시각은 공개본에 있을 때만)."""
+    out = dict(notice)
+    for k in KEEP_PUBLIC:
+        if k in public:
+            out[k] = public[k]
+        elif k == "poster_url":
+            out.pop(k, None)
+    return out
+
+
+@dataclass
+class Plan:
+    after: dict  # 로컬에 둘 새 공고
+    ops: list[dict]  # 이번 키의 쓰기
+    outcome: str
+    public_before: dict | None
+    public_after: dict | None
+    public_changes: dict  # 공개본 기준 전후 (로컬 전후인 changes와 따로 본다)
+
+
+def _run(key: str, *, store, rec: RecordingSink, scratch: dict, today, analyzer) -> Plan:
     """배치와 같은 경로로 한 공고를 처리한다. 쓰기는 rec에 기록만 하고 scratch[key]를 새 공고로 바꾼다.
-    (새 공고, 이번 키의 쓰기, 결과 이름)."""
+
+    재처리는 원문을 다시 받지 않으므로 포스터·원문 확인 시각(KEEP_PUBLIC)은 지금 공개본 값을 그대로 둔다(공개본에만 채운
+    포스터, 출처 스위치로 뺀 포스터 등). 로컬 새 공고도 같은 값으로 맞춘다."""
     start = len(rec.ops)
+    nid = scratch[key]["notice_id"]
+    public0 = copy.deepcopy(rec.get_public(nid))
     report = BatchReport()
     if path_for(key) == "school_board":
         notice, issues = build_notice(store.get(key), today=today, previous=scratch[key], analyzer=analyzer)
@@ -254,22 +318,58 @@ def _run(key: str, *, store, rec: RecordingSink, scratch: dict, today, analyzer)
         _publish(notice, issues, rec, report)
     else:
         _external_notice(key, store, rec, scratch, today, analyzer, report)
+    ops = rec.ops[start:]
+    if public0 is not None:
+        scratch[key] = _keep_public(scratch[key], public0)
+        kept = []
+        for op in ops:
+            if op["notice_id"] == nid and op["op"] == "put_public":
+                op = dict(op, notice=_keep_public(op["notice"], public0))
+            elif op["notice_id"] == nid and op["op"] == "touch_public":
+                fields = {k: v for k, v in op["fields"].items() if k not in KEEP_PUBLIC}
+                if not fields:
+                    continue  # 포스터·확인 시각만 바꾸던 쓰기: 공개본 값을 두므로 쓰지 않음
+                op = dict(op, fields=fields)
+            kept.append(op)
+        rec.ops[start:] = ops = kept
+        from backend.publish import InMemorySink
+
+        replay = InMemorySink()
+        replay.put_public(copy.deepcopy(public0))
+        _replay([op for op in ops if op["notice_id"] == nid], replay)
+        rec._overlay[nid] = replay.get_public(nid)
+    public1 = rec.get_public(nid)
     if report.held_past:
         outcome = "held_past"
     elif report.duplicates:
         outcome = "duplicate_down"
     elif report.queued:
         outcome = "review_pending"
-    elif report.published:
+    elif report.published and ops:
         outcome = "published"
     else:
         outcome = "unchanged_public"
-    return scratch[key], rec.ops[start:], outcome
+    return Plan(scratch[key], ops, outcome, public0, copy.deepcopy(public1), diff_fields(public0, public1))
 
 
-def _plan(key: str, *, store, sink, notices, today, analyzer) -> tuple[dict, list[dict], str]:
+def _plan(key: str, *, store, sink, notices, today, analyzer) -> Plan:
     """지금 상태에서 한 공고만 처리해 보고 아무것도 쓰지 않는다."""
     return _run(key, store=store, rec=RecordingSink(sink), scratch=dict(notices), today=today, analyzer=analyzer)
+
+
+def plan_hold(p: Plan, changes: dict) -> str | None:
+    """다시 처리한 결과를 쓰면 안 되는 이유. 미리보기·적용·재개가 같은 기준을 쓴다.
+
+    - 다시 분석했더니 공고가 끝남(closed·removed, 예: 마감 미상이던 공고에서 지난 마감을 찾음): 닫기는 정기 배치(D-074)가 한다
+    - 공개본에서 바뀌는 칸이 로컬 전후(changes)에 없는 칸: 미리보기에 보이지 않는 공개본 변경이라 쓰지 않는다
+      (공고를 내리는 중복 처리는 쓰기 목록에 delete_public으로 보이므로 제외)
+    """
+    if p.after.get("lifecycle_status") in ("closed", "removed"):
+        return "closes_on_reanalysis"
+    if p.outcome != "duplicate_down" and p.public_after is not None:
+        if [k for k in p.public_changes if k not in changes]:
+            return "public_differs_outside_preview"
+    return None
 
 
 def preview(
@@ -299,18 +399,35 @@ def preview(
             continue
         checkpoint()
         before = sim_notices[key]
-        public_before = fingerprint(sim_sink.get_public(before["notice_id"]))  # 적용 때 공개본이 이대로인지 본다
+        public = sim_sink.get_public(before["notice_id"])
+        hold = public_hold(before, public, store.get(key).notice_version, today)
+        if hold:  # 공개본이 없거나 끝났거나 로컬과 어긋남: 로컬 기준으로 덮지 않는다
+            entries.append({"key": key, "status": "skipped", "reason": hold, "title": before.get("title"),
+                            "local": _public_shown(before), "public": _public_shown(public)})
+            continue
+        public_before = fingerprint(public)  # 적용 때 공개본이 이대로인지 본다
         state = (dict(sim_notices), len(sim_sink.ops), dict(sim_sink._overlay))
-        try:
-            after, ops, outcome = _run(key, store=store, rec=sim_sink, scratch=sim_notices, today=today, analyzer=analyzer)
-        except Exception as e:  # 한 건 실패로 전체를 멈추지 않는다 (모의 상태도 되돌린다)
+
+        def rollback():  # 쓰지 않을 키는 모의 상태도 되돌린다
             sim_notices.clear()
             sim_notices.update(state[0])
             del sim_sink.ops[state[1]:]
             sim_sink._overlay = state[2]
+
+        try:
+            p = _run(key, store=store, rec=sim_sink, scratch=sim_notices, today=today, analyzer=analyzer)
+        except Exception as e:  # 한 건 실패로 전체를 멈추지 않는다
+            rollback()
             entries.append({"key": key, "status": "failed", "error": f"{type(e).__name__}: {e}"[:300]})
             continue
+        after, ops, outcome = p.after, p.ops, p.outcome
         changes = diff_fields(before, after)
+        hold = plan_hold(p, changes)
+        if hold:  # 다시 분석하면 공고가 닫히거나, 미리보기에 안 보이는 공개본 변경이 생김
+            rollback()
+            entries.append({"key": key, "status": "skipped", "reason": hold, "title": after.get("title"),
+                            "changes": changes, "public_changes": p.public_changes})
+            continue
         entries.append({
             "key": key,
             "title": after.get("title"),
@@ -324,6 +441,7 @@ def preview(
             "writes": _op_shape(ops),
             "before": _shown(before),
             "changes": changes,
+            "public_changes": p.public_changes,
             "tag_changes": [k for k in TAG_FIELDS if k in changes],
             "changed_outside_tags": _outside_tags(changes),
             "after": after,
@@ -357,7 +475,8 @@ class Journal:
 
     writing: 새 공고·쓰기 묶음·쓰기 전 공개본 지문·완료 표시 ID를 남기고 게시 대상에 쓰는 중 → written: 게시 대상에 씀
     → done: notices.json까지 저장. aborted: 공개본이 달라 쓰지 않음. 게시 대상의 쓰기와 완료 표시(reprocess_marks)는
-    트랜잭션 하나라, 다음 실행은 표시가 있으면 notices.json만 마무리하고, 없으면 공개본이 쓰기 전 그대로일 때만 다시 쓴다.
+    트랜잭션 하나라, 다음 실행은 표시가 있으면 notices.json만 마무리하고, 없으면 처음 적용과 같은 확인(지금 날짜·공개본·
+    다시 분석한 결과 = 미리보기)을 거쳐서만 쓴다.
     """
 
     def __init__(self, path: Path | None = None) -> None:
@@ -511,9 +630,10 @@ _RESUME_FIELDS = {"written": ("after",), "writing": ("after", "ops", "public_bef
 
 
 def _resume(e: dict, j: dict, current: dict, record, *, pid: str, sink, notices, journal: Journal,
-            save_notices) -> dict:
-    """지난 실행이 멈춘 키. 완료 표시가 있으면(쓰기와 같은 트랜잭션) 로컬만 마무리하고, 없으면 쓰기가 안 된 것이므로
-    미리보기 때 공개본 그대로일 때만 쓴다. 그 사이 공개본이 바뀌었으면 보류한다(내린 공고를 다시 게시하지 않음)."""
+            save_notices) -> dict | None:
+    """지난 실행이 멈춘 키. 완료 표시가 있으면(쓰기와 같은 트랜잭션) 게시는 끝났으므로 로컬만 마무리한다.
+    없으면 쓰기가 안 된 것이므로 None을 돌려 처음 적용과 같은 확인(지금 날짜·공개본 상태·다시 분석한 결과 = 미리보기)을
+    거치게 한다. 기록해 둔 새 공고를 그대로 쓰지 않는다(그 사이 마감이 지났으면 open으로 게시하게 됨)."""
     key = e["key"]
     missing = [f for f in _RESUME_FIELDS[j["state"]] if f not in j]
     if missing:  # 예전 형식·손상된 진행 기록: 이 키만 보류하고 다음 키로
@@ -528,12 +648,7 @@ def _resume(e: dict, j: dict, current: dict, record, *, pid: str, sink, notices,
     if j["state"] == "written" or _get_mark(sink, j["mark_id"]) is not None:
         _finish_local(key, j["after"], notices=notices, journal=journal, save_notices=save_notices)
         return {"key": key, "status": "resumed_local"}  # 게시 대상은 끝났고 notices.json만 맞춤
-    if fingerprint(sink.get_public(j["after"]["notice_id"])) != j["public_before"] or not _write(
-            key, j["after"], j["ops"], expected=j["public_before"], pid=pid, sink=sink, notices=notices,
-            journal=journal, save_notices=save_notices):
-        journal.mark(key, state="aborted")
-        return {"key": key, "status": "held", "reason": "public_changed_while_interrupted"}
-    return {"key": key, "status": "resumed"}
+    return None  # 쓰기 전에 멈춤: 처음 적용처럼 지금 시점에서 다시 확인한다
 
 
 def _apply_one(e: dict, *, pid: str, store, sink, notices, today, analyzer, journal: Journal, save_notices) -> dict:
@@ -546,10 +661,29 @@ def _apply_one(e: dict, *, pid: str, store, sink, notices, today, analyzer, jour
     j = journal.get(key) or {}
     if j.get("state") == "done":
         return {"key": key, "status": "already_applied"}  # 이 미리보기로 게시 대상과 notices.json 모두 끝낸 키만
-    if j.get("state") in ("writing", "written"):
-        return _resume(e, j, current, record, pid=pid, sink=sink, notices=notices, journal=journal,
-                       save_notices=save_notices)
+    resuming = j.get("state") in ("writing", "written")
+    if resuming:
+        r = _resume(e, j, current, record, pid=pid, sink=sink, notices=notices, journal=journal,
+                    save_notices=save_notices)
+        if r is not None:
+            return r
 
+    held = _check_and_write(e, current, record, pid=pid, store=store, sink=sink, notices=notices, today=today,
+                            analyzer=analyzer, journal=journal, save_notices=save_notices)
+    if resuming and held["status"] == "held":
+        journal.mark(key, state="aborted")  # 다시 쓰지 않음. 새 미리보기로 다시 확인한다
+        held["interrupted"] = True
+    elif resuming and held["status"] == "applied":
+        held["status"] = "resumed"
+    return held
+
+
+def _check_and_write(e: dict, current: dict, record, *, pid: str, store, sink, notices, today, analyzer,
+                     journal: Journal, save_notices) -> dict:
+    """처음 적용(또는 쓰기 전에 멈춘 키의 재시도): 지금 공고·원문·공개본이 미리보기 때와 같고, 공개본이 진행 중이며,
+    지금 날짜로 다시 분석한 결과·쓰기가 미리보기와 같을 때만 쓴다."""
+    key = e["key"]
+    public = sink.get_public(current["notice_id"])
     reason = None
     if fingerprint(current) != e["before_fingerprint"]:
         reason = "notice_changed_since_preview"  # 배치가 마감·삭제·재분석·포스터 등을 바꿈
@@ -557,22 +691,29 @@ def _apply_one(e: dict, *, pid: str, store, sink, notices, today, analyzer, jour
         reason = "record_changed_since_preview"
     elif _skip_reason(key, notices, store):
         reason = _skip_reason(key, notices, store)
-    elif fingerprint(sink.get_public(current["notice_id"])) != e["public_fingerprint"]:
+    elif fingerprint(public) != e["public_fingerprint"]:
         reason = "public_changed_since_preview"  # 게시 대상에서만 내려가거나 바뀜(수동 삭제·다른 실행)
+    else:
+        reason = public_hold(current, public, record.notice_version, today)  # 미리보기 뒤 마감이 지남 등
     if reason:
         held = {"key": key, "status": "held", "reason": reason,
                 "since_preview": diff_fields(e["before"], _shown(current))}
         if not _skip_reason(key, notices, store):
             try:  # 지금 상태로 다시 처리하면 어떻게 되는지(쓰지 않음). 팀장이 새 미리보기로 다시 확인한다
-                after, _, _ = _plan(key, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer)
-                held["new_diff"] = diff_fields(current, after)
+                held["new_diff"] = diff_fields(current, _plan(key, store=store, sink=sink, notices=notices,
+                                                              today=today, analyzer=analyzer).after)
             except Exception as ex:
                 held["new_diff_error"] = f"{type(ex).__name__}: {ex}"[:300]
         return held
     try:
-        after, ops, outcome = _plan(key, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer)
+        p = _plan(key, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer)
     except Exception as ex:
         return {"key": key, "status": "failed", "error": f"{type(ex).__name__}: {ex}"[:300]}
+    after, ops, outcome = p.after, p.ops, p.outcome
+    hold = plan_hold(p, diff_fields(current, after))
+    if hold:  # 지금 다시 분석하면 닫히거나 미리보기에 안 보이는 공개본 변경이 생김: 쓰지 않는다
+        return {"key": key, "status": "held", "reason": hold, "new_diff": diff_fields(current, after),
+                "public_changes": p.public_changes}
     if fingerprint(after) != e["after_fingerprint"] or _op_shape(ops) != e["writes"]:
         return {"key": key, "status": "held", "reason": "result_differs_from_preview",
                 "vs_preview": diff_fields(e["after"], after), "writes_now": _op_shape(ops),
@@ -662,7 +803,7 @@ def _write_json(path: Path, doc) -> None:
     tmp.replace(path)
 
 
-def _sink():
+def _sink(notices: dict[str, dict]):
     project = os.environ.get("GWITTIM_FIREBASE_PROJECT_ID")
     if project:
         from backend.firebase_store import FirestoreSink, init_app
@@ -670,7 +811,12 @@ def _sink():
         return FirestoreSink(init_app(project)), f"firestore:{project}"
     from backend.publish import InMemorySink
 
-    return InMemorySink(), "memory"
+    # 로컬 사본 확인용: 배치가 게시한 공고는 공개본 = 로컬 기록이므로, 게시 중인 로컬 기록을 공개본으로 둔다(아무 데도 쓰지 않음)
+    sink = InMemorySink()
+    for n in notices.values():
+        if n.get("publication_status") == "published" and n.get("notice_id"):
+            sink.put_public(copy.deepcopy(n))
+    return sink, "memory"
 
 
 def _analyzer(args):
@@ -783,7 +929,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(summary, ensure_ascii=False))
                 return 0
 
-            sink, sink_name = _sink()
+            sink, sink_name = _sink(notices)
             analyzer = _analyzer(args)
             if args.dry_run:
                 keys = load_keys(args.keys)
