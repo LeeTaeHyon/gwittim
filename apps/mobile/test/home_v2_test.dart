@@ -500,7 +500,32 @@ void main() {
       ];
       expect(texts, contains('12월 30일 · 공모전'));
       expect(texts.where((t) => t.contains('관심') || t.contains('직무')), isEmpty);
-      expect(find.bySemanticsLabel(RegExp('관심·직무 관련')), findsOneWidget); // 화면 읽기 문구는 그대로
+      // 화면 읽기: 보이는 분류도 읽고, 추천 이유는 그대로
+      expect(find.bySemanticsLabel(RegExp(r'^새 공고, 12월 30일, 공모전, 관심·직무 관련')), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('그 외 챙기는 공고 줄은 화면 읽기도 다음 할 일(분류 아님)', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final all = [for (var i = 0; i < 2; i++) summaryOf('s$i', deadline: dateOnly('2026-12-${10 + i}'), title: '공고 $i')];
+      await pump(tester, HomeRepo(saved: [for (final n in all) savedOf(n)]), cases: {
+        for (final n in all) n.noticeId: caseOf(n.noticeId, CaseState.saved),
+      });
+      await tester.tap(findTextContaining('그 외 챙기는 공고 1건'));
+      await tester.pumpAndSettle();
+      final row = find.byType(HomeThumbRow);
+      expect(row, findsOneWidget);
+      final meta = tester
+          .widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))
+          .map((t) => (t.data ?? t.textSpan!.toPlainText(includeSemanticsLabels: false)).replaceAll('⁠', '').replaceAll(' ', ' '))
+          .firstWhere((t) => t.contains(' · '));
+      String bare(String s) => s.replaceAll(RegExp(r'[\s ⁠]'), ''); // keepAll의 줄바꿈 막는 글자 빼고 비교
+      final next = bare(meta.split('·').last);
+      expect(next, isNotEmpty);
+      final label = tester.getSemantics(row).label;
+      expect(label, startsWith('공고 1, '));
+      expect(bare(label), endsWith(',$next'));
+      expect(label, isNot(contains('공모전')));
       semantics.dispose();
     });
   });
