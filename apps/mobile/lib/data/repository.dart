@@ -15,6 +15,10 @@ abstract class NoticeRepository {
   /// 공개된 공고가 없으면 null (not_found)
   Future<Notice?> getNotice(String noticeId);
 
+  /// 내 프로필 기준 공고 1건의 지원 조건 판정 (D-073). score는 null, reasonCodes는 비어 있다.
+  /// 공고가 없거나(not_found) 받지 못하면(unavailable, 시간 초과 등) null. 오류를 화면에 띄우지 않는다.
+  Future<Recommendation?> getEligibility(String noticeId);
+
   /// 카테고리 코드 → 표시 이름
   Future<Map<String, String>> categoryNames();
 
@@ -456,6 +460,16 @@ class SampleNoticeRepository implements NoticeRepository {
   Future<Notice?> getNotice(String noticeId) async {
     final m = await _publishedNotice(noticeId);
     return m == null ? null : Notice.fromJson(m);
+  }
+
+  /// 샘플은 추천 샘플 파일에서 같은 공고의 판정을 찾는다. 없으면 null.
+  @override
+  Future<Recommendation?> getEligibility(String noticeId) async {
+    final list = await listRecommendations();
+    for (final e in list.items) {
+      if (e.notice.noticeId == noticeId) return e.recommendation;
+    }
+    return null;
   }
 
   @override

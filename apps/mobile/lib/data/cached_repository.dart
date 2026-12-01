@@ -52,8 +52,24 @@ class CachedNoticeRepository implements NoticeRepository, WrappingRepository {
   @override
   Future<Notice?> getNotice(String noticeId) => _cached('notice:$noticeId', () => _inner.getNotice(noticeId));
 
+  /// 판정은 프로필·공고 버전에 따라 달라서 키를 공고별로 둔다. 못 받은 경우(null)는 남기지 않는다(다음에 다시 시도).
+  @override
+  Future<Recommendation?> getEligibility(String noticeId) async {
+    final key = 'eligibility:$noticeId';
+    final rec = await _cached(key, () => _inner.getEligibility(noticeId));
+    if (rec == null) _entries.remove(key);
+    return rec;
+  }
+
   @override
   Future<UserProfile?> getProfile() => _cached('profile', _inner.getProfile);
+
+  /// 한 공고의 본문·판정만 버린다. 리포트가 판정과 공고 버전이 어긋난 것을 알았을 때 쓴다 (D-073).
+  void forgetNotice(String noticeId) {
+    _entries
+      ..remove('notice:$noticeId')
+      ..remove('eligibility:$noticeId');
+  }
 
   @override
   Future<List<SavedEntry>> listSaved() => _cached('saved', _inner.listSaved);
@@ -65,7 +81,8 @@ class CachedNoticeRepository implements NoticeRepository, WrappingRepository {
     } finally {
       _entries
         ..remove('profile')
-        ..remove('recommendations');
+        ..remove('recommendations')
+        ..removeWhere((key, _) => key.startsWith('eligibility:'));
     }
   }
 
@@ -146,4 +163,10 @@ class CachedNoticeRepository implements NoticeRepository, WrappingRepository {
 void forgetCached(NoticeRepository repository) {
   if (repository is CachedNoticeRepository) repository.forget();
   if (repository case WrappingRepository(:final inner)) forgetCached(inner);
+}
+
+/// 한 공고의 받아 둔 본문·판정을 버린다. [forgetCached]처럼 감싼 저장소 안쪽까지 전한다.
+void forgetCachedNotice(NoticeRepository repository, String noticeId) {
+  if (repository is CachedNoticeRepository) repository.forgetNotice(noticeId);
+  if (repository case WrappingRepository(:final inner)) forgetCachedNotice(inner, noticeId);
 }

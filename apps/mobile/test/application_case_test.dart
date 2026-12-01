@@ -44,6 +44,9 @@ class FakeInner implements NoticeRepository {
   int detailCalls = 0;
 
   @override
+  Future<Recommendation?> getEligibility(String noticeId) async => null;
+
+  @override
   Future<Notice?> getNotice(String noticeId) async {
     detailCalls++;
     if (failDetail) throw const RepositoryException(RepositoryErrorKind.unavailable);

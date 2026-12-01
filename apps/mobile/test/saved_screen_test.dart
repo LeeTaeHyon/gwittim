@@ -69,6 +69,9 @@ class SavedRepository implements NoticeRepository {
   Future<RecommendationList> listRecommendations() => throw UnimplementedError();
 
   @override
+  Future<Recommendation?> getEligibility(String noticeId) async => null;
+
+  @override
   Future<Notice?> getNotice(String noticeId) async => null;
 
   @override

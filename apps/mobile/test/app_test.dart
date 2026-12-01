@@ -28,6 +28,9 @@ class FailingRepository implements NoticeRepository {
   }
 
   @override
+  Future<Recommendation?> getEligibility(String noticeId) async => null;
+
+  @override
   Future<Notice?> getNotice(String noticeId) async => null;
 
   @override
@@ -471,6 +474,7 @@ void main() {
             today: today,
             recommendation: const Recommendation(
               noticeId: 'n',
+              noticeVersion: 1,
               score: null,
               eligibilityStatus: 'needs_check',
               reasonCodes: ['eligibility_needs_check'],
