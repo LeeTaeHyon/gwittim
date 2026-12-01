@@ -340,12 +340,15 @@ String homeReason(Recommendation? r, {required bool personalized}) {
 /// 커버 카드 추천 이유 (§6.2): 서버가 준 reason_codes 중 관심 → 직무 → 전공 순 첫 번째로, 공고의 태그와 프로필이
 /// 실제로 겹친 것 한 조각만. 겹친 것이 없거나 사전에 이름이 없으면 건너뛰고, 모두 없으면 null(처음 문구를 그대로 둔다).
 /// [names]: 'interests'·'roles'·'majors' 사전(id → 이름).
+/// [label]이 참이면 '관심 분야'·'희망 직무' 머리말 없이 이름만('AI·데이터'). 공고 탭 카드 첫 줄용(12/2, A.1).
+/// 전공은 어느 쪽이든 '전자공학과 전공'.
 String? detailedReason(
   Recommendation? r,
   Notice notice,
   UserProfile? profile,
-  Map<String, Map<String, String>> names,
-) {
+  Map<String, Map<String, String>> names, {
+  bool label = false,
+}) {
   if (r == null || profile == null) return null;
   for (final code in _reasonOrder) {
     if (!r.reasonCodes.contains(code)) continue;
@@ -353,11 +356,11 @@ String? detailedReason(
       case 'interest_match':
         final hit = notice.interestTags.where(profile.interestIds.contains).firstOrNull;
         final name = hit == null ? null : names['interests']?[hit];
-        if (name != null) return '관심 분야 $name';
+        if (name != null) return label ? name : '관심 분야 $name';
       case 'role_match':
         final hit = notice.relatedRoles.where(profile.targetRoleIds.contains).firstOrNull;
         final name = hit == null ? null : names['roles']?[hit];
-        if (name != null) return '희망 직무 $name';
+        if (name != null) return label ? name : '희망 직무 $name';
       case 'major_match':
         final id = profile.majorId;
         if (id != null && notice.relatedMajors.contains(id)) {

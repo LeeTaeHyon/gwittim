@@ -981,8 +981,10 @@ void main() {
     expect(repo.calls, before + 1);
   });
 
-  // 11/30 팀장: 모든 카드에 같은 '관심 분야 연관 공고'가 반복되지 않게, 구체적인 이유가 있을 때만 이유 칸
-  testWidgets('공고 카드 추천 이유는 구체적인 것만, 없으면 이유 줄 없음', (tester) async {
+  // 11/30 팀장: 모든 카드에 같은 '관심 분야 연관 공고'가 반복되지 않게, 구체적인 이유가 있을 때만 이유를 쓴다.
+  // 12/2(A.1): 이유 칸을 없애고 첫 줄을 '분류 · 이름'으로 합친다. 화면 읽기에는 '관심 분야' 머리말을 남긴다
+  testWidgets('공고 카드 추천 이유는 첫 줄 "분류 · 이름", 이유 칸 없음, 없으면 분류만', (tester) async {
+    final semantics = tester.ensureSemantics();
     final e = entry('이유 공고', deadline: '2026-10-30');
     await tester.pumpWidget(
       MaterialApp(
@@ -990,15 +992,39 @@ void main() {
         home: Scaffold(
           body: Column(
             children: [
-              NoticeCard(entry: e, category: '공모전', today: today, onTap: () {}, reason: '관심 분야 AI·데이터'),
-              NoticeCard(entry: e, category: '공모전', today: today, onTap: () {}),
+              NoticeCard(
+                entry: e,
+                category: '공모전·경진대회',
+                today: today,
+                onTap: () {},
+                reason: 'AI·데이터',
+                reasonSpoken: '관심 분야 AI·데이터',
+              ),
+              NoticeCard(entry: e, category: '채용', today: today, onTap: () {}, reason: '전자공학과 전공'),
+              NoticeCard(entry: e, category: '장학금', today: today, onTap: () {}),
             ],
           ),
         ),
       ),
     );
-    expect(findText('관심 분야 AI·데이터'), findsOneWidget);
+    expect(findText('공모전·경진대회 · AI·데이터'), findsOneWidget);
+    expect(findText('채용 · 전자공학과 전공'), findsOneWidget);
+    expect(findText('장학금'), findsOneWidget); // 이유가 없으면 분류만
+    expect(findTextContaining('관심 분야'), findsNothing); // 카드 글에는 머리말이 없다
     expect(findTextContaining('연관 공고'), findsNothing);
+    // chip 면 이유 칸이 없다: 카드 안 Container에 chip 색 면이 없다(포스터가 없으므로)
+    final chip = GwColors.light.chip;
+    expect(
+      find.byWidgetPredicate((w) => w is Container && (w.decoration as BoxDecoration?)?.color == chip),
+      findsNothing,
+    );
+    // 세 층: 첫 줄 · 제목 · 마감·조건 줄
+    final card = find.byType(NoticeCard).first;
+    expect(find.descendant(of: card, matching: find.byType(Text)), findsNWidgets(3));
+    // 화면 읽기: 머리말을 넣어 읽는다
+    expect(find.bySemanticsLabel(RegExp('공모전·경진대회, 관심 분야 AI·데이터')), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('채용, 전자공학과 전공')), findsOneWidget);
+    semantics.dispose();
   });
 
   // 11/30 팀장: 포스터가 있으면 오른쪽 80 썸네일, 없거나 못 받으면 자리를 없애고 글이 폭 전체를 쓴다

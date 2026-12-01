@@ -59,7 +59,7 @@ class NoticesScreenState extends State<NoticesScreen> {
 
   /// 공고 상세에서 얻은 포스터 주소와 구체적인 추천 이유('공고id:버전' → 값). 카드가 화면에 만들어진 뒤 부탁한다(홈과 같은 방식).
   final _posters = <String, String>{};
-  final _reasons = <String, String>{};
+  final _reasons = <String, ({String name, String spoken})>{};
   final _detailAsked = <String>{};
   UserProfile? _profile;
   Future<Map<String, Map<String, String>>>? _names;
@@ -70,8 +70,9 @@ class NoticesScreenState extends State<NoticesScreen> {
     for (final d in const ['interests', 'roles', 'majors']) d: {for (final i in await widget.repository.dictionary(d)) i.id: i.name},
   };
 
-  /// 포스터와 '관심 분야 AI·데이터'처럼 실제로 겹친 추천 이유. 이유를 못 만들면 카드에 이유 줄을 두지 않는다
-  /// (11/30 팀장: 모든 카드에 같은 '관심 분야 연관 공고'가 반복되면 데이터를 그대로 띄운 것처럼 보임).
+  /// 포스터와 실제로 겹친 추천 이유(카드에는 'AI·데이터', 화면 읽기에는 '관심 분야 AI·데이터').
+  /// 이유를 못 만들면 카드 첫 줄은 분류만 (11/30 팀장: 모든 카드에 같은 '관심 분야 연관 공고'가 반복되면
+  /// 데이터를 그대로 띄운 것처럼 보임).
   Future<void> _needDetail(RecommendationEntry e, {required bool personalized}) async {
     final n = e.notice;
     final key = _detailKey(n);
@@ -80,10 +81,13 @@ class NoticesScreenState extends State<NoticesScreen> {
       final (url, reason) = await (() async {
         final notice = await widget.repository.getNotice(n.noticeId);
         if (notice == null || notice.summary.noticeVersion != n.noticeVersion) return (null, null);
-        String? reason;
+        ({String name, String spoken})? reason;
         if (personalized) {
           try {
-            reason = detailedReason(e.recommendation, notice, _profile, await (_names ??= _loadNames()));
+            final names = await (_names ??= _loadNames());
+            final spoken = detailedReason(e.recommendation, notice, _profile, names);
+            final name = detailedReason(e.recommendation, notice, _profile, names, label: true);
+            if (spoken != null && name != null) reason = (name: name, spoken: spoken);
           } catch (_) {
             _names = null; // 사전을 못 받았으면 이유 없이 포스터만
           }
@@ -334,7 +338,8 @@ class NoticesScreenState extends State<NoticesScreen> {
                     today: _today,
                     onTap: () => _open(e),
                     poster: _posters[_detailKey(e.notice)],
-                    reason: _reasons[_detailKey(e.notice)],
+                    reason: _reasons[_detailKey(e.notice)]?.name,
+                    reasonSpoken: _reasons[_detailKey(e.notice)]?.spoken,
                     onNeedPoster: () => _needDetail(e, personalized: list.personalized),
                   );
                 },
@@ -544,6 +549,7 @@ class NoticeCard extends StatefulWidget {
     required this.onTap,
     this.poster,
     this.reason,
+    this.reasonSpoken,
     this.onNeedPoster,
   });
 
@@ -555,8 +561,12 @@ class NoticeCard extends StatefulWidget {
   /// 포스터 주소. 있으면 오른쪽 썸네일을 포스터 윗부분으로 채운다.
   final String? poster;
 
-  /// '관심 분야 AI·데이터'처럼 실제로 겹친 추천 이유(공고 상세로 만듦). 없으면 이유 줄을 두지 않는다.
+  /// 'AI·데이터'·'전자공학과 전공'처럼 실제로 겹친 추천 이유의 이름(공고 상세로 만듦). 있으면 첫 줄을 '분류 · 이름'으로,
+  /// 없으면 분류만 쓴다(12/2, A.1: 이유 칸이 관심 분야 하나인 프로필에서 모든 카드에 반복됨).
   final String? reason;
+
+  /// 화면 읽기용 이유('관심 분야 AI·데이터'). 없으면 [reason]을 그대로 읽는다.
+  final String? reasonSpoken;
 
   /// 카드가 화면에 만들어진 뒤 공고 상세(포스터·이유)를 부탁한다.
   final VoidCallback? onNeedPoster;
@@ -632,6 +642,14 @@ class _NoticeCardState extends State<NoticeCard> {
                   ),
                 ),
               TextSpan(text: widget.category),
+              if (reason.isNotEmpty) ...[
+                const TextSpan(text: ' · ', semanticsLabel: ', '),
+                TextSpan(
+                  text: reason,
+                  semanticsLabel: widget.reasonSpoken ?? reason,
+                  style: TextStyle(fontWeight: FontWeight.w600, color: c.sub),
+                ),
+              ],
             ],
           ),
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: c.muted),
@@ -663,18 +681,6 @@ class _NoticeCardState extends State<NoticeCard> {
           ),
           style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.muted),
         ),
-        if (reason.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          // 추천 이유는 연한 칸(카드 안 구획)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-            decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(8)),
-            child: Text(
-              keepAll(reason),
-              style: TextStyle(fontSize: 12, height: 1.3, fontWeight: FontWeight.w600, color: c.accent),
-            ),
-          ),
-        ],
       ],
     );
     final poster = widget.poster;
