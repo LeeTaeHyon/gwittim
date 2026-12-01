@@ -2997,7 +2997,7 @@ SPEC 범위 변경 (AGENTS.md §3, SPEC 0.4)
 
 ## D-073. 리포트는 어느 경로로 열어도 같은 지원 조건 판정 (2026-12-01)
 
-- 상태: **팀장 결정**(팀원 확인 전). 명세: [eligibility-anywhere-spec.md](eligibility-anywhere-spec.md)
+- 상태: **팀장 결정**(팀원 확인 전), 구현됨(PR #215, 병합 전). 명세: [eligibility-anywhere-spec.md](eligibility-anywhere-spec.md)
 - 근거: 2026-12-01 UI 점검 1순위(에뮬레이터에서 AI가 1회 점검, 실제 학생 테스트 아님). 저장함·달력·관련 공고·알림에서 리포트를 열면 목록이 넘기는 판정이 없어 결론 카드 '조건' 줄과 체크리스트의 '프로필 미입력' 이유가 사라졌다
 
 ### 결정
