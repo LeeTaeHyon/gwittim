@@ -22,9 +22,14 @@
 - 분석기: 배치와 같은 Gemma 보강(OllamaAnalyzer). --no-llm이면 규칙 분석만. 적용은 미리보기와 같은 분석기 버전이어야 한다.
 - 게시 대상: GWITTIM_FIREBASE_PROJECT_ID가 있으면 Firestore, 없으면 메모리(로컬 사본 확인용, 아무 데도 쓰지 않음).
 - **정기 배치와 동시에 돌리지 않는다.** 배치와 같은 notices.json을 읽고 쓴다. 그래서
-  · data-dir에 잠금 파일(reprocess_keys.lock)을 만들어 이 도구끼리 겹치지 않게 하고,
-  · data-dir에 batch.log가 있으면(= 정기 배치가 쓰는 폴더) 배치 시각(09:00·18:00 KST) 앞뒤와 마지막 배치 시작 90분 안에는 멈추고,
-  · 적용 끝에 notices.json이 읽은 뒤 바뀌었으면 덮어쓰지 않고 결과를 따로 남긴 채 실패로 끝낸다.
+  · data-dir의 잠금 파일(data.lock)을 scripts/run_batch.ps1과 함께 쓴다. 배치가 쥐고 있으면 시작하지 않고, 이 도구가 쥐고 있으면
+    배치가 기다린다. OS 잠금이라 프로세스가 끝나면 풀린다.
+  · data-dir에 batch.log가 있으면(= 정기 배치가 쓰는 폴더) 배치 시각(09:00·18:00 KST) 15분 전부터 90분 뒤까지와 마지막 배치 시작
+    90분 안에는 시작하지 않고, 실행 중에도 키마다 다시 확인해 그 시간이 되면 멈춘다.
+  · 적용은 키마다 notices.json을 저장하고 진행 기록(reprocess/journal-*.json)을 남긴다. notices.json이 그 사이 바뀌었으면 덮어쓰지
+    않고 멈춘다. 게시 대상에 쓰다가 멈춘 키는 같은 미리보기로 다시 적용하면 같은 쓰기를 마저 하고 notices.json을 맞춘다.
+  · 미리보기 때 공개본(게시 대상의 문서) 지문을 남기고, 적용 직전 공개본이 달라졌으면(수동 삭제 등) 쓰지 않고 보류한다.
+- 결과 파일이 notices.json·pipeline/ 아래·입력 파일 등 원본과 겹치거나 이 도구가 만들지 않은 기존 파일이면 쓰기 전에 거부한다.
 - 결과는 한 줄 JSON과 파일. 미리보기 끝에 적용 명령을 출력한다.
 """
 from __future__ import annotations
@@ -36,7 +41,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
@@ -63,7 +68,8 @@ SHOWN_FIELDS = (
 VOLATILE = ("last_collected_at", "last_verified_at", "changed_fields")
 SCHOOL_BATCH_PREFIX = "mjc_www_"  # run_batch(build_notice → publish) 경로
 EXTERNAL_PATH_SOURCES = {"sewu_www_notice", *EXTERNAL_PRIORITY}  # run_external(_external_notice) 경로
-LOCK_NAME = "reprocess_keys.lock"
+LOCK_NAME = "data.lock"  # scripts/run_batch.ps1과 같은 잠금 파일 (OS 잠금이라 프로세스가 끝나면 풀림)
+PREVIEW_FORMAT = 2  # 2: 공개본 지문(public_fingerprint)
 BATCH_HOURS = (9, 18)  # scripts/run_batch.ps1 (D-006)
 BATCH_BEFORE = timedelta(minutes=15)
 BATCH_AFTER = timedelta(minutes=90)  # 배치 전체 상한 60분 + 여유
@@ -275,8 +281,10 @@ def preview(
     today: date,
     analyzer: Analyzer | None,
     allow_over_limit: bool = False,
+    checkpoint: Callable[[], None] = lambda: None,
 ) -> dict:
-    """키마다 다시 분석한 결과와 게시할 일을 기록한다. notices·sink·store는 바꾸지 않는다."""
+    """키마다 다시 분석한 결과와 게시할 일을 기록한다. notices·sink·store는 바꾸지 않는다.
+    checkpoint는 키마다 먼저 부른다(배치 시간이 되면 ReprocessError로 멈춤)."""
     check_limit(len(keys), allow_over_limit)
     analyzer = analyzer or RuleBasedAnalyzer()
     entries = []
@@ -289,7 +297,9 @@ def preview(
             entries.append({"key": key, "status": "skipped", "reason": reason,
                             "title": (notices.get(key) or {}).get("title")})
             continue
+        checkpoint()
         before = sim_notices[key]
+        public_before = fingerprint(sim_sink.get_public(before["notice_id"]))  # 적용 때 공개본이 이대로인지 본다
         state = (dict(sim_notices), len(sim_sink.ops), dict(sim_sink._overlay))
         try:
             after, ops, outcome = _run(key, store=store, rec=sim_sink, scratch=sim_notices, today=today, analyzer=analyzer)
@@ -308,6 +318,7 @@ def preview(
             "status": "planned" if changes or _op_shape(ops) else "unchanged",
             "record_notice_version": store.get(key).notice_version,
             "before_fingerprint": fingerprint(before),
+            "public_fingerprint": public_before,
             "after_fingerprint": fingerprint(after),
             "outcome": outcome,
             "writes": _op_shape(ops),
@@ -319,6 +330,7 @@ def preview(
         })
     return {
         "kind": "reprocess_preview",
+        "format": PREVIEW_FORMAT,
         "created_at": datetime.now(KST).isoformat(timespec="seconds"),
         "today": today.isoformat(),
         "analyzer_version": analyzer.version,
@@ -340,6 +352,32 @@ def _counts(entries: list[dict]) -> dict:
 
 # ---------- 3. 적용 ----------
 
+class Journal:
+    """키별 적용 진행 기록. 게시 대상에 쓰기 전에 'writing'(새 공고·쓰기 목록)을, notices.json까지 저장한 뒤 'done'을 남긴다.
+    쓰다가 멈춘 키는 다음 실행에서 같은 쓰기를 마저 하고 notices.json을 맞춘다(쓰기는 모두 덮어쓰기·지우기라 다시 해도 같음)."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path
+        self.entries: dict[str, dict] = {}
+        if path is not None and path.exists():
+            self.entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
+
+    def get(self, key: str) -> dict | None:
+        return self.entries.get(key)
+
+    def mark(self, key: str, **fields) -> None:
+        self.entries[key] = {**self.entries.get(key, {}), **fields}
+        if self.path is not None:
+            _write_json(self.path, {"kind": "reprocess_journal", "entries": self.entries})
+
+
+def _counts_of(results: list[dict]) -> dict:
+    counts: dict[str, int] = {}
+    for r in results:
+        counts[r["status"]] = counts.get(r["status"], 0) + 1
+    return counts
+
+
 def apply_preview(
     doc: dict,
     *,
@@ -349,62 +387,105 @@ def apply_preview(
     today: date,
     analyzer: Analyzer | None,
     allow_over_limit: bool = False,
+    journal: Journal | None = None,
+    checkpoint: Callable[[], None] = lambda: None,
+    save_notices: Callable[[], None] = lambda: None,
 ) -> dict:
-    """미리보기와 똑같이 나오는 키만 쓴다. 바뀐 키는 보류하고 새 차이를 남긴다. notices는 적용한 키만 갱신된다."""
+    """미리보기와 똑같이 나오는 키만 쓴다. 바뀐 키는 보류하고 새 차이를 남긴다. notices는 적용한 키만 갱신된다.
+
+    키마다: checkpoint()(배치 시간·notices.json 변경이면 ReprocessError로 멈춤) → 확인 → 진행 기록 'writing' → 게시 대상에 쓰기
+    → notices 갱신·save_notices() → 'done'. 멈추면 남은 키는 not_run으로 남기고 결과를 돌려준다(stopped에 이유).
+    """
     if doc.get("kind") != "reprocess_preview":
         raise ReprocessError("미리보기 파일이 아닙니다")
+    if doc.get("format") != PREVIEW_FORMAT:
+        raise ReprocessError("예전 형식의 미리보기입니다. 미리보기를 다시 만드세요")
     analyzer = analyzer or RuleBasedAnalyzer()
     if doc["analyzer_version"] != analyzer.version:
         raise ReprocessError(f"분석기 버전이 미리보기({doc['analyzer_version']})와 다릅니다({analyzer.version})")
-    planned = [e for e in doc["entries"] if e["status"] == "planned"]
     check_limit(len(doc["keys"]), allow_over_limit)
-    results = []
-    for e in planned:
-        key = e["key"]
-        current = notices.get(key)
-        record = store.get(key)
-        if current is None or record is None:
-            results.append({"key": key, "status": "held", "reason": "missing"})
-            continue
-        if fingerprint(current) == e["after_fingerprint"]:
-            results.append({"key": key, "status": "already_applied"})
-            continue
-        reason = None
-        if fingerprint(current) != e["before_fingerprint"]:
-            reason = "notice_changed_since_preview"  # 배치가 마감·삭제·재분석·포스터 등을 바꿈
-        elif record.notice_version != e["record_notice_version"]:
-            reason = "record_changed_since_preview"
-        elif _skip_reason(key, notices, store):
-            reason = _skip_reason(key, notices, store)
-        if reason:
-            held = {"key": key, "status": "held", "reason": reason,
-                    "since_preview": diff_fields(e["before"], _shown(current))}
-            if not _skip_reason(key, notices, store):
-                try:  # 지금 상태로 다시 처리하면 어떻게 되는지(쓰지 않음). 팀장이 새 미리보기로 다시 확인한다
-                    after, _, _ = _plan(key, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer)
-                    held["new_diff"] = diff_fields(current, after)
-                except Exception as ex:
-                    held["new_diff_error"] = f"{type(ex).__name__}: {ex}"[:300]
-            results.append(held)
-            continue
+    journal = journal or Journal()
+    planned = [e for e in doc["entries"] if e["status"] == "planned"]
+    results: list[dict] = []
+    stopped = None
+    for i, e in enumerate(planned):
         try:
-            after, ops, outcome = _plan(key, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer)
-        except Exception as ex:
-            results.append({"key": key, "status": "failed", "error": f"{type(ex).__name__}: {ex}"[:300]})
-            continue
-        if fingerprint(after) != e["after_fingerprint"] or _op_shape(ops) != e["writes"]:
-            results.append({"key": key, "status": "held", "reason": "result_differs_from_preview",
-                            "vs_preview": diff_fields(e["after"], after), "writes_now": _op_shape(ops),
-                            "writes_preview": e["writes"], "new_diff": diff_fields(current, after)})
-            continue
-        _replay(ops, sink)
-        notices[key] = after
-        results.append({"key": key, "status": "applied", "outcome": outcome})
-    counts: dict[str, int] = {}
-    for r in results:
-        counts[r["status"]] = counts.get(r["status"], 0) + 1
+            checkpoint()
+            results.append(_apply_one(e, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer,
+                                      journal=journal, save_notices=save_notices))
+        except ReprocessError as ex:
+            stopped = str(ex)
+            done = {r["key"] for r in results}
+            for x in planned[i:]:
+                if x["key"] in done:
+                    continue
+                writing = (journal.get(x["key"]) or {}).get("state") == "writing"
+                results.append({"key": x["key"], "status": "interrupted" if writing else "not_run"})
+            break
     return {"kind": "reprocess_apply", "applied_at": datetime.now(KST).isoformat(timespec="seconds"),
-            "today": today.isoformat(), "analyzer_version": analyzer.version, "results": results, "counts": counts}
+            "today": today.isoformat(), "analyzer_version": analyzer.version, "results": results,
+            "counts": _counts_of(results), "stopped": stopped}
+
+
+def _write(key: str, after: dict, ops: list[dict], *, sink, notices, journal: Journal, save_notices) -> None:
+    """진행 기록을 먼저 남기고 쓴다. 게시 대상 쓰기에 실패하면 'writing'이 남아 다음 실행이 이어서 한다."""
+    journal.mark(key, state="writing", after=after, ops=ops)
+    try:
+        _replay(ops, sink)
+    except Exception as ex:  # 게시 대상 오류: 이 키에서 멈춘다(다음 실행에서 같은 쓰기를 마저 함)
+        raise ReprocessError(f"{key} 게시 중 오류로 멈춤({type(ex).__name__}: {ex})"[:300]) from ex
+    notices[key] = after
+    save_notices()  # notices.json이 바뀌었으면 ReprocessError: 'writing'이 남아 다음 실행이 맞춘다
+    journal.mark(key, state="done")
+
+
+def _apply_one(e: dict, *, store, sink, notices, today, analyzer, journal: Journal, save_notices) -> dict:
+    key = e["key"]
+    current = notices.get(key)
+    record = store.get(key)
+    if current is None or record is None:
+        return {"key": key, "status": "held", "reason": "missing"}
+
+    j = journal.get(key)
+    if j and j.get("state") == "writing":
+        # 지난 실행이 게시 대상에 쓰다가(또는 notices.json 저장 전에) 멈춤: 그 뒤 공고가 그대로면 같은 쓰기를 마저 한다
+        if fingerprint(current) not in (e["before_fingerprint"], fingerprint(j["after"]))                 or record.notice_version != e["record_notice_version"]:
+            return {"key": key, "status": "held", "reason": "interrupted_then_changed",
+                    "since_preview": diff_fields(e["before"], _shown(current))}
+        _write(key, j["after"], j["ops"], sink=sink, notices=notices, journal=journal, save_notices=save_notices)
+        return {"key": key, "status": "resumed"}
+
+    if fingerprint(current) == e["after_fingerprint"]:
+        return {"key": key, "status": "already_applied"}
+    reason = None
+    if fingerprint(current) != e["before_fingerprint"]:
+        reason = "notice_changed_since_preview"  # 배치가 마감·삭제·재분석·포스터 등을 바꿈
+    elif record.notice_version != e["record_notice_version"]:
+        reason = "record_changed_since_preview"
+    elif _skip_reason(key, notices, store):
+        reason = _skip_reason(key, notices, store)
+    elif fingerprint(sink.get_public(current["notice_id"])) != e["public_fingerprint"]:
+        reason = "public_changed_since_preview"  # 게시 대상에서만 내려가거나 바뀜(수동 삭제·다른 실행)
+    if reason:
+        held = {"key": key, "status": "held", "reason": reason,
+                "since_preview": diff_fields(e["before"], _shown(current))}
+        if not _skip_reason(key, notices, store):
+            try:  # 지금 상태로 다시 처리하면 어떻게 되는지(쓰지 않음). 팀장이 새 미리보기로 다시 확인한다
+                after, _, _ = _plan(key, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer)
+                held["new_diff"] = diff_fields(current, after)
+            except Exception as ex:
+                held["new_diff_error"] = f"{type(ex).__name__}: {ex}"[:300]
+        return held
+    try:
+        after, ops, outcome = _plan(key, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer)
+    except Exception as ex:
+        return {"key": key, "status": "failed", "error": f"{type(ex).__name__}: {ex}"[:300]}
+    if fingerprint(after) != e["after_fingerprint"] or _op_shape(ops) != e["writes"]:
+        return {"key": key, "status": "held", "reason": "result_differs_from_preview",
+                "vs_preview": diff_fields(e["after"], after), "writes_now": _op_shape(ops),
+                "writes_preview": e["writes"], "new_diff": diff_fields(current, after)}
+    _write(key, after, ops, sink=sink, notices=notices, journal=journal, save_notices=save_notices)
+    return {"key": key, "status": "applied", "outcome": outcome}
 
 
 # ---------- 동시 실행 막기 ----------
@@ -431,22 +512,45 @@ def batch_guard(data_dir: Path, now: datetime) -> None:
 
 
 class DataDirLock:
+    """data-dir 잠금. scripts/run_batch.ps1도 같은 파일(data.lock)을 공유 없이 열어 배치 내내 쥔다.
+
+    파일 자체가 아니라 OS 잠금이라 프로세스가 죽으면 풀린다(남은 파일을 지울 필요 없음). 배치가 쥐고 있으면 열기부터 실패하고,
+    재처리끼리는 바이트 잠금(Windows msvcrt.locking, 그 밖은 fcntl.flock)으로 막는다."""
+
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / LOCK_NAME
         self.fd: int | None = None
 
     def __enter__(self):
+        busy = ReprocessError(f"{self.path}: 정기 배치나 다른 재처리가 이 데이터 폴더를 쓰는 중입니다. 끝난 뒤 다시 실행하세요")
         try:
-            self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            raise ReprocessError(f"{self.path}가 있습니다: 다른 재처리가 실행 중이거나 비정상 종료됨(확인 뒤 지우세요)") from None
-        os.write(self.fd, f"{os.getpid()} {datetime.now(KST).isoformat(timespec='seconds')}\n".encode())
+            fd = os.open(self.path, os.O_CREAT | os.O_RDWR)
+        except PermissionError:  # 배치가 공유 없이 열고 있음
+            raise busy from None
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            raise busy from None
+        self.fd = fd
         return self
 
     def __exit__(self, *exc):
         if self.fd is not None:
-            os.close(self.fd)
-        self.path.unlink(missing_ok=True)
+            if os.name == "nt":
+                import msvcrt
+
+                os.lseek(self.fd, 0, os.SEEK_SET)
+                msvcrt.locking(self.fd, msvcrt.LK_UNLCK, 1)
+            os.close(self.fd)  # 파일은 지우지 않는다(배치가 같은 파일을 씀)
+            self.fd = None
 
 
 # ---------- 실행 ----------
@@ -495,6 +599,31 @@ def _now() -> datetime:
     return datetime.now(KST)
 
 
+# 배치·수집기가 쓰는 원본 파일: 결과 파일이 이 이름이면 거부한다 (pipeline/ 아래는 전부)
+PROTECTED = ("notices.json", "notices.tmp", "analysis_queue.json", "analysis_queue.tmp", "external_excluded.json",
+             "external_site_stops.json", "batch.log", LOCK_NAME)
+
+
+def check_outputs(outputs: Iterable[Path], data_dir: Path, inputs: Iterable[Path] = ()) -> None:
+    """결과 파일(과 쓰는 중 임시 파일)이 원본·입력 파일과 겹치거나, 이 도구가 만든 파일이 아닌 기존 파일이면 쓰기 전에 멈춘다."""
+    data = data_dir.resolve()
+    protected = {(data / name).resolve() for name in PROTECTED}
+    taken = {Path(p).resolve() for p in inputs}
+    for out in outputs:
+        out = Path(out)
+        for path in (out, out.with_suffix(out.suffix + ".tmp")):
+            r = path.resolve()
+            if r in protected or r in taken or r == data / "pipeline" or (data / "pipeline") in r.parents:
+                raise ReprocessError(f"결과 파일 {path}가 원본·입력 파일과 겹칩니다. 다른 경로를 주세요")
+        if out.exists():
+            try:
+                kind = json.loads(out.read_text(encoding="utf-8")).get("kind", "")
+            except (ValueError, AttributeError, UnicodeDecodeError):
+                kind = ""
+            if not str(kind).startswith("reprocess_"):
+                raise ReprocessError(f"결과 파일 {out}가 이미 있고 이 도구가 만든 파일이 아닙니다. 다른 경로를 주세요")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="backend.collectors.common.reprocess_keys", description="키 목록의 공고만 다시 처리")
     ap.add_argument("--data-dir", type=Path, default=Path("data/local"))
@@ -519,25 +648,41 @@ def main(argv: list[str] | None = None) -> int:
     stamp = now.strftime("%Y%m%d-%H%M%S")
     data_dir: Path = args.data_dir
     notices_path = data_dir / "notices.json"
+    inputs = [p for p in (args.keys, args.apply) if p]
     try:
+        if args.select:
+            out = args.out or data_dir / "reprocess" / f"keys-{stamp}.txt"
+            outputs = [out, out.with_suffix(".candidates.json")]
+        elif args.dry_run:
+            out = args.out or data_dir / "reprocess" / f"preview-{stamp}.json"
+            outputs = [out]
+        else:
+            out = args.out or data_dir / "reprocess" / f"apply-{stamp}.json"
+            outputs = [out, _journal_path(data_dir, args.apply)]
+        check_outputs(outputs, data_dir, inputs)  # 원본을 덮어쓰기 전에 거부
         batch_guard(data_dir, now)
         with DataDirLock(data_dir):
             loaded_sha = _sha(notices_path)
+            expected = {"sha": loaded_sha}  # notices.json의 마지막으로 알고 있는 내용(이 도구가 쓰면 갱신)
+
+            def checkpoint() -> None:
+                batch_guard(data_dir, _now())  # 키마다 배치 시간을 다시 본다(시작 뒤 배치 시각이 다가옴)
+                if _sha(notices_path) != expected["sha"]:
+                    raise ReprocessError("notices.json이 실행 중 바뀌었습니다(배치·다른 실행과 겹침). 멈춥니다")
+
             notices = json.loads(notices_path.read_text(encoding="utf-8")) if notices_path.exists() else {}
             store = JsonFileStore(data_dir / "pipeline")
             today = args.today or now.date()
 
             if args.select:
                 cands = select_candidates(notices, store)
-                out = args.out or data_dir / "reprocess" / f"keys-{stamp}.txt"
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_text("".join(c["key"] + "\n" for c in cands), encoding="utf-8")
-                detail = out.with_suffix(".candidates.json")
-                _write_json(detail, {"kind": "reprocess_candidates", "created_at": now.isoformat(timespec="seconds"),
-                                     "candidates": cands})
+                _write_json(outputs[1], {"kind": "reprocess_candidates", "created_at": now.isoformat(timespec="seconds"),
+                                         "candidates": cands})
                 summary = {"stage": "reprocess_select", "candidates": len(cands),
                            "after_dedup": sum(c["duplicate_of"] is None for c in cands),
-                           "keys_file": str(out), "detail_file": str(detail),
+                           "keys_file": str(out), "detail_file": str(outputs[1]),
                            "next": _cmd("--data-dir", str(data_dir), "--keys", str(out), "--dry-run")}
                 print(json.dumps(summary, ensure_ascii=False))
                 return 0
@@ -546,14 +691,14 @@ def main(argv: list[str] | None = None) -> int:
             analyzer = _analyzer(args)
             if args.dry_run:
                 keys = load_keys(args.keys)
-                doc = preview(keys, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer,
-                              allow_over_limit=args.allow_over_limit)
+                try:
+                    doc = preview(keys, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer,
+                                  allow_over_limit=args.allow_over_limit, checkpoint=checkpoint)
+                finally:
+                    unloaded = _unload(analyzer)
+                checkpoint()  # 끝까지 notices.json이 그대로였는지
                 doc.update(data_dir=str(data_dir), sink=sink_name, notices_sha256=loaded_sha)
-                out = args.out or data_dir / "reprocess" / f"preview-{stamp}.json"
                 _write_json(out, doc)
-                unloaded = _unload(analyzer)
-                if _sha(notices_path) != loaded_sha:
-                    raise ReprocessError("미리보기 중 notices.json이 바뀌었습니다(배치와 겹침). 다시 실행하세요")
                 print(json.dumps({"stage": "reprocess_preview", "sink": sink_name, "analyzer": analyzer.version,
                                   "today": doc["today"], "llm_unloaded": unloaded, **doc["counts"],
                                   "preview_file": str(out),
@@ -566,26 +711,36 @@ def main(argv: list[str] | None = None) -> int:
                 raise ReprocessError(f"게시 대상이 미리보기({doc.get('sink')})와 다릅니다({sink_name})")
             if Path(doc.get("data_dir", "")).resolve() != data_dir.resolve():
                 raise ReprocessError(f"데이터 폴더가 미리보기({doc.get('data_dir')})와 다릅니다({data_dir})")
-            result = apply_preview(doc, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer,
-                                   allow_over_limit=args.allow_over_limit)
-            result.update(preview_file=str(args.apply), sink=sink_name)
-            out = args.out or data_dir / "reprocess" / f"apply-{stamp}.json"
-            unloaded = _unload(analyzer)
-            if _sha(notices_path) != loaded_sha:
-                # 배치가 그 사이 notices.json을 썼다: 덮어쓰지 않는다. 게시 대상에 쓴 키는 결과 파일에 있다
-                result["notices_json"] = "not_saved_changed_during_run"
-                _write_json(out, result)
-                raise ReprocessError(f"적용 중 notices.json이 바뀌어 저장하지 않았습니다. 결과: {out}")
-            if result["counts"].get("applied"):
+
+            def save_notices() -> None:  # 키마다 저장한다. 그 사이 다른 실행이 썼으면 덮어쓰지 않고 멈춘다
+                if _sha(notices_path) != expected["sha"]:
+                    raise ReprocessError("notices.json이 실행 중 바뀌어 저장하지 않았습니다(배치와 겹침). "
+                                         "진행 기록이 남았으니 나중에 같은 미리보기로 다시 적용하세요")
                 _write_json(notices_path, notices)
-            result["notices_json"] = "saved" if result["counts"].get("applied") else "unchanged"
+                expected["sha"] = _sha(notices_path)
+
+            try:
+                result = apply_preview(doc, store=store, sink=sink, notices=notices, today=today, analyzer=analyzer,
+                                       allow_over_limit=args.allow_over_limit, journal=Journal(outputs[1]),
+                                       checkpoint=checkpoint, save_notices=save_notices)
+            finally:
+                unloaded = _unload(analyzer)
+            result.update(preview_file=str(args.apply), sink=sink_name, journal_file=str(outputs[1]))
             _write_json(out, result)
             print(json.dumps({"stage": "reprocess_apply", "sink": sink_name, "analyzer": analyzer.version,
-                              "llm_unloaded": unloaded, **result["counts"], "result_file": str(out)}, ensure_ascii=False))
-            return 0
+                              "llm_unloaded": unloaded, **result["counts"], "stopped": result["stopped"],
+                              "result_file": str(out)}, ensure_ascii=False))
+            return 3 if result["stopped"] else 0
     except ReprocessError as e:
         print(json.dumps({"stage": "reprocess", "error": str(e)}, ensure_ascii=False))
         return 2
+
+
+def _journal_path(data_dir: Path, preview_path: Path) -> Path:
+    """미리보기 파일 하나에 진행 기록 하나 (같은 미리보기로 다시 적용하면 이어서 한다)."""
+    p = Path(preview_path)
+    digest = hashlib.sha256(p.read_bytes()).hexdigest()[:16] if p.exists() else "missing"
+    return data_dir / "reprocess" / f"journal-{digest}.json"
 
 
 if __name__ == "__main__":

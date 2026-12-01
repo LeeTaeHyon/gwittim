@@ -5,6 +5,7 @@
 import copy
 import json
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +17,7 @@ from backend.collectors.common import reprocess_keys as rk
 from backend.collectors.common.external import to_raw
 from backend.publish import InMemorySink, publish
 
+ROOT = Path(__file__).resolve().parents[2]
 AT = "2026-11-21T03:00:00Z"
 TODAY = date(2026, 11, 21)
 BODY = "응모대상: 대학생\n접수기간: 2026-11-20 ~ 2026-12-18\n"
@@ -284,7 +286,10 @@ def test_batch_guard_and_lock(tmp_path):
         rk.batch_guard(tmp_path, datetime(2026, 12, 3, 14, 0, tzinfo=kst))
     with rk.DataDirLock(tmp_path), pytest.raises(rk.ReprocessError), rk.DataDirLock(tmp_path):
         pass
-    assert not (tmp_path / rk.LOCK_NAME).exists()
+    with rk.DataDirLock(tmp_path):  # 놓은 뒤에는 다시 얻는다 (파일은 남아도 OS 잠금이 풀림)
+        pass
+    assert rk.LOCK_NAME == "data.lock"
+    assert 'Join-Path $DataDir "data.lock"' in (ROOT / "scripts" / "run_batch.ps1").read_text(encoding="utf-8-sig")
 
 
 def test_cli_select_preview_apply_on_copy(world, tmp_path, monkeypatch, capsys):
@@ -327,7 +332,135 @@ def test_cli_select_preview_apply_on_copy(world, tmp_path, monkeypatch, capsys):
     code, out = run("--apply", str(tmp_path / "p.json"), "--no-llm")
     assert out["already_applied"] == 2 and json.loads((tmp_path / "notices.json").read_text(encoding="utf-8")) == saved
     assert (tmp_path / "pipeline" / "records.json").read_bytes() == records_bytes  # 원문 기록은 그대로
-    assert not (tmp_path / rk.LOCK_NAME).exists()
+    journal = json.loads(Path(out["result_file"]).read_text(encoding="utf-8"))["journal_file"]
+    assert {e["state"] for e in json.loads(Path(journal).read_text(encoding="utf-8"))["entries"].values()} == {"done"}
+
+
+def test_cli_refuses_outputs_over_originals(world, tmp_path, monkeypatch, capsys):
+    """결과 파일이 원본·입력과 겹치면 쓰기 전에 멈춘다 (원본 바이트 그대로)."""
+    from dataclasses import asdict
+
+    monkeypatch.delenv("GWITTIM_FIREBASE_PROJECT_ID", raising=False)
+    store, _, notices = world
+    (tmp_path / "pipeline").mkdir()
+    (tmp_path / "pipeline" / "records.json").write_text(
+        json.dumps({k: asdict(v) for k, v in store.records.items()}, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / "notices.json").write_text(json.dumps(notices, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / "analysis_queue.json").write_text("{}", encoding="utf-8")
+    keys = tmp_path / "keys.txt"
+    keys.write_text("wevity_contest:w1\n", encoding="utf-8")
+    (tmp_path / "other.json").write_text('{"kind": "something"}', encoding="utf-8")
+    originals = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    for target in ("notices.json", "pipeline/records.json", "pipeline/new.json", "analysis_queue.json", "keys.txt",
+                   "other.json", "notices"):
+        code = rk.main(["--data-dir", str(tmp_path), "--keys", str(keys), "--dry-run", "--no-llm",
+                        "--out", str(tmp_path / target)])
+        out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+        assert code == 2 and "결과 파일" in out["error"], target
+    code = rk.main(["--data-dir", str(tmp_path), "--select", "--out", str(keys)])  # 키 목록을 덮어쓰지 않음
+    assert code == 2
+    capsys.readouterr()
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file() and p.name != rk.LOCK_NAME} == originals
+
+
+def test_held_when_public_removed_after_preview(world):
+    """미리보기 뒤 게시 대상에서만 공개본이 내려가면(수동 삭제 등) 다시 게시하지 않는다."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    nid = notices["wevity_contest:w1"]["notice_id"]
+    sink.delete_public(nid)
+    sink.writes.clear()
+    result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    held = _held(result, "wevity_contest:w1")
+    assert held["status"] == "held" and held["reason"] == "public_changed_since_preview"
+    assert sink.get_public(nid) is None and nid not in {n for _, n in sink.writes}
+    assert _held(result, "mjc_www_job:BD2")["status"] == "applied"
+
+
+class FlakySink(CountingSink):
+    """n번째 put_public에서 실패하는 게시 대상 (게시 중 네트워크 오류)."""
+
+    def __init__(self, base: InMemorySink, fail_at: int):
+        super().__init__()
+        self.public, self.review = base.public, base.review
+        self.puts, self.fail_at = 0, fail_at
+
+    def put_public(self, notice):
+        self.puts += 1
+        if self.puts == self.fail_at:
+            raise ConnectionError("firestore down")
+        super().put_public(notice)
+
+
+def test_interrupted_apply_resumes_and_syncs_notices(world):
+    """키마다 notices를 저장하고 진행 기록을 남긴다. 게시 중 멈추면 남은 키는 쓰지 않고, 다시 적용하면 이어서 양쪽을 맞춘다."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    journal, saved = rk.Journal(), []
+    flaky = FlakySink(sink, fail_at=2)  # 첫 키는 쓰고, 둘째 키 게시에서 실패
+    result = rk.apply_preview(doc, store=store, sink=flaky, notices=notices, today=TODAY, analyzer=NewRules(),
+                              journal=journal, save_notices=lambda: saved.append(copy.deepcopy(notices)))
+    assert result["stopped"] and [r["status"] for r in result["results"]] == ["applied", "interrupted"]
+    assert len(saved) == 1 and "electronics_hw" not in saved[0]["wevity_contest:w1"]["interest_tags"]  # 첫 키 뒤 저장
+    assert journal.get("wevity_contest:w1")["state"] == "done" and journal.get("mjc_www_job:BD2")["state"] == "writing"
+    assert "electronics_hw" in notices["mjc_www_job:BD2"]["interest_tags"]  # 쓰다 멈춘 키는 notices를 바꾸지 않음
+
+    again = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
+                             journal=journal)
+    assert [r["status"] for r in again["results"]] == ["already_applied", "resumed"] and again["stopped"] is None
+    after = next(e for e in doc["entries"] if e["key"] == "mjc_www_job:BD2")["after"]
+    assert notices["mjc_www_job:BD2"] == after and sink.public[after["notice_id"]] == after
+
+
+def test_resume_after_notices_save_failed(world):
+    """게시 대상에는 썼는데 notices.json 저장이 막힌 경우(배치가 그 사이 씀): 다음 적용이 notices를 맞춘다."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS[:1], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    journal = rk.Journal()
+    on_disk = copy.deepcopy(notices)  # 저장이 막혀 파일에는 적용 전 내용이 남음
+
+    def blocked():
+        raise rk.ReprocessError("notices.json이 실행 중 바뀜")
+
+    result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
+                              journal=journal, save_notices=blocked)
+    assert result["results"] == [{"key": "wevity_contest:w1", "status": "interrupted"}]
+    after = doc["entries"][0]["after"]
+    assert sink.public[after["notice_id"]] == after  # 게시 대상에는 씀
+    notices = on_disk  # 다음 실행은 파일에서 다시 읽는다
+    again = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
+                             journal=journal)
+    assert again["results"] == [{"key": "wevity_contest:w1", "status": "resumed"}]
+    assert rk.fingerprint(notices["wevity_contest:w1"]) == doc["entries"][0]["after_fingerprint"]
+
+
+def test_checkpoint_stops_before_next_key(world):
+    """키마다 배치 시간을 다시 본다: 멈추면 남은 키는 쓰지 않는다."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    calls = []
+
+    def checkpoint():
+        calls.append(1)
+        if len(calls) == 2:
+            raise rk.ReprocessError("정기 배치 시간")
+
+    result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
+                              checkpoint=checkpoint)
+    assert result["stopped"] == "정기 배치 시간"
+    assert [r["status"] for r in result["results"]] == ["applied", "not_run"]
+    assert notices["mjc_www_job:BD2"]["notice_id"] not in {n for _, n in sink.writes}
+    with pytest.raises(rk.ReprocessError):
+        rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
+                   checkpoint=lambda: (_ for _ in ()).throw(rk.ReprocessError("배치")))
+
+
+def test_old_preview_format_refused(world):
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    doc.pop("format")
+    with pytest.raises(rk.ReprocessError):
+        rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
 
 
 def test_preview_follows_key_order_like_apply():

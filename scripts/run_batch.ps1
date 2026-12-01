@@ -47,6 +47,27 @@ function Show-Toast([string]$title, [string]$body) {
 
 $started = Get-Date
 Write-Log ("=== " + $started.ToString("s"))
+
+# 데이터 폴더 잠금: 선별 재처리(backend.collectors.common.reprocess_keys)와 같은 파일을 공유 없이 열어 배치 내내 쥔다.
+# OS 잠금이라 이 프로세스가 끝나면 풀린다. 재처리가 쥐고 있으면 최대 20분 기다리고(재처리는 위 '===' 줄을 보고 다음 공고 전에 멈춤),
+# 그래도 못 얻으면 이번 배치를 건너뛴다(같은 notices.json을 두 실행이 동시에 쓰지 않게).
+$lockPath = Join-Path $DataDir "data.lock"
+$dataLock = $null
+$lockWaitUntil = (Get-Date).AddMinutes(20)
+while ($null -eq $dataLock) {
+    try {
+        $dataLock = [System.IO.File]::Open($lockPath, [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    } catch {
+        if ((Get-Date) -ge $lockWaitUntil) { break }
+        Start-Sleep -Seconds 15
+    }
+}
+if ($null -eq $dataLock) {
+    Write-Log "데이터 폴더 잠금($lockPath)을 20분 안에 얻지 못해 이번 배치를 건너뜀 (선별 재처리가 실행 중인지 확인)"
+    Show-Toast "귀띔 수집 건너뜀" "데이터 폴더를 다른 실행(선별 재처리)이 쓰는 중입니다. batch.log를 확인해 주세요."
+    exit 1
+}
+
 Show-Toast "귀띔 수집 시작" ("공지를 확인합니다. 새 공고가 있으면 gemma4가 GPU를 잠시 씁니다. (" + $started.ToString("HH:mm") + ")")
 
 $env:GWITTIM_FIREBASE_PROJECT_ID = $ProjectId
@@ -206,4 +227,5 @@ if ($exit -eq 0 -and $summaryLine) {
 } else {
     Show-Toast "귀띔 수집 실패" "batch.log를 확인해 주세요. (종료 코드 $exit)"
 }
+$dataLock.Dispose()
 exit $exit
