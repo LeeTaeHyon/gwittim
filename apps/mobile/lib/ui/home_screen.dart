@@ -410,19 +410,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _afterShare(sent);
   }
 
-  /// 머리줄 '넘기기': 클립보드와 상관없이 늘 열 수 있는 진입(바텀시트).
-  Future<void> _openShareSheet() async {
-    final action = await showModalBottomSheet<VoidCallback>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (sheet) => ShareEntrySheet(
-        onPickImage: () => Navigator.of(sheet).pop(_pickImage),
-        onPaste: () => Navigator.of(sheet).pop(_paste),
-      ),
-    );
-    if (action != null && mounted) action();
-  }
+  /// 머리줄 '넘기기': 클립보드와 상관없이 늘 열 수 있는 진입(바텀시트, 저장함과 같은 것).
+  Future<void> _openShareSheet() => showShareEntrySheet(context, onPickImage: _pickImage, onPaste: _paste);
 
   // ── 커버 카드 추천 이유 (§6.2) ──
   // 처음에는 homeReason, 홈이 그려진 뒤 공고 상세를 받아 실제로 맞은 프로필 정보로 바꾼다.
@@ -758,41 +747,6 @@ class _Header extends StatelessWidget {
               ),
           ],
         );
-  }
-}
-
-/// 홈 머리줄 '넘기기'를 누르면 열리는 바텀시트: 제목, 안내 한 줄, [캡처 고르기] [붙여넣기].
-class ShareEntrySheet extends StatelessWidget {
-  const ShareEntrySheet({super.key, required this.onPickImage, required this.onPaste});
-
-  final VoidCallback onPickImage;
-  final VoidCallback onPaste;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.gw;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Semantics(
-              header: true,
-              child: Text(
-                '카톡 공고 넘기기',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.6, color: c.ink),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(keepAll(shareEntryGuide), style: captionStyle(context)),
-            const SizedBox(height: 16),
-            ShareEntryButtons(keyPrefix: 'sheet', onPickImage: onPickImage, onPaste: onPaste),
-          ],
-        ),
-      ),
-    );
   }
 }
 

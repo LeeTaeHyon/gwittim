@@ -81,6 +81,12 @@ class _FakeClip implements ClipboardSource {
   }
 }
 
+/// 저장한 공고가 없는 넘기기 저장소
+class _NoSavedShareRepo extends _ShareRepo {
+  @override
+  Future<List<SavedEntry>> listSaved() async => const [];
+}
+
 class _ShareRepo extends SampleNoticeRepository implements SharedNoticeApi {
   _ShareRepo() : super(personalized: true);
 
@@ -905,7 +911,7 @@ void main() {
   });
 
   group('저장 탭', () {
-    testWidgets('진입과 넘긴 공고 묶음이 보이고 삭제할 수 있다', (tester) async {
+    testWidgets('진입은 머리줄 아이콘 하나, 넘긴 공고 묶음은 저장 목록 아래, 삭제할 수 있다 (ux-feedback-1201-spec §D)', (tester) async {
       final repo = _ShareRepo()..items = [_item()];
       await _pump(
         tester,
@@ -919,14 +925,23 @@ void main() {
         ),
         repo,
       );
-      expect(findText('카톡 공고 넘기기'), findsOneWidget);
+      expect(find.byKey(const ValueKey('saved-share')), findsOneWidget);
+      expect(find.byTooltip('카톡 공고 넘기기'), findsOneWidget);
+      expect(findText('카톡 공고 넘기기'), findsNothing); // 큰 진입 카드는 없앰
+      expect(find.byKey(const ValueKey('share-pick-image')), findsNothing);
       expect(findText('카톡에서 넘긴 공고'), findsOneWidget);
+      final firstSaved = find.byType(InkWell).first; // 저장한 공고 줄(첫 카드)
+      expect(
+        tester.getTopLeft(firstSaved).dy,
+        lessThan(tester.getTopLeft(findText('카톡에서 넘긴 공고')).dy),
+      );
       await tester.tap(
         find.byKey(ValueKey('shared-delete-${repo.items.single.id}')),
       );
       await tester.pumpAndSettle();
       expect(repo.deleted, ['synthetic-share-0001']);
       expect(findText('카톡에서 넘긴 공고'), findsNothing);
+      expect(find.byTooltip('카톡 공고 넘기기'), findsOneWidget); // 넘긴 공고가 없어도 진입은 그대로
     });
 
     testWidgets('캡처 이미지 고르기: 고른 이미지를 글자 인식해 확인 화면으로 열고 파일은 지운다', (tester) async {
@@ -955,7 +970,11 @@ void main() {
         ),
         repo,
       );
-      await tester.tap(find.byKey(const ValueKey('share-pick-image')));
+      // 머리줄 아이콘 → 바텀시트 [캡처 고르기] (홈과 같은 시트)
+      await tester.tap(find.byKey(const ValueKey('saved-share')));
+      await tester.pumpAndSettle();
+      expect(findText('카톡 공고 넘기기'), findsOneWidget); // 시트 제목
+      await tester.tap(find.byKey(const ValueKey('sheet-pick-image')));
       await tester.pumpAndSettle();
       expect(picker.calls, 1);
       expect(ocr.paths, [file.path]);
@@ -1005,12 +1024,15 @@ void main() {
         ),
         repo,
       );
-      await tester.tap(find.byKey(const ValueKey('share-pick-image')));
+      await tester.tap(find.byKey(const ValueKey('saved-share')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sheet-pick-image')));
       await tester.pumpAndSettle();
       expect(picker.calls, 1);
       expect(ocr.paths, isEmpty);
       expect(findText('넘길 공고 확인'), findsNothing);
-      expect(findText('캡처 고르기'), findsOneWidget);
+      expect(find.byType(SavedScreen), findsOneWidget); // 시트는 닫히고 저장함 그대로
+      expect(find.byTooltip('카톡 공고 넘기기'), findsOneWidget);
     });
 
     testWidgets('넘기기를 지원하지 않는 저장소·공유 도구가 없으면 진입이 없다', (tester) async {
@@ -1027,6 +1049,83 @@ void main() {
         repo,
       );
       expect(findText('카톡 공고 넘기기'), findsNothing);
+      expect(find.byTooltip('카톡 공고 넘기기'), findsNothing); // 머리줄 아이콘도 없다
+    });
+
+    testWidgets('저장한 공고가 없고 넘긴 공고만 있으면 빈 화면을 펴지 않고 안내 카드 다음 넘긴 공고', (tester) async {
+      final repo = _NoSavedShareRepo()..items = [_item()];
+      await _pump(
+        tester,
+        Scaffold(
+          body: SavedScreen(
+            repository: repo,
+            openUrl: (_) async => true,
+            today: DateTime(2026, 11, 26),
+            share: _services(),
+            onBrowse: () {},
+          ),
+        ),
+        repo,
+      );
+      final card = find.byKey(const ValueKey('saved-empty-card'));
+      expect(card, findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('저장된 공고가 없습니다')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.text('공고 둘러보기')), findsOneWidget);
+      expect(tester.getTopLeft(card).dy, lessThan(tester.getTopLeft(findText('카톡에서 넘긴 공고')).dy));
+      expect(findText('저장 0 · 넘긴 공고 1'), findsOneWidget);
+    });
+
+    testWidgets('360 폭·글자 1.3배: 머리줄 건수와 넘기기 아이콘, 넘긴 공고 묶음, 시트가 넘치지 않는다', (tester) async {
+      final repo = _ShareRepo()..items = [_item()];
+      await _pump(
+        tester,
+        Scaffold(
+          body: SavedScreen(
+            repository: repo,
+            openUrl: (_) async => true,
+            today: DateTime(2026, 11, 26),
+            share: _services(),
+          ),
+        ),
+        repo,
+      );
+      tester.view.physicalSize = const Size(1080, 2340);
+      tester.view.devicePixelRatio = 3;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '머리줄');
+      expect(find.byTooltip('카톡 공고 넘기기').hitTestable(), findsOneWidget);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '넘긴 공고 묶음');
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 3000));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('saved-share')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: '시트');
+      expect(find.byKey(const ValueKey('sheet-paste')).hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('머리줄 아이콘 → 시트 [붙여넣기]는 붙여넣기 확인 화면을 연다', (tester) async {
+      final repo = _ShareRepo();
+      await _pump(
+        tester,
+        Scaffold(
+          body: SavedScreen(
+            repository: repo,
+            openUrl: (_) async => true,
+            today: DateTime(2026, 11, 26),
+            share: _services(),
+          ),
+        ),
+        repo,
+      );
+      await tester.tap(find.byKey(const ValueKey('saved-share')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('sheet-paste')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('share-input')), findsOneWidget); // 확인 화면(붙여넣기)
     });
   });
 }

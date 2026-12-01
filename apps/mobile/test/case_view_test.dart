@@ -92,7 +92,7 @@ void main() {
 
     test('모집 끝남·삭제됨', () {
       expect(r(dateOnly('2026-12-30'), DateTime(2026, 11, 24), lifecycle: 'closed'), '모집 끝남');
-      expect(r(dateOnly('2026-12-30'), DateTime(2026, 11, 24), lifecycle: 'removed'), '학교 공지에서 삭제됨');
+      expect(r(dateOnly('2026-12-30'), DateTime(2026, 11, 24), lifecycle: 'removed'), '원문에서 삭제됨');
     });
   });
 
@@ -107,7 +107,7 @@ void main() {
       expect(caseView(open, kase(CaseState.skipped), now: now).stateLabel, '이번엔 안 함');
       expect(caseView(notice(deadline: dateOnly('2026-11-20')), kase(CaseState.saved), now: now).stateLabel, '마감 지남');
       expect(caseView(notice(deadline: dateOnly('2026-12-10'), lifecycle: 'closed'), kase(CaseState.saved), now: now).stateLabel, '모집 끝남');
-      expect(caseView(notice(lifecycle: 'removed'), kase(CaseState.saved), now: now).stateLabel, '학교 공지에서 삭제됨');
+      expect(caseView(notice(lifecycle: 'removed'), kase(CaseState.saved), now: now).stateLabel, '원문에서 삭제됨');
     });
 
     test('끝난 상태는 다음 할 일·항목이 없음', () {

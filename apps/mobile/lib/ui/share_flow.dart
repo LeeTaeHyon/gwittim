@@ -576,7 +576,7 @@ class ShareConsentScreen extends StatelessWidget {
   }
 }
 
-/// '카톡 공고 넘기기' 진입 카드: [캡처 고르기] [붙여넣기]. 홈·저장함이 같이 쓴다.
+/// '카톡 공고 넘기기' 진입 카드(홈 처음 안내·복사한 글 제안): [캡처 고르기] [붙여넣기]. 저장함은 머리줄 아이콘의 바텀시트를 쓴다.
 /// [clipPreview]가 있으면(홈, 복사한 글 제안) 위쪽에 '복사한 알림톡' 한 줄과 [불러오기] [닫기]가 같은 카드 안에 붙는다.
 /// [onCloseGuide]가 있으면(홈 처음 안내) 오른쪽 위에 [안내 닫기]가 붙는다.
 /// [suggestOnly]면(안내를 닫은 뒤의 홈) 제안 줄만 보이고 안내 문구·[캡처 고르기]·[붙여넣기]는 없다.
@@ -722,20 +722,71 @@ class ShareEntryButtons extends StatelessWidget {
   }
 }
 
-/// 저장 탭 위쪽: '카톡 공고 넘기기' 진입(붙여넣기·캡처 이미지 고르기 + 공유 방법 안내 한 줄)과 '카톡에서 넘긴 공고' 묶음(삭제).
+/// 머리줄 '카톡 공고 넘기기' 아이콘(홈·저장함)이 여는 바텀시트: 제목, 안내 한 줄, [캡처 고르기] [붙여넣기].
+/// 고른 동작은 시트가 닫힌 뒤에 실행한다(시트 위에 확인 화면이 겹치지 않게).
+Future<void> showShareEntrySheet(
+  BuildContext context, {
+  required VoidCallback onPickImage,
+  required VoidCallback onPaste,
+}) async {
+  final action = await showModalBottomSheet<VoidCallback>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheet) => ShareEntrySheet(
+      onPickImage: () => Navigator.of(sheet).pop(onPickImage),
+      onPaste: () => Navigator.of(sheet).pop(onPaste),
+    ),
+  );
+  if (action != null && context.mounted) action();
+}
+
+/// [showShareEntrySheet]의 내용. 홈 첫 안내 카드([ShareEntryCard])와 같은 안내 문구·버튼을 쓴다.
+class ShareEntrySheet extends StatelessWidget {
+  const ShareEntrySheet({super.key, required this.onPickImage, required this.onPaste});
+
+  final VoidCallback onPickImage;
+  final VoidCallback onPaste;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                '카톡 공고 넘기기',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, letterSpacing: -0.6, color: c.ink),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(keepAll(shareEntryGuide), style: captionStyle(context)),
+            const SizedBox(height: 16),
+            ShareEntryButtons(keyPrefix: 'sheet', onPickImage: onPickImage, onPaste: onPaste),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 저장 탭 맨 아래 '카톡에서 넘긴 공고' 묶음(열기·삭제). 넘긴 공고가 없으면 그리지 않는다.
+/// 넘기기 진입은 저장 탭 머리줄 아이콘의 바텀시트([showShareEntrySheet])로 옮겼다(ux-feedback-1201-spec §D).
 class SharedNoticesSection extends StatelessWidget {
   const SharedNoticesSection({
     super.key,
     required this.items,
-    required this.onPaste,
-    required this.onPickImage,
     required this.onOpen,
     required this.onDelete,
   });
 
   final List<SharedNoticeItem> items;
-  final VoidCallback onPaste;
-  final VoidCallback onPickImage;
   final void Function(SharedNoticeItem) onOpen;
   final void Function(SharedNoticeItem) onDelete;
 
@@ -745,10 +796,6 @@ class SharedNoticesSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: ShareEntryCard(onPaste: onPaste, onPickImage: onPickImage),
-        ),
         if (items.isNotEmpty)
           Container(
             margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),

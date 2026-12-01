@@ -424,10 +424,13 @@ class SectionTitle extends StatelessWidget {
 
 /// 탭 화면 맨 위 제목 ("저장한 공고", "내 프로필")
 class ScreenHeader extends StatelessWidget {
-  const ScreenHeader(this.title, {super.key, this.trailing});
+  const ScreenHeader(this.title, {super.key, this.trailing, this.action});
 
   final String title;
   final String? trailing;
+
+  /// 오른쪽 끝 버튼(저장함의 '카톡 공고 넘기기' 아이콘 등). 있으면 오른쪽 여백을 줄여 누르는 영역(48)이 가장자리에 붙는다.
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -435,7 +438,7 @@ class ScreenHeader extends StatelessWidget {
     return SizedBox(
       height: 64,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
+        padding: EdgeInsets.only(left: 24, right: action == null ? 24 : 12),
         child: Row(
           children: [
             Expanded(
@@ -448,6 +451,7 @@ class ScreenHeader extends StatelessWidget {
               ),
             ),
             if (trailing != null) Text(trailing!, style: TextStyle(fontSize: 14, color: c.muted)),
+            if (action case final a?) ...[const SizedBox(width: 4), a],
           ],
         ),
       ),
