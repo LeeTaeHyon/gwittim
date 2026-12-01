@@ -40,7 +40,7 @@ from backend.recommendation import evaluate, recommend
 from backend.recommendation.config import RANKING_VERSION
 from backend.shared_notices import service as shared
 
-from .deps import Caller, Deps, delete_user_data
+from .deps import Caller, DateCorrectedNoticeReader, Deps, delete_user_data
 
 log = logging.getLogger("gwittim.api")
 
@@ -94,6 +94,10 @@ def _summary(notice: dict) -> dict:
 
 
 def create_app(deps: Deps) -> FastAPI:
+    # 공고는 늘 읽을 때 날짜로 모집 상태를 바로잡아 쓴다(D-074). 추천·공고 1건·판정·저장 목록·상세 분석 모두 deps.notices를 거친다.
+    # 캐시(server.py의 CachedNoticeReader)를 감싸는 바깥쪽이라 자정이 지나면 캐시 안의 공고도 바로 바뀐다
+    if not isinstance(deps.notices, DateCorrectedNoticeReader):  # 같은 Deps 객체를 그대로 쓴다(나중에 바꾼 llm 등도 보이게)
+        deps.notices = DateCorrectedNoticeReader(deps.notices, deps.today_kst)
     app = FastAPI(title="Gwittim API", version="0.1.0", docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.exception_handler(ApiError)

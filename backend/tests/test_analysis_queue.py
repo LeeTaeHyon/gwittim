@@ -151,12 +151,30 @@ def test_existing_notices_are_reused_without_analysis_and_date_rejudged():
     _, stats = analyze_queue(queue, store=store, sink=sink, notices=notices, today=date(2027, 1, 5), analyzer=again, max_seconds=1e9)
     assert again.calls == [] and stats["processed"] == 0 and stats["rejudged"] > 0
     assert notices["wevity_contest:w1"]["lifecycle_status"] == "closed"
-    # 분석 버전이 다르면 재분석하지 않고 건너뜀 (재분석 금지)
+    # 분석 버전이 다르면 재분석하지 않고(재분석 금지) 날짜만 따진다 (D-074). 이미 closed인 공고는 그대로
     other = CountingAnalyzer(version="other-version")
     before = json.dumps(notices, sort_keys=True)
     _, stats = analyze_queue(queue, store=store, sink=sink, notices=notices, today=date(2027, 2, 5), analyzer=other, max_seconds=1e9)
-    assert other.calls == [] and stats["rejudge_skipped_needs_analysis"] > 0
+    assert other.calls == [] and stats["rejudge_skipped_needs_analysis"] > 0 and stats["date_only_closed"] == 0
     assert json.dumps(notices, sort_keys=True) == before
+
+
+def test_other_analysis_version_is_not_reanalyzed_but_date_rejudged():
+    data = dataset()
+    store, sink, notices, queue = InMemoryStore(), InMemorySink(), {}, AnalysisQueue()
+    for src, raws in data.items():
+        collect_to_queue(raws, source_id=src, store=store, queue=queue, notices=notices)
+    analyze_queue(queue, store=store, sink=sink, notices=notices, today=TODAY, analyzer=CountingAnalyzer(), max_seconds=1e9)
+    key = "wevity_contest:w1"
+    assert notices[key]["lifecycle_status"] == "open"
+    other = CountingAnalyzer(version="other-version")
+    versions = {k: n["analysis_version"] for k, n in notices.items()}
+    _, stats = analyze_queue(queue, store=store, sink=sink, notices=notices, today=date(2027, 1, 5), analyzer=other, max_seconds=1e9)
+    assert other.calls == [] and stats["processed"] == 0  # 분석하지 않음
+    assert stats["rejudge_skipped_needs_analysis"] > 0 and stats["date_only_closed"] > 0  # 날짜만 따짐
+    assert notices[key]["lifecycle_status"] == "closed" and notices[key]["changed_fields"] == ["lifecycle_status"]
+    assert {k: n["analysis_version"] for k, n in notices.items()} == versions  # 분석 버전 그대로
+    assert sink.get_public(notices[key]["notice_id"])["lifecycle_status"] == "closed"
 
 
 def test_queue_file_missing_or_broken_starts_empty(tmp_path):
