@@ -60,7 +60,7 @@ void main() {
       GwittimApp(repository: repo, openUrl: (_) async => true, today: today, briefingStore: noBriefing),
     );
     await tester.pumpAndSettle();
-    expect(findText('프로필을 입력하면 맞춤 추천을 받을 수 있습니다'), findsOneWidget);
+    expect(findText('프로필 입력하고 맞춤 추천 받기'), findsOneWidget); // 최신 모드 홈의 프로필 안내 한 줄
 
     await tester.tap(find.byTooltip('내 정보'));
     await tester.pumpAndSettle();
@@ -83,7 +83,7 @@ void main() {
 
     await tester.tap(find.byTooltip('뒤로'));
     await tester.pumpAndSettle();
-    expect(find.text('프로필을 입력하면 맞춤 추천을 받을 수 있습니다'), findsNothing);
+    expect(findText('프로필 입력하고 맞춤 추천 받기'), findsNothing); // 맞춤 추천이면 안내 한 줄 없음
   });
 
   testWidgets('상세에서 저장 → 저장 탭에 마감 변경 안내 → 저장 취소 → 다시 열면 빈 목록', (tester) async {

@@ -11,11 +11,11 @@ import 'case_fakes.dart';
 
 RecommendationList empty(DateTime now) => RecommendationList(mode: 'personalized', items: const [], generatedAt: now);
 
-/// 리마인드 = 말풍선 건수(오늘 마감·신청 시작)와 브리핑 지원 건 카드(저장 곧 마감·신청 시작)
+/// 리마인드 = 홈 한 줄 건수(오늘 마감·신청 시작)와 브리핑 소식(오늘 마감·신청 시작). 브리핑은 홈과 같은 목록이다(D-051)
 int reminders(List<SavedEntry> saved, Map<String, ApplicationCase> cases, DateTime now) {
   final home = buildHomeSections(empty(now), saved, now, cases: cases);
-  final b = buildBriefing(empty(now), saved, now, cases: cases);
-  return home.nudge.dueToday + home.nudge.startToday + b.savedSoon.length + b.startToday.length;
+  final b = buildBriefing(home, empty(now), now);
+  return home.nudge.dueToday + home.nudge.startToday + b.dueToday.length + b.startToday.length;
 }
 
 void main() {
@@ -53,22 +53,23 @@ void main() {
   });
 
   group('(나) 마감일 변경 반영', () {
-    test('늦춰지면 마감 지남에서 되살아나고, 새 마감 2일 전부터 리마인드', () {
+    test('늦춰지면 마감 지남에서 되살아나고, 새 마감 당일에 리마인드(브리핑은 오늘 마감만, D-051)', () {
       final c = {'a': caseOf('a', CaseState.preparing)};
       final old = summaryOf('a', deadline: dateOnly('2026-11-28'));
       expect(caseView(old, c['a'], now: day).stateLabel, '마감 지남');
       expect(reminders([savedOf(old)], c, day), 0);
       final extended = summaryOf('a', deadline: dateOnly('2026-12-05'), version: 2);
       expect(caseView(extended, c['a'], now: day).stateLabel, '준비 중');
-      expect(reminders([savedOf(extended)], c, day), 0); // 아직 2일 전이 아님
-      expect(reminders([savedOf(extended)], c, DateTime(2026, 12, 3, 9)), greaterThan(0)); // 2일 전부터
+      expect(reminders([savedOf(extended)], c, day), 0); // 아직 마감 당일이 아님
+      expect(reminders([savedOf(extended)], c, DateTime(2026, 12, 3, 9)), 0); // 2일 전 '저장 곧 마감' 소식은 없앰
+      expect(reminders([savedOf(extended)], c, DateTime(2026, 12, 5, 9)), greaterThan(0)); // 새 마감 당일
     });
 
     test('당겨지면 새 날짜로 다시 셈', () {
       final c = {'a': caseOf('a', CaseState.saved)};
       final far = summaryOf('a', deadline: dateOnly('2026-12-20'));
       expect(reminders([savedOf(far)], c, day), 0);
-      final pulled = summaryOf('a', deadline: dateOnly('2026-12-01'), version: 2);
+      final pulled = summaryOf('a', deadline: dateOnly('2026-11-30'), version: 2);
       expect(reminders([savedOf(pulled)], c, day), greaterThan(0));
     });
 
@@ -82,14 +83,14 @@ void main() {
   });
 
   group('(다) 하루 상한', () {
-    test('브리핑 지원 건 카드 최대 3개, 강조는 지원 건당 하루 1번', () {
+    test('브리핑 오늘 마감 카드는 3줄까지(나머지는 외 N건), 수는 홈 한 줄과 같이 전체(D-051)', () {
       final many = [for (var i = 0; i < 5; i++) savedOf(summaryOf('s$i', deadline: dateOnly('2026-11-30')))];
       final c = {for (var i = 0; i < 5; i++) 's$i': caseOf('s$i', CaseState.saved)};
-      final b = buildBriefing(empty(day), many, day, cases: c);
-      expect(b.savedSoon.length, maxCaseCards);
-      // 홈 숫자는 앞선 실행에서 강조했는지와 상관없이 같다(D-067)
-      final again = buildHomeSections(empty(day), many, day, cases: c);
-      expect(again.nudge.dueToday, 5);
+      final home = buildHomeSections(empty(day), many, day, cases: c);
+      final b = buildBriefing(home, empty(day), day);
+      expect(briefingCardRows, 3);
+      expect(b.dueToday.length, 5);
+      expect(home.nudge.dueToday, 5); // 앞선 실행에서 열었는지와 상관없이 같다(D-067)
     });
   });
 

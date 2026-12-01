@@ -206,8 +206,16 @@ void main() {
     await tester.tap(find.text('나중에 입력'));
     await settle(tester);
     expect(find.byType(ProfileEditScreen), findsNothing);
-    expect(find.text('프로필 입력'), findsOneWidget); // 홈 카드로 다시 열 수 있다
+    // 첫 탐색: 곧 마감되는 공고가 먼저, 프로필 안내는 그 아래 한 줄이고 누르면 다시 열 수 있다 (ux-feedback-1201-spec §C.4)
+    final line = findText('프로필 입력하고 맞춤 추천 받기');
+    expect(line, findsOneWidget);
+    expect(tester.getTopLeft(line).dy, greaterThan(tester.getTopLeft(find.text('곧 마감되는 공고')).dy));
     expect(await repo.getProfile(), isNull);
+    await tester.ensureVisible(line);
+    await settle(tester);
+    await tester.tap(line);
+    await settle(tester);
+    expect(find.byType(ProfileScreen), findsOneWidget); // 이전 '프로필 입력' 버튼과 같은 곳
 
     final other = SampleNoticeRepository(personalized: false);
     await tester.runAsync(other.preload);

@@ -300,6 +300,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // ux-feedback-1201-spec §C: 브리핑 오늘 마감 카드·숫자 칸, 최신 모드(프로필을 미룬) 홈의 프로필 안내 한 줄
+  testWidgets('360 폭·큰 글자: 브리핑 오늘 마감 카드·숫자 칸과 최신 모드 홈의 프로필 안내 한 줄이 넘치지 않는다', (tester) async {
+    smallPhoneBigText(tester);
+    final repo = ListRepo(
+      [
+        for (var i = 1; i <= 4; i++)
+          entry('[합성 샘플] 아주 긴 제목의 오늘 마감 공고 $i번 참가자 모집 안내', deadline: '2026-10-17'),
+        entry('[합성 샘플] 다음 주 마감 공고', deadline: '2026-10-22'),
+      ],
+      saved: [
+        savedOne('[합성 샘플] 저장한 긴 제목의 오늘 마감 공고', deadline: '2026-10-17'),
+        savedOne('[합성 샘플] 마감이 바뀐 저장 공고', deadline: '2026-10-25', was: '2026-10-22'),
+      ],
+      personalized: false,
+    );
+    await tester.runAsync(repo.preload);
+    await tester.pumpWidget(
+      GwittimApp(repository: repo, openUrl: (_) async => true, today: today, briefingStore: MemoryBriefingStore()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('브리핑 닫기'), findsOneWidget); // 오늘 마감·마감 변경이 있어 하루 첫 실행에 뜬다
+    expect(findTextContaining('오늘 신청이 마감되는'), findsOneWidget);
+    expect(tester.takeException(), isNull, reason: '브리핑 머리·오늘 마감 카드');
+    await scrollToEnd(tester);
+    expect(tester.takeException(), isNull, reason: '브리핑 끝');
+    await tester.tap(find.byTooltip('브리핑 닫기'));
+    await tester.pumpAndSettle();
+    final line = findText('프로필 입력하고 맞춤 추천 받기');
+    await tester.scrollUntilVisible(
+      line,
+      200,
+      scrollable: find.descendant(of: find.byType(HomeScreen), matching: find.byType(Scrollable)).first,
+    );
+    await tester.pumpAndSettle();
+    expect(line.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull, reason: '프로필 안내 한 줄');
+    await scrollToEnd(tester);
+    expect(tester.takeException(), isNull, reason: '최신 모드 홈 끝');
+  });
+
   // home-report-clarity-spec §5: 펼친 이번 주 마감 카드와 리포트 결론 카드
   testWidgets('360 폭·큰 글자: 홈 커버 카드·지금 할 일 카드, 리포트 결론 카드가 넘치지 않는다', (tester) async {
     smallPhoneBigText(tester);

@@ -5,8 +5,10 @@ import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/main.dart';
 import 'package:gwittim/ui/briefing_data.dart';
 import 'package:gwittim/ui/briefing_screen.dart';
+import 'package:gwittim/ui/briefing_stats.dart';
 import 'package:gwittim/ui/components.dart';
 import 'package:gwittim/ui/home_screen.dart';
+import 'package:gwittim/ui/home_sections.dart';
 import 'package:gwittim/ui/icons.dart';
 import 'package:gwittim/ui/home_widgets.dart' show PosterFill;
 import 'package:gwittim/ui/notices_screen.dart';
@@ -138,9 +140,10 @@ RecommendationEntry entry(
   List<String> reasons = const [],
   String status = 'needs_check',
   String? published,
+  String lifecycle = 'open',
 }) => RecommendationEntry(
   recommendation: Recommendation(noticeId: id, score: null, eligibilityStatus: status, reasonCodes: reasons),
-  notice: summary(id, deadline: deadline, published: published),
+  notice: summary(id, deadline: deadline, published: published, lifecycle: lifecycle),
 );
 
 Notice notice({
@@ -228,32 +231,44 @@ void main() {
     RecommendationList list(List<RecommendationEntry> items, {bool personalized = true}) =>
         RecommendationList(mode: personalized ? 'personalized' : 'latest', items: items, generatedAt: today);
 
-    test('7일 안 가장 가까운 관련 공고의 확정 마감, 저장 후 마감 변경을 센다', () {
-      final b = buildBriefing(
-        list([
-          entry('a', deadline: '2026-10-23', reasons: ['interest_match']),
-          entry('b', deadline: '2026-10-20'),
-          entry('c', deadline: '2026-11-20', reasons: ['major_match']),
-          entry('d'), // 선착순 등 확정 마감 없음
-        ]),
-        [
-          SavedEntry(
-            saved: SavedNotice(
-              noticeId: 's',
-              savedAt: today,
-              savedNoticeVersion: 1,
-              savedDeadlineSnapshot: day('2026-10-27'),
-            ),
-            notice: summary('s', deadline: '2026-10-30'),
+    /// 브리핑은 홈과 같은 소식 목록을 쓴다(D-051). 앱과 같은 순서로 홈 구성 → 브리핑을 만든다.
+    Briefing brief(
+      RecommendationList l,
+      List<SavedEntry> saved, {
+      MajorPickState picks = const MajorPickState(),
+      String? majorId,
+    }) => buildBriefing(
+      buildHomeSections(l, saved, today, picks: picks, majorId: majorId),
+      l,
+      today,
+      picks: picks,
+      majorId: majorId,
+    );
+
+    test('7일 안 마감만 있으면 브리핑은 비고(마감 임박 소식 없음), 저장 후 마감 변경은 센다 (D-051)', () {
+      final l = list([
+        entry('a', deadline: '2026-10-23', reasons: ['interest_match']),
+        entry('b', deadline: '2026-10-20'),
+        entry('c', deadline: '2026-11-20', reasons: ['major_match']),
+        entry('d'), // 선착순 등 확정 마감 없음
+      ]);
+      expect(brief(l, const []).isEmpty, isTrue);
+      final b = brief(l, [
+        SavedEntry(
+          saved: SavedNotice(
+            noticeId: 's',
+            savedAt: today,
+            savedNoticeVersion: 1,
+            savedDeadlineSnapshot: day('2026-10-27'),
           ),
-        ],
-        today,
-      );
-      expect(b.urgent?.notice.noticeId, 'a'); // b가 더 가깝지만 관련 이유가 없어 마감 임박에 넣지 않는다
+          notice: summary('s', deadline: '2026-10-30'),
+        ),
+      ]);
+      expect(b.dueToday, isEmpty);
       expect(b.fresh, isEmpty); // 게시일 미상은 새 공고로 보지 않는다
       expect(b.changed.single.notice.noticeId, 's');
       expect(deadlineChangeText(b.changed.single), '마감 3일 연장');
-      expect(b.count, 2);
+      expect(b.isEmpty, isFalse);
     });
 
     SavedEntry savedOne(String id, {String? deadline, String lifecycle = 'open'}) => SavedEntry(
@@ -266,64 +281,77 @@ void main() {
       notice: summary(id, deadline: deadline, lifecycle: lifecycle),
     );
 
-    test('조건 소식: 저장 공고 이틀 안 마감, 최근 3일 새 맞춤 공고, 관심 분야 밖 직무 관련 공고', () {
-      final b = buildBriefing(
+    test('오늘 마감: 저장한 공고 먼저 → 추천 순서, 같은 공고는 한 번, 내일·마감일 없음·모집 중 아님·관련 없음은 빠짐', () {
+      final b = brief(
         list([
-          entry('저장도 함', deadline: '2026-10-18', reasons: ['interest_match']),
-          entry('임박', deadline: '2026-10-21', reasons: ['interest_match']),
+          entry('관련 오늘 가', deadline: '2026-10-17', reasons: ['interest_match']),
+          entry('저장도 함', deadline: '2026-10-17', reasons: ['interest_match']),
+          entry('관련 오늘 나', deadline: '2026-10-17', reasons: ['role_match']),
+          entry('무관 오늘', deadline: '2026-10-17', reasons: ['deadline_timing']),
+          entry('내일', deadline: '2026-10-18', reasons: ['interest_match']),
+          entry('마감일 없음', reasons: ['interest_match']),
+          entry('마감됨', deadline: '2026-10-17', reasons: ['interest_match'], lifecycle: 'closed'),
           entry('새것', reasons: ['interest_match'], published: '2026-10-15'),
           entry('오래됨', reasons: ['interest_match'], published: '2026-10-14'),
-          entry('직무만', reasons: ['role_match']),
-          entry('직무+관심', reasons: ['role_match', 'interest_match']),
-          entry('새 직무', reasons: ['role_match'], published: '2026-10-17'),
           entry('무관 새것', reasons: ['deadline_timing'], published: '2026-10-17'),
         ]),
         [
-          savedOne('저장도 함', deadline: '2026-10-18'),
-          savedOne('오늘', deadline: '2026-10-17'),
-          savedOne('사흘', deadline: '2026-10-20'),
-          savedOne('마감됨', deadline: '2026-10-18', lifecycle: 'closed'),
+          savedOne('저장도 함', deadline: '2026-10-17'),
+          savedOne('저장만', deadline: '2026-10-17'),
+          savedOne('저장 내일', deadline: '2026-10-18'),
+          savedOne('저장 마감됨', deadline: '2026-10-17', lifecycle: 'closed'),
         ],
-        today,
-        hasInterests: true,
       );
-      expect(b.savedSoon.map((e) => e.notice.noticeId), ['오늘', '저장도 함']); // 가까운 순, 사흘·마감됨은 빠짐
-      expect(b.urgent?.notice.noticeId, '임박'); // 위에 이미 나온 저장 공고는 마감 임박에서 뺀다
-      expect(b.fresh.map((e) => e.notice.noticeId), ['새것', '새 직무']); // 10/15~17 게시, 관련 공고만
-      expect(b.career.map((e) => e.notice.noticeId), ['직무만']); // 새 공고에 나온 것은 겹치지 않게
-      expect(b.count, 4);
+      expect(b.dueToday.map((r) => r.id), ['저장도 함', '저장만', '관련 오늘 가', '관련 오늘 나']);
+      expect([for (final r in b.dueToday) r.saved != null], [true, true, false, false]);
+      expect(b.fresh.map((e) => e.notice.noticeId), ['새것']); // 10/15~17 게시, 관련 공고만
+      expect(distinctNoticeCount(b), 5);
+      expect([for (final s in briefingStats(b)) (s.kind, s.count)], [
+        (BriefingStatKind.dueToday, 4),
+        (BriefingStatKind.fresh, 1),
+      ]);
     });
 
-    test('관심 분야를 입력하지 않았으면 관심 분야 밖 소식은 만들지 않는다', () {
-      final b = buildBriefing(
+    test('최신 모드: 오늘 마감은 홈 곧 마감되는 공고와 같은 후보(목록 전체), 새 공고는 없다 (D-067)', () {
+      final b = brief(
         list([
-          entry('직무만', reasons: ['role_match']),
-        ]),
+          entry('오늘', deadline: '2026-10-17'),
+          entry('내일', deadline: '2026-10-18'),
+          entry('새것', published: '2026-10-17'),
+        ], personalized: false),
         const [],
-        today,
       );
-      expect(b.career, isEmpty);
-      expect(b.isEmpty, isTrue);
+      expect(b.dueToday.map((r) => r.id), ['오늘']);
+      expect(b.fresh, isEmpty);
     });
 
-    test('학과 통계로만 고른 공고는 마감 임박과 따로, 답한 공고는 빼고 고른다 (D-021)', () {
+    test('진로 관련 기회 소식은 없다 (D-051)', () {
+      expect(
+        brief(list([entry('직무만', reasons: ['role_match'], deadline: '2026-10-19')]), const []).isEmpty,
+        isTrue,
+      );
+    });
+
+    test('졸업생 진로 추천: 7일 안 가장 가까운 것, 오늘 마감에 나온 공고·답한 공고는 빼고 고른다 (D-021)', () {
       final items = [
         entry('통계', deadline: '2026-10-20', reasons: ['major_prior_match']),
         entry('관심', deadline: '2026-10-22', reasons: ['interest_match', 'major_prior_match']),
         entry('통계 가까움', deadline: '2026-10-19', reasons: ['major_prior_match']),
+        entry('통계 오늘', deadline: '2026-10-17', reasons: ['major_prior_match']),
         entry('통계 멂', deadline: '2026-11-20', reasons: ['major_prior_match']),
       ];
       const major = 'mjc.business_administration';
-      final b = buildBriefing(list(items), const [], today, majorId: major);
-      expect(b.urgent?.notice.noticeId, '관심'); // 학과 통계만 맞는 공고는 마감 임박에 섞지 않는다
+      final b = brief(list(items), const [], majorId: major);
+      expect(b.dueToday.map((r) => r.id), ['통계 오늘']); // 이번 주 구역의 졸업생 진로 추천도 오늘 마감에 든다 (D-067)
       expect(b.majorPick?.notice.noticeId, '통계 가까움');
-      expect(b.count, 2);
+      expect([for (final s in briefingStats(b)) s.kind], [BriefingStatKind.dueToday]); // 진로 추천은 숫자 칸에 없다
+      expect(distinctNoticeCount(b), 2);
       expect(deadlineCandidates(list(items)).map((e) => e.notice.noticeId), ['관심']);
 
       final declined = const MajorPickState().answer('통계 가까움', false, major, today);
-      expect(buildBriefing(list(items), const [], today, picks: declined, majorId: major).majorPick?.notice.noticeId, '통계');
-      // 홈 마감 줄에는 '관심 없어요'라고 한 공고만 빠진다
-      expect(majorPicks(list(items), declined, major, today).map((e) => e.notice.noticeId), ['통계', '통계 멂']);
+      expect(brief(list(items), const [], picks: declined, majorId: major).majorPick?.notice.noticeId, '통계');
+      // 홈 마감 줄에는 '관심 없음'이라고 한 공고만 빠진다
+      expect(majorPicks(list(items), declined, major, today).map((e) => e.notice.noticeId), ['통계', '통계 오늘', '통계 멂']);
     });
 
     test('학과 통계 추천: 관심 없음이 세 번 이어지면 30일 쉬고, 학과를 바꾸면 다시 본다 (D-021)', () {
@@ -355,49 +383,21 @@ void main() {
       ];
       expect(deadlineCandidates(list(items)).map((e) => e.notice.noticeId), ['a']);
       expect(deadlineCandidates(list(items, personalized: false)).map((e) => e.notice.noticeId), ['a', 'b']);
-      expect(buildBriefing(list(items, personalized: false), const [], today).urgent?.notice.noticeId, 'b');
     });
 
-    test('지원 자격 확인 이유: 판정하지 못한 조건 이름, 없으면 원문 확인 한 줄', () {
-      Recommendation rec(List<ConditionResult> results) => Recommendation(
-        noticeId: 'a',
-        score: null,
-        eligibilityStatus: 'needs_check',
-        reasonCodes: const [],
-        conditionResults: results,
-      );
-      expect(
-        checkReasons(
-          rec(const [
-            ConditionResult(field: 'major_id', status: 'met', evidence: '전자공학과'),
-            ConditionResult(field: 'grade', status: 'unknown', evidence: '2~3학년', unknownReason: 'profile_missing'),
-            ConditionResult(
-              field: 'enrollment_status',
-              status: 'unknown',
-              evidence: '졸업 예정자',
-              unknownReason: 'condition_unresolved',
-            ),
-          ]),
-        ),
-        ['학년: 프로필에 없어 비교하지 못했습니다', '재학 상태: 원문에서 확인 필요'],
-      );
-      expect(checkReasons(rec(const [])), ['자동으로 비교하지 못한 조건이 있습니다. 원문에서 확인해 주세요.']);
-    });
-
-    test('전할 소식이 없으면 비어 있다 (latest 모드는 관련 공고를 세지 않음)', () {
-      final b = buildBriefing(
+    test('전할 소식이 없으면 비어 있다 (최신 모드는 새 공고를 세지 않음)', () {
+      final b = brief(
         list([
           entry('a', deadline: '2026-11-20', reasons: ['interest_match']),
-          entry('b'),
+          entry('b', published: '2026-10-17'),
         ], personalized: false),
         const [],
-        today,
       );
       expect(b.isEmpty, isTrue);
     });
 
     test('마감된·삭제된 저장 공고의 마감 변경은 알리지 않는다', () {
-      final b = buildBriefing(list(const []), [
+      final b = brief(list(const []), [
         SavedEntry(
           saved: SavedNotice(
             noticeId: 's',
@@ -407,7 +407,7 @@ void main() {
           ),
           notice: summary('s', deadline: '2026-10-12', lifecycle: 'closed'),
         ),
-      ], today);
+      ]);
       expect(b.isEmpty, isTrue);
     });
   });
@@ -810,41 +810,64 @@ void main() {
     expect(find.text('누구나 지원 가능'), findsOneWidget); // 이 샘플은 명시적 제한 없음
   });
 
-  testWidgets('브리핑 마감 임박: 날짜와 D-day, 관련 이유, 확인이 필요한 조건 이름', (tester) async {
+  testWidgets('브리핑 오늘 마감 카드: 제목의 건수, 칩(시각 또는 오늘), 저장한 공고 표시, 3건 넘으면 안내, 줄을 누르면 공고', (
+    tester,
+  ) async {
+    NoticeSummary due(String id, {String? time}) => NoticeSummary(
+      noticeId: id,
+      noticeVersion: 1,
+      title: id,
+      category: 'contest',
+      sourceUrl: 'https://example.invalid/x',
+      published: null,
+      applicationDeadline: DateInfo(
+        date: '2026-10-17',
+        time: time,
+        timezone: time == null ? null : 'Asia/Seoul',
+        precision: time == null ? 'date' : 'datetime',
+        evidence: '2026-10-17',
+      ),
+      deadlineNote: null,
+      lifecycleStatus: 'open',
+    );
+    final semantics = tester.ensureSemantics();
+    final opened = <String>[];
+    final saved = SavedEntry(
+      saved: SavedNotice(noticeId: '저장한 공모전', savedAt: today, savedNoticeVersion: 1, savedDeadlineSnapshot: null),
+      notice: due('저장한 공모전', time: '17:00'),
+    );
     await tester.pumpWidget(
       MaterialApp(
         theme: gwittimTheme(),
         home: BriefingScreen(
           briefing: Briefing(
-            urgent: RecommendationEntry(
-              recommendation: const Recommendation(
-                noticeId: 'a',
-                score: null,
-                eligibilityStatus: 'needs_check',
-                reasonCodes: ['role_match', 'deadline_timing'],
-                conditionResults: [
-                  ConditionResult(
-                    field: 'grade',
-                    status: 'unknown',
-                    evidence: '2~3학년',
-                    unknownReason: 'profile_missing',
-                  ),
-                ],
-              ),
-              notice: summary('데이터 분석 인턴', deadline: '2026-10-19'),
-            ),
+            dueToday: [
+              HomeRow(notice: saved.notice, saved: saved),
+              HomeRow(notice: due('시각 모름 인턴')),
+              HomeRow(notice: due('세 번째')),
+              HomeRow(notice: due('네 번째')),
+            ],
           ),
           today: today,
-          onOpenNotice: (_, _) async {},
+          onOpenNotice: (n, _) async => opened.add(n.noticeId),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('10월 19일 마감 · D-2'), findsOneWidget);
-    expect(find.text('희망 직무 연관 공고'), findsOneWidget);
-    expect(find.text('지원 자격 일부 확인 필요'), findsOneWidget);
-    expect(findText('학년: 프로필에 없어 비교하지 못했습니다'), findsOneWidget);
-    expect(find.textContaining('일 뒤 마감'), findsNothing);
+    expect(find.text('오늘 마감'), findsWidgets); // 카드 위 작은 글자와 머리 숫자 칸 이름
+    expect(findTextContaining('오늘 신청이 마감되는'), findsOneWidget);
+    // 머리 숫자 칸 '오늘 마감 4건'(제목 건수와 같음)
+    expect(find.descendant(of: find.byType(BriefingStatRow), matching: find.text('4건')), findsOneWidget);
+    expect(find.text('17:00'), findsOneWidget); // 시각이 있으면 시각
+    expect(find.text('오늘'), findsNWidgets(2)); // 시각이 없으면 '오늘'(추정하지 않음), 3건까지
+    expect(find.text('네 번째'), findsNothing);
+    expect(findText('외 1건은 달력 탭에서 볼 수 있습니다'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('저장한 공고')), findsOneWidget); // 저장한 공고만 책갈피
+    expect(find.text('마감 임박'), findsNothing);
+    await tester.tap(find.text('시각 모름 인턴'));
+    await tester.pumpAndSettle();
+    expect(opened, ['시각 모름 인턴']);
+    semantics.dispose();
   });
 
   testWidgets('브리핑 학과 통계 추천: 안내 표시와 관심 있음·없음 답 (D-021)', (tester) async {
@@ -900,7 +923,7 @@ void main() {
     expect(find.text('주요 소식'), findsNothing);
   });
 
-  testWidgets('프로필이 비면 최신순 안내와 프로필 입력 버튼', (tester) async {
+  testWidgets('프로필이 비면 곧 마감되는 공고를 먼저, 프로필 안내는 그 아래 한 줄 (ux-feedback-1201-spec §C.4)', (tester) async {
     await tester.pumpWidget(
       GwittimApp(
         repository: await loaded(tester, personalized: false),
@@ -911,11 +934,17 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('주요 소식'), findsNothing); // 전할 소식이 없으면 브리핑 없음
-    expect(findText('프로필을 입력하면 맞춤 추천을 받을 수 있습니다'), findsOneWidget);
+    expect(findText('프로필을 입력하면 맞춤 추천을 받을 수 있습니다'), findsNothing); // 큰 안내 카드는 없앰
+    expect(findText(SchoolHint.text), findsNothing); // 학교 고르기도 프로필 입력에 들어 있어 따로 안내하지 않는다
     expect(find.text('곧 마감되는 공고'), findsOneWidget);
     expect(findText('앞으로 2주 안에 마감되는 공고가 없습니다.'), findsOneWidget); // 최신 샘플은 12월 마감 하나
-    await tester.tap(find.text('프로필 입력'));
-    await tester.pumpAndSettle();
+    final line = findText('프로필 입력하고 맞춤 추천 받기');
+    expect(line, findsOneWidget);
+    expect(
+      tester.getTopLeft(line).dy,
+      greaterThan(tester.getTopLeft(findText('앞으로 2주 안에 마감되는 공고가 없습니다.')).dy),
+    ); // 첫 구역 바로 아래
+    await tapVisible(tester, line);
     expect(find.text('입력한 정보 없음'), findsOneWidget); // 내 정보 요약 카드
   });
 
