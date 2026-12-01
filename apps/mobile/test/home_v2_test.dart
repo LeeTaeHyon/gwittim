@@ -356,7 +356,6 @@ void main() {
         detailedReasonParts(r(['role_match']), roleNotice, profile, names),
         (name: '전자·전기 엔지니어', spoken: '희망 직무 전자·전기 엔지니어'),
       );
-      expect(detailedReasonParts(r(['role_match']), roleNotice, profile, names)?.name, '전자·전기 엔지니어');
       expect(detailedReason(r(['major_match']), roleNotice, profile, names), '전자공학과 전공');
       expect(detailedReasonParts(r(['major_match']), roleNotice, profile, names)?.name, '전자공학과 전공');
       expect(detailedReasonParts(r(['interest_match']), notice, const UserProfile(interestIds: ['other']), names)?.name, isNull);
