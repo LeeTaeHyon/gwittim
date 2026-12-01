@@ -11,6 +11,8 @@ import 'reminders.dart';
 /// - 정확한 알람 권한을 쓰지 않는다(`inexactAllowWhileIdle`): 몇 분 늦을 수 있다.
 /// - 재부팅 뒤 예약 복구는 플러그인의 부팅 수신기가 한다(AndroidManifest).
 /// - 알림 표시 권한(Android 13+)은 [requestPermission]이 묻는다. 앱 시작 때는 묻지 않는다.
+/// - iOS(시연 빌드 전용)도 같은 규칙: 시작 때는 준비만 하고 권한은 [requestPermission]에서 묻는다.
+///   iOS 설정이 없으면 플러그인이 `initialize`에서 오류를 던져 앱이 시작되지 않는다.
 class LocalNotifier implements ReminderNotifier {
   LocalNotifier({FlutterLocalNotificationsPlugin? plugin}) : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
 
@@ -28,7 +30,14 @@ class LocalNotifier implements ReminderNotifier {
     tzdata.initializeTimeZones();
     tz.setLocalLocation(_deviceLocation());
     await _plugin.initialize(
-      settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')),
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        iOS: DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+        ),
+      ),
       onDidReceiveNotificationResponse: (response) => _taps.add(response.payload ?? ''),
     );
     _ready = true;
@@ -48,6 +57,9 @@ class LocalNotifier implements ReminderNotifier {
   AndroidFlutterLocalNotificationsPlugin? get _android =>
       _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
 
+  IOSFlutterLocalNotificationsPlugin? get _ios =>
+      _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+
   @override
   Stream<String> get taps => _taps.stream;
 
@@ -63,16 +75,20 @@ class LocalNotifier implements ReminderNotifier {
   Future<bool> notificationsAllowed() async {
     await init();
     final android = _android;
-    if (android == null) return true; // 권한을 물을 수 없는 플랫폼
-    return await android.areNotificationsEnabled() ?? false;
+    if (android != null) return await android.areNotificationsEnabled() ?? false;
+    final ios = _ios;
+    if (ios != null) return (await ios.checkPermissions())?.isEnabled ?? false;
+    return true; // 권한을 물을 수 없는 플랫폼
   }
 
   @override
   Future<bool> requestPermission() async {
     await init();
     final android = _android;
-    if (android == null) return true;
-    return await android.requestNotificationsPermission() ?? false;
+    if (android != null) return await android.requestNotificationsPermission() ?? false;
+    final ios = _ios;
+    if (ios != null) return await ios.requestPermissions(alert: true, badge: true, sound: true) ?? false;
+    return true;
   }
 
   @override
@@ -88,6 +104,7 @@ class LocalNotifier implements ReminderNotifier {
         importance: Importance.defaultImportance,
         priority: Priority.defaultPriority,
       ),
+      iOS: DarwinNotificationDetails(),
     );
     for (final (i, p) in plan.indexed) {
       await _plugin.zonedSchedule(
