@@ -2,6 +2,8 @@
 import json
 from datetime import date
 
+import pytest
+
 from backend.agent.external import EXTERNAL_PROMPT, build_search_messages, ground_items
 
 TODAY = date(2026, 11, 23)
@@ -236,4 +238,31 @@ def test_graduating_only_is_needs_check_with_graduating_target():
     assert not graduating_only({"verdict": "met", "target": "재학생 또는 졸업예정자"})
     assert not graduating_only({"verdict": "needs_check", "target": "대학생"})
     assert not graduating_only({"verdict": None, "target": None})
+
+
+# ---------- 12/1: 나이 제한·한정어가 붙은 '누구나'는 직접 확인 (분석 규칙 D-057과 같게) ----------
+
+@pytest.mark.parametrize("target_text, open_to_all", [
+    ("만 19세 이상이면 학생·개발자 등 누구나 개인 또는 팀(대표 포함 최대 10명)으로 참여할 수 있어요.", True),  # 12/1 폰 확인
+    ("만 19세 이상이면 학생·개발자 등 누구나 참여할 수 있습니다.", False),
+    ("국내 대학생 (만 29세 이하)", False),  # 원문 읽기가 나이를 기타 제한으로 따로 주지 않아도
+    ("만 39세 이하 대학생", False),
+])
+def test_age_limit_in_target_is_direct_check(target_text, open_to_all):
+    el = eligibility_from_page(entry(URL_A, target_text, open_to_all=open_to_all))
+    assert el["explicitly_unrestricted"] is False
+    assert any(u["evidence"] for u in el["unresolved_conditions"])
+    assert evaluate(el, STUDENT)[0] == "needs_check"
+
+
+def test_alternative_age_or_plain_anyone_stays_met():
+    # '또는'으로 나뉜 대안 나이는 학생에게 제한이 아니다. 전체를 수식하는 '누구나'는 그대로 충족
+    assert evaluate(eligibility_from_page(entry(URL_A, "대학생 또는 만 65세 이상 시민")), STUDENT)[0] == "met"
+    assert evaluate(eligibility_from_page(entry(URL_A, "누구나", open_to_all=True)), STUDENT)[0] == "met"
+    assert evaluate(eligibility_from_page(entry(URL_A, "전국 대학생(재학생·휴학생) 누구나", open_to_all=True)), STUDENT)[0] == "met"
+
+
+def test_age_line_is_not_duplicated():
+    el = eligibility_from_page(entry(URL_A, "국내 대학생 (만 29세 이하)", limits=["국내 대학생 (만 29세 이하)"]))
+    assert [u["evidence"] for u in el["unresolved_conditions"]].count("국내 대학생 (만 29세 이하)") == 1
 

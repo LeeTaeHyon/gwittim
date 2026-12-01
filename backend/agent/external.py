@@ -261,6 +261,14 @@ def eligibility_from_page(entry: dict) -> dict:
         if isinstance(q, str) and q.strip() and not _TEAM_RULE.search(q):
             unresolved.append({"evidence": " ".join(q.split())[:QUOTE_MAX], "note": None})
     open_q = _quote(entry, "open_to_all")
+    # 나이 제한('만 29세 이하')과 학적으로 판정할 수 없는 한정어가 붙은 '누구나'('만 19세 이상이면 … 누구나')는
+    # 프로필에 나이가 없어 판정할 수 없다. 공고 분석 규칙과 같게 직접 확인으로 둔다(D-057). 원문 읽기가 '누구나'(open_to_all)로
+    # 답해도 마찬가지다(12/1 폰 확인: '만 19세 이상이면 … 누구나'가 찾기에서는 충족, 저장 뒤 분석에서는 확인 필요)
+    for q in dict.fromkeys(x for x in (target_q, open_q) if x):
+        read = target.read(q, True)
+        for evidence in ([q] if read.age else []) + read.qualified:
+            if not any(u["evidence"] == evidence for u in unresolved):
+                unresolved.append({"evidence": evidence, "note": None})
     if not open_q and target_q:
         tt = target.read(target_q, True)
         if tt.whole or (_ANYONE.search(target_q) and "누구나" not in target_q and not tt.conf):
