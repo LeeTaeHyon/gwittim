@@ -67,12 +67,11 @@ class HomeRow {
   bool get deadlineChanged => (saved?.deadlineChanged ?? false) && !changeSeen;
 }
 
-/// 홈 브리핑 한 줄의 숫자 (§4.1)
+/// 홈 브리핑 한 줄의 숫자 (§4.1). [TodayNews]의 목록 길이에서만 만든다(브리핑 머리 숫자와 같음, D-051).
 class HomeNudge {
   const HomeNudge({this.dueToday = 0, this.startToday = 0, this.changed = 0, this.fresh = 0});
 
-  /// 오늘 마감(전체 현황): 홈 '지금 할 일'·'이번 주 맞춤 기회'에 들어가는 공고 중 오늘 마감인 것.
-  /// 졸업생 진로 추천도 이번 주 구역에 나오면 센다. 앱을 다시 열어도 줄지 않는다.
+  /// 오늘 마감(전체 현황): [TodayNews.dueToday] 길이. 앱을 다시 열어도 줄지 않는다.
   final int dueToday;
 
   /// 신청 시작: 저장한 공고(지원 건) 중 저장·준비 중이고 신청 시작일이 오늘인 것 (팀장 결정 2026-11-23)
@@ -88,6 +87,35 @@ class HomeNudge {
   int get news => changed + startToday + fresh;
 }
 
+/// 홈 한 줄과 브리핑이 함께 쓰는 '오늘의 소식' 네 목록 (D-051, ux-feedback-1201-spec §C.3).
+/// [buildHomeSections]가 한 번만 만들고, 홈 한 줄은 길이만, 브리핑은 이 목록을 그대로 쓴다.
+/// 정의는 D-067 홈 기준이다. 하루 1번 강조 빼기는 하지 않는다(앱을 다시 열어도 수가 줄지 않음).
+class TodayNews {
+  const TodayNews({
+    this.dueToday = const [],
+    this.startToday = const [],
+    this.changed = const [],
+    this.fresh = const [],
+  });
+
+  /// 오늘 마감: '지금 할 일'(진행 중 지원 건)과 '이번 주 맞춤 기회'(관련 공고, 최신 모드는 목록 전체, 졸업생 진로 추천 포함)
+  /// 중 오늘 마감인 것. 저장한 공고 먼저 → 추천 순서, 같은 공고는 한 번. 끝난 지원 건(신청함·안 함·마감 지남 등)과
+  /// 마감일 없는 공고는 없다. 날짜 기준이다(저장한 공고는 마감 시각이 지나면 '마감 지남'으로 빠짐).
+  final List<HomeRow> dueToday;
+
+  /// 신청 시작: 저장한 공고(지원 건) 중 저장·준비 중이고 신청 시작일이 오늘인 것 (D-052)
+  final List<SavedEntry> startToday;
+
+  /// 마감 변경: 저장한 뒤 마감이 바뀐 모집 중 공고 중 리포트에서 아직 보지 않은 것 (D-052)
+  final List<SavedEntry> changed;
+
+  /// 새 공고: 최근 [freshDays]일 안에 게시된 관련 공고 전체 (맞춤 추천일 때만, 서버 추천 순서)
+  final List<RecommendationEntry> fresh;
+
+  HomeNudge get nudge =>
+      HomeNudge(dueToday: dueToday.length, startToday: startToday.length, changed: changed.length, fresh: fresh.length);
+}
+
 class HomeSections {
   const HomeSections({
     required this.personalized,
@@ -96,7 +124,8 @@ class HomeSections {
     this.next,
     this.fresh = const [],
     this.later = const [],
-    this.nudge = const HomeNudge(),
+    this.news = const TodayNews(),
+    this.endedIds = const {},
   });
 
   /// 맞춤 추천인지. 아니면 최신 모드다.
@@ -117,8 +146,14 @@ class HomeSections {
   /// 마감이 먼 맞춤 공고 구역 줄
   final List<HomeRow> later;
 
+  /// 오늘의 소식 네 목록 (홈 한 줄·브리핑 공용)
+  final TodayNews news;
+
+  /// 끝난 지원 건(신청함·이번엔 안 함·마감 지남·모집 끝남·삭제됨)의 공고 ID. 홈과 브리핑 어디에도 내지 않는다.
+  final Set<String> endedIds;
+
   /// 브리핑 한 줄의 숫자
-  final HomeNudge nudge;
+  HomeNudge get nudge => news.nudge;
 
   /// 가로 목록에 보이는 커버 카드
   List<HomeRow> get weekShown => week.take(homeWeekMax).toList();
@@ -250,13 +285,23 @@ HomeSections buildHomeSections(
       ? pick((e) => isRelated(e) && !weekIds.contains(e.notice.noticeId), homeLaterRows)
       : const <HomeRow>[];
 
-  // 브리핑 한 줄의 두 숫자 (§4.1)
-  final dueToday = [...nowRows, ...week].where((r) => daysLeft(r.notice, today) == 0).length;
-  final startToday = saved.where((s) => startsToday(s, cs[s.notice.noticeId], today)).length;
-  final changed = [
-    for (final s in changedSaved(saved))
-      if (!changeSeenFor(s, cs[s.notice.noticeId])) s,
-  ];
+  // 오늘의 소식 네 목록 (홈 한 줄·브리핑 공용, D-051). 지금 할 일(저장한 공고)이 먼저라 '저장 먼저 → 추천 순서'가 되고,
+  // 이번 주 구역은 지금 할 일에 나온 공고와 끝난 지원 건을 이미 뺐으므로 같은 공고가 두 번 들어가지 않는다.
+  final news = TodayNews(
+    dueToday: [
+      for (final r in [...nowRows, ...week])
+        if (daysLeft(r.notice, today) == 0) r,
+    ],
+    startToday: [
+      for (final s in saved)
+        if (startsToday(s, cs[s.notice.noticeId], today)) s,
+    ],
+    changed: [
+      for (final s in changedSaved(saved))
+        if (!changeSeenFor(s, cs[s.notice.noticeId])) s,
+    ],
+    fresh: freshRelated(list, today),
+  );
 
   return HomeSections(
     personalized: personalized,
@@ -265,7 +310,8 @@ HomeSections buildHomeSections(
     next: next,
     fresh: fresh,
     later: later,
-    nudge: HomeNudge(dueToday: dueToday, startToday: startToday, changed: changed.length, fresh: freshIds.length),
+    news: news,
+    endedIds: ended,
   );
 }
 

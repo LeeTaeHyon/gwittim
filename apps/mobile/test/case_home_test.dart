@@ -1,4 +1,4 @@
-// 홈·브리핑: 끝난 지원 건 빼기, '신청 시작' 건수, 하루 1번 강조, 브리핑 카드 3개 (care-loop-impl-spec §7)
+// 홈·브리핑: 끝난 지원 건 빼기, '신청 시작' 건수, 홈 한 줄과 브리핑이 같은 목록 (care-loop-impl-spec §7, D-051)
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gwittim/data/application_case.dart';
@@ -100,83 +100,81 @@ void main() {
     });
   });
 
-  group('브리핑', () {
-    test('저장 곧 마감은 끝난 지원 건을 빼고, 신청 시작 소식이 있음', () {
-      final b = buildBriefing(listOf([]), saved, today, cases: cases());
-      expect(b.savedSoon.map((s) => s.notice.noticeId), ['due']);
+  group('브리핑 (D-051: 홈 한 줄과 같은 목록)', () {
+    Briefing brief(
+      RecommendationList l,
+      List<SavedEntry> s, {
+      Map<String, ApplicationCase>? cases,
+      String? majorId,
+    }) => buildBriefing(buildHomeSections(l, s, today, cases: cases, majorId: majorId), l, today, majorId: majorId);
+
+    test('오늘 마감은 끝난 지원 건(신청함)을 빼고, 신청 시작 소식이 있음', () {
+      final b = brief(listOf([appliedDue]), saved, cases: cases());
+      expect(b.dueToday.map((r) => r.id), ['due']);
       expect(b.startToday.map((s) => s.notice.noticeId), ['start']);
       expect(b.isEmpty, isFalse);
     });
 
-    test('지원 건 카드는 하루 최대 3개(마감 가까운 순)', () {
-      final many = [
-        for (var i = 0; i < 4; i++) savedOf(summaryOf('s$i', deadline: dateOnly('2026-11-2${4 + (i % 2)}'))),
-        savedOf(startsNow),
-      ];
-      final b = buildBriefing(listOf([]), many, today, cases: {
-        for (var i = 0; i < 4; i++) 's$i': caseOf('s$i', CaseState.saved),
-        'start': caseOf('start', CaseState.saved, start: seoul('2026-11-24', '09:00')),
-      });
-      expect(b.savedSoon.length + b.startToday.length, maxCaseCards);
-      expect(b.startToday, isEmpty);
+    test('홈 한 줄 숫자와 브리핑 목록은 같은 계산에서 나온다(오늘 마감 = 오늘 마감, 새 소식 = 나머지 셋의 합)', () {
+      final home = buildHomeSections(listOf([appliedDue]), saved, today, cases: cases());
+      final b = buildBriefing(home, listOf([appliedDue]), today);
+      expect(identical(b.dueToday, home.news.dueToday), isTrue);
+      expect(identical(b.startToday, home.news.startToday), isTrue);
+      expect(home.nudge.dueToday, b.dueToday.length);
+      expect(home.nudge.news, b.startToday.length + b.changed.length + b.fresh.length);
+      expect([for (final s in briefingStats(b)) (s.kind, s.count)], [
+        (BriefingStatKind.dueToday, home.nudge.dueToday),
+        (BriefingStatKind.startToday, home.nudge.startToday),
+      ]);
+    });
+
+    test('브리핑을 연 뒤 다시 만들어도 줄지 않음(하루 1번 강조 빼기 없음, 자동으로 여는 것만 하루 1번)', () {
+      final first = brief(listOf([]), saved, cases: cases());
+      final again = brief(listOf([]), saved, cases: cases());
+      expect((again.dueToday.length, again.startToday.length), (first.dueToday.length, first.startToday.length));
+      expect((first.dueToday.length, first.startToday.length), (1, 1));
     });
 
     test('말풍선에 신청 시작이 있으면 브리핑도 비어 있지 않음', () {
       final only = [savedOf(startsNow)];
       final c = {'start': caseOf('start', CaseState.saved, start: seoul('2026-11-24', '09:00'))};
       final home = buildHomeSections(listOf([]), only, today, cases: c);
-      final b = buildBriefing(listOf([]), only, today, cases: c);
       expect(home.nudge.startToday, 1);
-      expect(b.isEmpty, isFalse);
+      expect(buildBriefing(home, listOf([]), today).isEmpty, isFalse);
     });
 
-    group('오늘 신청 시작이면서 곧 마감인 지원 건', () {
-      final both = summaryOf('both', deadline: dateOnly('2026-11-25'), title: '시작하고 곧 마감');
-      final bothCase = caseOf('both', CaseState.saved, start: seoul('2026-11-24', '09:00'));
-
-      test('저장한 공고 카드에만 들어가고 신청 시작 카드에서는 빠짐', () {
-        final b = buildBriefing(listOf([]), [savedOf(both), savedOf(startsNow)], today, cases: {
-          'both': bothCase,
-          'start': caseOf('start', CaseState.saved, start: seoul('2026-11-24', '09:00')),
-        });
-        expect(b.savedSoon.map((s) => s.notice.noticeId), ['both']);
-        expect(b.startToday.map((s) => s.notice.noticeId), ['start']);
-        // 소식에 같은 공고가 두 번 나오지 않음
-        expect(distinctNoticeCount(b), b.savedSoon.length + b.startToday.length);
+    test('오늘 신청 시작이면서 오늘 마감인 지원 건은 두 소식에 모두 나오고, 확인할 공고 수는 한 번', () {
+      final both = summaryOf('both', deadline: dateOnly('2026-11-24'), title: '시작하고 오늘 마감');
+      final b = brief(listOf([]), [savedOf(both), savedOf(startsNow)], cases: {
+        'both': caseOf('both', CaseState.saved, start: seoul('2026-11-24', '09:00')),
+        'start': caseOf('start', CaseState.saved, start: seoul('2026-11-24', '09:00')),
       });
-
-      test('하루 최대 3개: 겹친 건은 한 번만 세고 남은 자리를 신청 시작이 씀', () {
-        final saved = [
-          savedOf(both),
-          savedOf(summaryOf('s1', deadline: dateOnly('2026-11-25'))),
-          savedOf(startsNow),
-          savedOf(summaryOf('s2', deadline: dateOnly('2026-12-20'))),
-        ];
-        final b = buildBriefing(listOf([]), saved, today, cases: {
-          'both': bothCase,
-          's1': caseOf('s1', CaseState.saved),
-          'start': caseOf('start', CaseState.saved, start: seoul('2026-11-24', '09:00')),
-          's2': caseOf('s2', CaseState.saved, start: seoul('2026-11-24', '10:00')),
-        });
-        expect(b.savedSoon.map((s) => s.notice.noticeId), ['both', 's1']);
-        expect(b.startToday.length, 1); // 3 - 2
-        expect(b.savedSoon.length + b.startToday.length, maxCaseCards);
-      });
-
-      test('말풍선 신청 시작 건수는 그대로 1, 브리핑은 비어 있지 않음', () {
-        final home = buildHomeSections(listOf([]), [savedOf(both)], today, cases: {'both': bothCase});
-        final b = buildBriefing(listOf([]), [savedOf(both)], today, cases: {'both': bothCase});
-        expect(home.nudge.startToday, 1);
-        expect(b.startToday, isEmpty);
-        expect(b.savedSoon.single.notice.noticeId, 'both');
-        expect(b.isEmpty, isFalse);
-      });
+      expect(b.dueToday.map((r) => r.id), ['both']);
+      expect(b.startToday.map((s) => s.notice.noticeId), ['both', 'start']);
+      expect(distinctNoticeCount(b), 2);
     });
 
-    test('지원 건 기록을 쓰지 않으면 예전과 같음', () {
-      final b = buildBriefing(listOf([]), saved, today);
-      expect(b.savedSoon.map((s) => s.notice.noticeId), ['due', 'appliedDue']);
+    test('지원 건 기록을 쓰지 않으면 신청 시작은 없고, 오늘 마감은 저장한 공고 그대로', () {
+      final b = brief(listOf([]), saved);
+      expect(b.dueToday.map((r) => r.id), ['due', 'appliedDue']);
       expect(b.startToday, isEmpty);
+    });
+
+    test('졸업생 진로 추천은 끝난 지원 건(신청함)을 고르지 않음', () {
+      RecommendationEntry pick(NoticeSummary n) => RecommendationEntry(
+        recommendation: Recommendation(
+          noticeId: n.noticeId,
+          score: 50,
+          eligibilityStatus: 'met',
+          reasonCodes: const ['major_prior_match'],
+        ),
+        notice: n,
+      );
+      final appliedPick = summaryOf('applied pick', deadline: dateOnly('2026-11-26'));
+      final openPick = summaryOf('open pick', deadline: dateOnly('2026-11-27'));
+      final l = RecommendationList(mode: 'personalized', items: [pick(appliedPick), pick(openPick)], generatedAt: today);
+      final b = brief(l, [savedOf(appliedPick)], cases: {'applied pick': caseOf('applied pick', CaseState.applied)}, majorId: 'm');
+      expect(b.majorPick?.notice.noticeId, 'open pick');
     });
   });
 
@@ -202,10 +200,16 @@ void main() {
     await tester.tap(find.bySemanticsLabel(RegExp('오늘의 귀띔')));
     await tester.pumpAndSettle();
     expect(findText('오늘 09:00 신청 시작'), findsOneWidget);
-    expect(store.emphasizedOn('start', today), isTrue);
+    // 닫고 다시 열어도 같은 소식(하루 1번 강조로 빼지 않음, D-051)
+    await tester.tap(find.byTooltip('브리핑 닫기'));
+    await tester.pumpAndSettle();
+    expect(findTextContaining('새 소식 1건'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel(RegExp('오늘의 귀띔')));
+    await tester.pumpAndSettle();
+    expect(findText('오늘 09:00 신청 시작'), findsOneWidget);
   });
 
-  testWidgets('브리핑: 오늘 시작하며 곧 마감인 건은 저장한 공고 카드 하나에 신청 시작 줄을 더해 보임', (tester) async {
+  testWidgets('브리핑: 오늘 시작하고 내일 마감인 건은 신청 시작 카드에만(저장 곧 마감 카드 없음, D-051)', (tester) async {
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -225,9 +229,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byTooltip('브리핑 닫기'), findsOneWidget);
-    expect(findText('저장한 공고'), findsOneWidget); // 카드 머리
-    expect(findText('오늘 09:00 신청 시작'), findsOneWidget); // 저장한 공고 카드 안 한 줄
-    expect(findText('시작하고 곧 마감'), findsOneWidget); // 같은 공고가 카드 두 장에 나오지 않음
-    expect(findText('신청 시작'), findsNothing); // 신청 시작 카드 머리 없음
+    expect(findText('저장한 공고'), findsNothing); // 저장 곧 마감 카드는 없앰
+    expect(findText('신청 시작'), findsNWidgets(2)); // 머리 숫자 칸 이름과 신청 시작 카드 머리
+    expect(findText('오늘 09:00 신청 시작'), findsOneWidget);
+    expect(findText('시작하고 곧 마감'), findsOneWidget);
+    expect(findText('오늘 마감'), findsNothing); // 내일 마감이라 오늘 마감 소식이 아님
   });
 }

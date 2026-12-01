@@ -275,25 +275,23 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  static bool _hasInterests(HomeData data) => data.profile?.interestIds.isNotEmpty ?? false;
-
   /// 지원 건 기록(D-052). 그리기 밖에서 읽을 때는 다시 그리기를 걸지 않는다.
   Map<String, ApplicationCase>? _caseMap(ApplicationCaseStore? store) =>
       store == null ? null : {for (final k in store.all) k.noticeId: k};
 
-  Briefing _briefing(HomeData data) {
-    final store = ApplicationCaseScope.read(context);
-    return buildBriefing(
-      data.list,
-      data.saved,
-      _today,
-      hasInterests: _hasInterests(data),
-      picks: data.picks,
-      majorId: data.profile?.majorId,
-      cases: _caseMap(store),
-      emphasizedEarlier: store == null ? null : (id) => store.emphasizedEarlier(id, _today),
-    );
-  }
+  /// 홈 구성(D-067)과 오늘의 소식 네 목록. 그리기 안에서는 [ApplicationCaseScope.maybeOf], 밖에서는 read로 받은 기록을 넣는다.
+  HomeSections _sections(HomeData data, ApplicationCaseStore? store) => buildHomeSections(
+    data.list,
+    data.saved,
+    _today,
+    picks: data.picks,
+    majorId: data.profile?.majorId,
+    cases: _caseMap(store),
+  );
+
+  /// 브리핑은 [home]의 소식 목록을 그대로 쓴다(D-051): 홈 한 줄의 수와 브리핑 머리·본문이 늘 같다.
+  Briefing _briefing(HomeData data, HomeSections home) =>
+      buildBriefing(home, data.list, _today, picks: data.picks, majorId: data.profile?.majorId);
 
   /// 학과 통계 추천에 '관심 있어요/없어요'를 답한다 (D-021). 그만 보이게 됐으면 true.
   Future<bool> _answerMajorPick(RecommendationEntry e, bool interested) async {
@@ -336,8 +334,9 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _maybeShowBriefing(HomeData data) async {
     if (_briefingChecked) return;
     _briefingChecked = true;
-    final briefing = _briefing(data);
+    final briefing = _briefing(data, _sections(data, ApplicationCaseScope.read(context)));
     try {
+      // 하루 1번: 자동으로 여는 것은 하루 첫 실행 때만(소식이 있을 때). 그 뒤에는 홈 한 줄을 눌러 연다
       if (briefing.isEmpty || await widget.briefingStore.shownOn(_today)) return;
       await widget.briefingStore.markShown(_today);
     } catch (_) {
@@ -348,13 +347,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// [arrival]: 하루 첫 접속 때 자동으로 여는 경우만 '귀띔 도착' 장면을 보인다. 홈 말풍선에서 여는 경우는 장면 없음.
   Future<void> _openBriefing(Briefing briefing, {bool arrival = false}) async {
-    // 브리핑 카드에 들어간 지원 건은 오늘 강조한 것으로 기록한다(하루 1번, D-052)
-    final store = ApplicationCaseScope.read(context);
-    final shownCases = [
-      for (final s in [...briefing.savedSoon, ...briefing.startToday])
-        if (store?[s.notice.noticeId] != null) s.notice.noticeId,
-    ];
-    if (store != null && shownCases.isNotEmpty) store.markEmphasized(shownCases, _today);
+    // 지원 건을 '오늘 강조함'으로 기록해 다시 열 때 빼던 규칙(D-052)은 쓰지 않는다. 브리핑 목록이 홈 한 줄의 수와
+    // 같아야 해서(D-051) 다시 열어도 같은 소식이 보인다
     if (!arrival) {
       try {
         await widget.briefingStore.markShown(_today); // 말풍선으로 연 것도 연 것으로 센다
@@ -543,15 +537,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final list = data.list;
     final personalized = list.personalized;
     final store = ApplicationCaseScope.maybeOf(context);
-    final home = buildHomeSections(
-      list,
-      data.saved,
-      _today,
-      picks: data.picks,
-      majorId: data.profile?.majorId,
-      cases: _caseMap(store),
-    );
-    final briefing = _briefing(data);
+    final home = _sections(data, store);
+    final briefing = _briefing(data, home);
 
     Widget pad(Widget w) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: w);
     Widget thumbs(List<HomeRow> rows) => pad(
@@ -636,6 +623,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
         ],
+      // 프로필을 미룬 사용자(최신 모드): 곧 마감되는 공고를 먼저 보이고, 프로필 안내는 그 바로 아래 한 줄 (ux-feedback-1201-spec §C.4)
+      if (!personalized && widget.onOpenProfile != null) [pad(_ProfilePromptLine(onOpenProfile: widget.onOpenProfile!))],
       if (home.fresh.isNotEmpty)
         [
           pad(SectionTitle('새 맞춤 공고', trailing: Text('최근 3일', style: caption))),
@@ -683,9 +672,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 12),
         ],
-        if (!personalized) ...[pad(_ProfilePrompt(onOpenProfile: widget.onOpenProfile)), const SizedBox(height: 12)],
-        // 학교를 고르지 않으면 서버가 교외 공고만 준다 (rank-0.8, D-043)
-        if (data.profile?.universityId == null) ...[pad(const SchoolHint()), const SizedBox(height: 12)],
+        // 학교를 고르지 않으면 서버가 교외 공고만 준다 (rank-0.8, D-043). 최신 모드는 아래 프로필 안내 한 줄에 학교 고르기도 들어 있다
+        if (personalized && data.profile?.universityId == null) ...[pad(const SchoolHint()), const SizedBox(height: 12)],
         // 브리핑 한 줄: 오늘 마감(전체 현황)과 새 소식(새로 안내할 것)
         pad(HomeBriefCapsule(nudge: home.nudge, onOpen: briefing.isEmpty ? null : () => _openBriefing(briefing))),
         for (final s in sections) ...[const SizedBox(height: 24), ...s],
@@ -808,30 +796,46 @@ class ShareEntrySheet extends StatelessWidget {
   }
 }
 
-class _ProfilePrompt extends StatelessWidget {
-  const _ProfilePrompt({required this.onOpenProfile});
+/// 프로필을 미룬 사용자(최신 모드)의 프로필 안내 한 줄 (ux-feedback-1201-spec §C.4).
+/// 홈 브리핑 한 줄과 같은 `card` 면 캡슐, 높이 48 이상, 누르면 프로필 입력. 학교 고르기도 프로필 입력에 들어 있다.
+class _ProfilePromptLine extends StatelessWidget {
+  const _ProfilePromptLine({required this.onOpenProfile});
 
-  final VoidCallback? onOpenProfile;
+  static const label = '프로필 입력하고 맞춤 추천 받기';
+
+  final VoidCallback onOpenProfile;
 
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
-    return GwCard(
-      bubble: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            keepAll('프로필을 입력하면 맞춤 추천을 받을 수 있습니다'),
-            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.ink),
+    return Semantics(
+      label: label,
+      button: true,
+      excludeSemantics: true,
+      onTap: onOpenProfile,
+      child: Material(
+        color: c.card,
+        shape: const StadiumBorder(),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onOpenProfile,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.only(left: 18, right: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    keepAll(label),
+                    style: TextStyle(fontSize: 15, height: 1.3, fontWeight: FontWeight.w600, color: c.body),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right_rounded, size: 18, color: c.sub),
+              ],
+            ),
           ),
-          const SizedBox(height: 4),
-          Text('현재 마감이 가까운 순으로 표시합니다', style: TextStyle(fontSize: 14, color: c.sub)),
-          if (onOpenProfile != null) ...[
-            const SizedBox(height: 12),
-            SoftButton(label: '프로필 입력', onPressed: onOpenProfile!),
-          ],
-        ],
+        ),
       ),
     );
   }

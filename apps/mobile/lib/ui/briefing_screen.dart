@@ -7,6 +7,8 @@ import 'case_view.dart';
 import 'briefing_stats.dart';
 import 'components.dart';
 import 'format.dart';
+import 'home_sections.dart';
+import 'icons.dart';
 import 'theme.dart';
 
 typedef OpenNotice = Future<void> Function(NoticeSummary notice, Recommendation? recommendation);
@@ -70,28 +72,17 @@ class _BriefingScreenState extends State<BriefingScreen> {
 
   Widget _page(BuildContext context, {required bool started}) {
     final c = context.gw;
+    // 소식 순서 (D-051, ux-feedback-1201-spec §C.3): 오늘 마감 → 신청 시작 → 마감 변경 → 새 공고 → 졸업생 진로 추천
     final sections = <Widget>[
-      if (briefing.savedSoon.isNotEmpty)
-        _SavedSoonBubble(
-          entries: briefing.savedSoon,
-          today: today,
-          onOpen: () => _open(context, briefing.savedSoon.first.notice, null),
-        ),
+      if (briefing.dueToday.isNotEmpty)
+        _DueTodayBubble(rows: briefing.dueToday, onOpen: (r) => _open(context, r.notice, r.recommendation)),
       if (briefing.startToday.isNotEmpty)
         _StartBubble(
           entries: briefing.startToday,
           today: today,
           onOpen: () => _open(context, briefing.startToday.first.notice, null),
         ),
-      if (briefing.urgent case final u?)
-        _UrgentBubble(entry: u, today: today, onOpen: () => _open(context, u.notice, u.recommendation)),
-      if (briefing.majorPick case final m?)
-        _MajorPickBubble(
-          entry: m,
-          today: today,
-          onOpen: () => _open(context, m.notice, m.recommendation),
-          onAnswer: onAnswerMajorPick,
-        ),
+      if (briefing.changed.isNotEmpty) _ChangedBubble(entry: briefing.changed.first, more: briefing.changed.length - 1),
       if (briefing.fresh.isNotEmpty)
         _ListBubble(
           kicker: '새 공고',
@@ -100,15 +91,13 @@ class _BriefingScreenState extends State<BriefingScreen> {
           today: today,
           onOpen: (e) => _open(context, e.notice, e.recommendation),
         ),
-      if (briefing.career.isNotEmpty)
-        _ListBubble(
-          kicker: '진로 관련 기회',
-          title: '관심 분야 밖이지만\n희망 직무와 관련된 공고 ',
-          entries: briefing.career,
+      if (briefing.majorPick case final m?)
+        _MajorPickBubble(
+          entry: m,
           today: today,
-          onOpen: (e) => _open(context, e.notice, e.recommendation),
+          onOpen: () => _open(context, m.notice, m.recommendation),
+          onAnswer: onAnswerMajorPick,
         ),
-      if (briefing.changed.isNotEmpty) _ChangedBubble(entry: briefing.changed.first, more: briefing.changed.length - 1),
     ];
     // 아래 버튼 뒤로 목록이 이어지고, 버튼 위 24는 바탕색으로 흐려진다. 마지막 항목 아래에는 버튼 높이만큼 비운다.
     return Scaffold(
@@ -178,117 +167,6 @@ class _BriefingScreenState extends State<BriefingScreen> {
 
 TextStyle _kicker(GwColors c) => TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.accent);
 TextStyle _title(GwColors c) => TextStyle(fontSize: 21, height: 1.45, fontWeight: FontWeight.w700, color: c.ink);
-
-class _UrgentBubble extends StatelessWidget {
-  const _UrgentBubble({required this.entry, required this.today, required this.onOpen});
-
-  final RecommendationEntry entry;
-  final DateTime today;
-  final VoidCallback onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final n = entry.notice;
-    final left = daysLeft(n, today)!;
-    final due = n.applicationDeadline!.day;
-    final reason = entry.recommendation.reasonCodes.where(personalReasons.containsKey).firstOrNull;
-    final start = DateTime(today.year, today.month, today.day);
-    final days = [for (var i = 0; i < 7; i++) start.add(Duration(days: i))];
-    final c = context.gw;
-    return GwCard(
-      bubble: true,
-      padding: const EdgeInsets.all(22),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('마감 임박', style: _kicker(c).copyWith(color: c.urgent)),
-          const SizedBox(height: 6),
-          Text(keepTitle(n.title), style: _title(c), maxLines: 3, overflow: TextOverflow.ellipsis),
-          Text(
-            '${due.month}월 ${due.day}일 마감 · ${left == 0 ? '오늘' : 'D-$left'}',
-            style: _title(c).copyWith(color: c.urgent),
-          ),
-          // 마감이 가까워서가 아니라 관련이 있어서 보여 준다는 것을 밝힌다.
-          if (reason != null) ...[
-            const SizedBox(height: 6),
-            Text(reasonText(reason), style: TextStyle(fontSize: 14, height: 1.5, color: c.sub)),
-          ],
-          const SizedBox(height: 18),
-          // 오늘부터 7일: 오늘(라이트 네이비, 다크 라임)과 마감일(빨강)을 표시한다.
-          Row(
-            children: [
-              for (final d in days)
-                Expanded(
-                  child: Column(
-                    children: [
-                      Text(weekdayName(d), style: TextStyle(fontSize: 12, color: c.muted)),
-                      const SizedBox(height: 6),
-                      Container(
-                        width: 34,
-                        height: 34,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: d == start ? c.point : (d.difference(start).inDays == left ? c.urgentFill : null),
-                        ),
-                        child: Text(
-                          '${d.day}',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: d == start
-                                ? c.onPoint
-                                : (d.difference(start).inDays == left ? c.onUrgentFill : c.muted),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        d == start ? '오늘' : (d.difference(start).inDays == left ? '마감' : ''),
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: d == start ? c.accent : c.urgent,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-          if (entry.recommendation.eligibilityStatus == 'needs_check') ...[
-            const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 1),
-                  child: Icon(Icons.help_outline_rounded, size: 18, color: c.check),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '지원 자격 일부 확인 필요',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.body),
-                      ),
-                      for (final r in checkReasons(entry.recommendation))
-                        Text(keepAll(r), style: TextStyle(fontSize: 13.5, height: 1.5, color: c.sub)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 16),
-          SoftButton(label: '공고 보기', onPressed: onOpen),
-        ],
-      ),
-    );
-  }
-}
 
 /// 학과 통계로만 고른 공고를 고른 분야와 구분해 보이는 표시 (D-021)
 class MajorPickLabel extends StatelessWidget {
@@ -554,88 +432,100 @@ class _ArrivalSceneState extends State<_ArrivalScene> with SingleTickerProviderS
   }
 }
 
-/// 저장한 공고 마감이 이틀 안에 오면 맨 위에 둔다.
-class _SavedSoonBubble extends StatelessWidget {
-  const _SavedSoonBubble({required this.entries, required this.today, required this.onOpen});
+/// 신청 시작 카드 문구: '오늘 09:00 신청 시작'(시각이 없으면 '오늘 신청 시작', 시각을 추정하지 않음).
+String _startTodayText(ApplicationCase? kase) {
+  final start = kase?.applicationStart;
+  return start != null && start.hasTime ? '오늘 ${start.time} 신청 시작' : '오늘 신청 시작';
+}
 
-  final List<SavedEntry> entries;
-  final DateTime today;
-  final VoidCallback onOpen;
+/// 오늘 마감 소식 (D-051): 홈 한 줄의 '오늘 마감'과 같은 목록. 저장한 공고 먼저 → 추천 순서, 3건까지 줄로 보인다.
+/// 칩은 마감 시각이 있으면 '17:00', 없으면 '오늘'(시각을 추정하지 않음). 저장한 공고는 제목 오른쪽에 책갈피.
+class _DueTodayBubble extends StatelessWidget {
+  const _DueTodayBubble({required this.rows, required this.onOpen});
+
+  final List<HomeRow> rows;
+  final void Function(HomeRow) onOpen;
 
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
-    final n = entries.first.notice;
-    final left = daysLeft(n, today)!;
-    final deadline = n.applicationDeadline!;
-    // 지원 건이면 남은 날은 모든 화면과 같은 문구 (D-052)
-    final cases = ApplicationCaseScope.maybeOf(context);
-    final view = cases == null ? null : caseView(n, cases[n.noticeId], now: today);
     return GwCard(
       bubble: true,
       padding: const EdgeInsets.all(22),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('저장한 공고', style: _kicker(c)),
+          Text('오늘 마감', style: _kicker(c).copyWith(color: c.urgent)),
           const SizedBox(height: 6),
-          Text(keepTitle(n.title), style: _title(c), maxLines: 3, overflow: TextOverflow.ellipsis),
-          if (view != null) ...[
-            Text(keepAll(view.remaining), style: _title(c).copyWith(color: c.urgent)),
-            // 오늘 신청을 시작하는 건은 신청 시작 카드 대신 여기에 한 줄 (D-052)
-            if (startsToday(entries.first, cases?[n.noticeId], today)) ...[
-              const SizedBox(height: 6),
-              Text(
-                _startTodayText(cases?[n.noticeId]),
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.accent),
-              ),
-            ],
-            if (view.next case final next?) ...[
-              const SizedBox(height: 6),
-              Text(keepAll('${view.stateLabel} · ${next.text}'), style: TextStyle(fontSize: 14, color: c.sub)),
-            ],
-            if (todoLeftText(cases, n.noticeId, view) case final left?) ...[
-              const SizedBox(height: 4),
-              Text(left, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.accent)),
-            ],
-          ] else ...[
-            Text(left == 0 ? '오늘 신청 마감' : '신청 마감 D-$left', style: _title(c).copyWith(color: c.urgent)),
-            const SizedBox(height: 6),
-            Text(
-              '${deadline.day.month}월 ${deadline.day.day}일${deadline.hasTime ? ' ${deadline.time}' : ''} 마감',
-              style: TextStyle(fontSize: 14, color: c.sub),
+          Text.rich(
+            TextSpan(
+              style: _title(c),
+              children: [
+                const TextSpan(text: '오늘 신청이 마감되는\n공고 '),
+                markSpan('${rows.length}건', _title(c)),
+              ],
             ),
-          ],
-          if (entries.length > 1) ...[
-            const SizedBox(height: 4),
-            Text(
-              keepAll(
-                '저장한 공고 ${entries.length - 1}건도 이틀 안에 마감'
-                '${switch (_alsoStarting(entries.skip(1), cases, today)) {
-                  0 => '',
-                  final k => '(그중 $k건 오늘 신청 시작)',
-                }}',
+          ),
+          const SizedBox(height: 14),
+          for (final r in rows.take(briefingCardRows))
+            InkWell(
+              onTap: () => onOpen(r),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    _Chip(r.notice.applicationDeadline?.time ?? '오늘'),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        r.notice.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.body),
+                      ),
+                    ),
+                    if (r.saved != null) ...[
+                      const SizedBox(width: 6),
+                      GwIcon(GwGlyph.saved, filled: true, size: 16, color: c.muted, semanticLabel: '저장한 공고'),
+                    ],
+                  ],
+                ),
               ),
-              style: captionStyle(context),
             ),
-          ],
-          const SizedBox(height: 16),
-          SoftButton(label: '공고 보기', onPressed: onOpen),
+          if (rows.length > briefingCardRows)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '외 ${rows.length - briefingCardRows}건은 달력 탭에서 볼 수 있습니다',
+                style: captionStyle(context),
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-/// '오늘 09:00 신청 시작'(시각이 없으면 '오늘 신청 시작'). 저장한 공고 카드와 신청 시작 카드가 같은 문구를 쓴다.
-String _startTodayText(ApplicationCase? kase) {
-  final start = kase?.applicationStart;
-  return start != null && start.hasTime ? '오늘 ${start.time} 신청 시작' : '오늘 신청 시작';
-}
+/// 소식 카드 줄 앞의 칩 (오늘 마감·새 공고 공용)
+class _Chip extends StatelessWidget {
+  const _Chip(this.text);
 
-/// [entries] 중 오늘 신청을 시작하는 지원 건 수.
-int _alsoStarting(Iterable<SavedEntry> entries, ApplicationCaseStore? cases, DateTime today) =>
-    cases == null ? 0 : entries.where((e) => startsToday(e, cases[e.notice.noticeId], today)).length;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 52),
+      height: 26,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(13)),
+      child: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.onChip)),
+    );
+  }
+}
 
 /// 신청 시작 소식 (D-052): 저장한 공고 중 오늘 신청이 시작되는 것.
 class _StartBubble extends StatelessWidget {
@@ -675,7 +565,7 @@ class _StartBubble extends StatelessWidget {
   }
 }
 
-/// 공고 몇 건을 묶어 보이는 소식 (새 공고, 진로 관련 기회). 3건까지 보이고 나머지는 개수만.
+/// 공고 몇 건을 묶어 보이는 소식 (새 공고). [briefingCardRows]건까지 보이고 나머지는 개수만.
 class _ListBubble extends StatelessWidget {
   const _ListBubble({
     required this.kicker,
@@ -714,7 +604,7 @@ class _ListBubble extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
-          for (final e in entries.take(3))
+          for (final e in entries.take(briefingCardRows))
             InkWell(
               onTap: () => onOpen(e),
               borderRadius: BorderRadius.circular(8),
@@ -722,18 +612,11 @@ class _ListBubble extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Row(
                   children: [
-                    Container(
-                      constraints: const BoxConstraints(minWidth: 52),
-                      height: 26,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(13)),
-                      child: Text(switch (daysLeft(e.notice, today)) {
-                        null => e.notice.deadlineNote == null ? '마감 미상' : '선착순',
-                        0 => '오늘',
-                        final d => 'D-$d',
-                      }, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.onChip)),
-                    ),
+                    _Chip(switch (daysLeft(e.notice, today)) {
+                      null => e.notice.deadlineNote == null ? '마감일 없음' : '선착순',
+                      0 => '오늘',
+                      final d => 'D-$d',
+                    }),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -747,10 +630,10 @@ class _ListBubble extends StatelessWidget {
                 ),
               ),
             ),
-          if (entries.length > 3)
+          if (entries.length > briefingCardRows)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text('외 ${entries.length - 3}건은 공고 탭에서 볼 수 있습니다', style: captionStyle(context)),
+              child: Text('외 ${entries.length - briefingCardRows}건은 공고 탭에서 볼 수 있습니다', style: captionStyle(context)),
             ),
         ],
       ),

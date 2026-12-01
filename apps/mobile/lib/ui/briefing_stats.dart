@@ -67,7 +67,8 @@ class _FacePainter extends CustomPainter {
   bool shouldRepaint(_FacePainter old) => old.progress != progress || old.color != color;
 }
 
-/// 숫자 줄: 우선순위대로 0건이 아닌 것만 최대 3개를 '아이콘 이름 숫자'로 한 줄에 둔다(상자 없음).
+/// 숫자 줄: 오늘 마감 → 신청 시작 → 마감 변경 → 새 공고 중 0건이 아닌 것을 '아이콘 이름 N건'으로 한 줄에 둔다(상자 없음).
+/// 홈 한 줄과 같은 목록의 길이라 넷을 모두 보인다(일부만 보이면 홈의 '새 소식' 합과 어긋남, D-051).
 /// 줄이 모자라면 항목 단위로 아랫줄로 넘어간다. 하나도 없으면 아무것도 두지 않는다.
 class BriefingStatRow extends StatelessWidget {
   const BriefingStatRow({super.key, required this.briefing});
@@ -86,12 +87,12 @@ class BriefingStatRow extends StatelessWidget {
   }
 }
 
+/// 이름은 홈 한 줄·브리핑 카드와 같은 말을 쓴다(D-051). 신청 시작은 다른 화면에 아이콘이 없어 깃발로 둔다.
 (IconData, String) _look(BriefingStatKind kind) => switch (kind) {
-  BriefingStatKind.urgent => (Icons.alarm_rounded, '마감 임박'),
-  BriefingStatKind.savedSoon => (Icons.bookmark_rounded, '저장 곧 마감'),
-  BriefingStatKind.fresh => (Icons.fiber_new_rounded, '새 공고'),
-  BriefingStatKind.career => (Icons.explore_rounded, '진로 관련'),
+  BriefingStatKind.dueToday => (Icons.alarm_rounded, '오늘 마감'),
+  BriefingStatKind.startToday => (Icons.flag_rounded, '신청 시작'),
   BriefingStatKind.changed => (Icons.update_rounded, '마감 변경'),
+  BriefingStatKind.fresh => (Icons.fiber_new_rounded, '새 공고'),
 };
 
 class _StatItem extends StatelessWidget {
@@ -104,7 +105,7 @@ class _StatItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.gw;
     final (icon, name) = _look(kind);
-    final accent = kind == BriefingStatKind.urgent ? c.heroUrgent : null;
+    final accent = kind == BriefingStatKind.dueToday ? c.heroUrgent : null;
     return Semantics(
       label: '$name $count건',
       excludeSemantics: true,
@@ -118,8 +119,9 @@ class _StatItem extends StatelessWidget {
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.loginSub),
           ),
           const SizedBox(width: 6),
+          // 홈 한 줄과 같이 숫자 뒤에 '건' (D-067 11/30 다듬기)
           Text(
-            '$count',
+            '$count건',
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w700,

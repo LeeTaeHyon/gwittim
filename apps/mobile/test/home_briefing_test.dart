@@ -174,25 +174,25 @@ void phone360(WidgetTester tester, double scale) {
 
 void main() {
   group('겹치지 않는 공고 수와 숫자 칸', () {
+    /// 앱과 같은 순서로 홈 구성 → 브리핑 (D-051)
+    Briefing brief(List<RecommendationEntry> items, List<SavedEntry> saved) =>
+        buildBriefing(buildHomeSections(list(items), saved, today), list(items), today);
+
     test('같은 공고가 여러 소식에 있어도 한 건으로 센다', () {
-      final b = buildBriefing(
-        list([
-          entry('겹침', deadline: '2026-10-18', reasons: interest, published: '2026-10-16'),
-          entry('임박', deadline: '2026-10-21', reasons: interest),
-          entry('직무', reasons: ['role_match']),
-          entry('관련없음', deadline: '2026-10-19'), // 맞춤 추천이라 마감 임박 후보가 아니다
-        ]),
-        [savedOne('겹침', deadline: '2026-10-18'), savedOne('바뀜', deadline: '2026-10-25', was: '2026-10-22')],
-        today,
-        hasInterests: true,
+      final b = brief(
+        [
+          entry('겹침', deadline: '2026-10-17', reasons: interest, published: '2026-10-16'),
+          entry('임박', deadline: '2026-10-21', reasons: interest), // 7일 안이지만 오늘 마감이 아니라 소식이 아니다
+          entry('직무', reasons: ['role_match']), // 진로 관련 기회 소식은 없앰
+          entry('관련없음', deadline: '2026-10-17'), // 맞춤 추천이라 오늘 마감 후보가 아니다
+        ],
+        [savedOne('겹침', deadline: '2026-10-17'), savedOne('바뀜', deadline: '2026-10-25', was: '2026-10-22')],
       );
-      expect(b.urgentIds, {'겹침', '임박'});
-      expect(b.savedSoon.map((e) => e.notice.noticeId), ['겹침']);
+      expect(b.dueToday.map((r) => r.id), ['겹침']);
       expect(b.fresh.map((e) => e.notice.noticeId), ['겹침']);
-      expect(b.career.map((e) => e.notice.noticeId), ['직무']);
       expect(b.changed.map((e) => e.notice.noticeId), ['바뀜']);
-      // 겹침, 임박, 직무, 바뀜 (소식별 합 6건이 아니라 4건)
-      expect(distinctNoticeCount(b), 4);
+      // 겹침, 바뀜 (소식별 합 3건이 아니라 2건)
+      expect(distinctNoticeCount(b), 2);
     });
 
     test('졸업생 진로 추천은 수에는 넣고 숫자 칸에는 넣지 않는다', () {
@@ -202,31 +202,34 @@ void main() {
       expect(briefingStats(b), isEmpty);
     });
 
-    test('칸은 우선순위대로 0건을 빼고 최대 3칸', () {
+    test('칸은 오늘 마감 → 신청 시작 → 마감 변경 → 새 공고, 0건은 빼고 넷 모두 (홈 새 소식 합과 맞게)', () {
       final one = entry('a', deadline: '2026-10-20', reasons: interest);
+      final s = savedOne('s', deadline: '2026-10-17');
       final b = Briefing(
-        urgentIds: {'a', 'b'},
-        savedSoon: [savedOne('s', deadline: '2026-10-18')],
-        fresh: [one],
-        career: [one],
+        dueToday: [HomeRow(notice: s.notice, saved: s)],
+        startToday: [savedOne('t', deadline: '2026-10-30')],
         changed: [savedOne('c', deadline: '2026-10-25', was: '2026-10-22')],
+        fresh: [one, entry('b', reasons: interest)],
       );
-      expect(
-        [for (final s in briefingStats(b)) (s.kind, s.count)],
-        [(BriefingStatKind.urgent, 2), (BriefingStatKind.savedSoon, 1), (BriefingStatKind.fresh, 1)],
-      );
-      // 마감 임박이 0건이면 뒤 칸이 앞으로
+      expect([for (final s in briefingStats(b)) (s.kind, s.count)], [
+        (BriefingStatKind.dueToday, 1),
+        (BriefingStatKind.startToday, 1),
+        (BriefingStatKind.changed, 1),
+        (BriefingStatKind.fresh, 2),
+      ]);
+      // 오늘 마감이 0건이면 그 칸만 빠진다
       final c = Briefing(fresh: [one], changed: b.changed);
-      expect([for (final s in briefingStats(c)) s.kind], [BriefingStatKind.fresh, BriefingStatKind.changed]);
+      expect([for (final s in briefingStats(c)) s.kind], [BriefingStatKind.changed, BriefingStatKind.fresh]);
     });
 
-    testWidgets('머리의 숫자 칸은 공유하는 위젯이라 0건 칸이 없고 이름과 개수가 읽힌다', (tester) async {
+    testWidgets('머리의 숫자 칸: 0건 칸이 없고 이름과 N건, 마감 임박·저장 곧 마감·진로 관련 칸은 없다', (tester) async {
+      final s = savedOne('s', deadline: '2026-10-17');
       await tester.pumpWidget(
         MaterialApp(
           theme: gwittimTheme(),
           home: BriefingScreen(
             briefing: Briefing(
-              urgentIds: {'a', 'b'},
+              dueToday: [HomeRow(notice: s.notice, saved: s), HomeRow(notice: summary('t', deadline: '2026-10-17'))],
               fresh: [entry('n', reasons: interest)],
             ),
             today: today,
@@ -236,11 +239,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       Finder inRow(String text) => find.descendant(of: find.byType(BriefingStatRow), matching: find.text(text));
-      expect(inRow('마감 임박'), findsOneWidget);
+      expect(inRow('오늘 마감'), findsOneWidget);
       expect(inRow('새 공고'), findsOneWidget);
-      expect(inRow('저장 곧 마감'), findsNothing);
-      expect(inRow('진로 관련'), findsNothing);
-      expect(inRow('2'), findsOneWidget);
+      expect(inRow('2건'), findsOneWidget);
+      expect(inRow('1건'), findsOneWidget);
+      for (final gone in ['신청 시작', '마감 변경', '마감 임박', '저장 곧 마감', '진로 관련']) {
+        expect(inRow(gone), findsNothing, reason: gone);
+      }
+      // 카드 순서: 오늘 마감 → 새 공고 (D-051)
+      expect(
+        tester.getTopLeft(find.textContaining('오늘 신청이 마감되는')).dy,
+        lessThan(tester.getTopLeft(find.textContaining('최근 3일 안에 올라온')).dy),
+      );
     });
   });
 
@@ -423,8 +433,11 @@ void main() {
       // 같은 날 다시 불러도 같다(앱을 다시 열었다고 줄지 않는다)
       final again = build(items, saved: saved);
       expect((again.nudge.dueToday, again.nudge.news), (3, 2));
-      // 숫자가 있으면 브리핑도 비어 있지 않다
-      expect(buildBriefing(list(items), saved, today, majorId: 'm').isEmpty, isFalse);
+      // 숫자가 있으면 브리핑도 비어 있지 않고, 브리핑 목록 길이가 숫자와 같다(D-051)
+      final b = buildBriefing(h, list(items), today, majorId: 'm');
+      expect(b.isEmpty, isFalse);
+      expect(b.dueToday.length, h.nudge.dueToday);
+      expect(b.startToday.length + b.changed.length + b.fresh.length, h.nudge.news);
 
       final quiet = build([entry('먼 것', deadline: '2026-10-22', reasons: interest)]);
       expect((quiet.nudge.dueToday, quiet.nudge.news), (0, 0));
@@ -479,6 +492,41 @@ void main() {
       expect(find.byType(BriefingScreen), findsOneWidget);
       await tester.pumpAndSettle();
       expect(find.text('주요 소식'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('도착 장면의 확인할 공고 N건, 브리핑 머리 숫자, 홈 한 줄이 같은 목록에서 나온다 (D-051)', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final repo = ListRepo(
+        [
+          entry('오늘 가', deadline: '2026-10-17', reasons: interest),
+          entry('오늘 나', deadline: '2026-10-17', reasons: interest, published: '2026-10-17'), // 오늘 마감이면서 새 공고
+          entry('새것', reasons: interest, published: '2026-10-16'),
+          entry('사흘 뒤', deadline: '2026-10-20', reasons: interest), // 7일 안이지만 소식이 아니다
+        ],
+        saved: [savedOne('오늘 가', deadline: '2026-10-17'), savedOne('바뀜', deadline: '2026-10-30', was: '2026-10-28')],
+      );
+      await tester.runAsync(repo.preload);
+      await tester.pumpWidget(
+        GwittimApp(repository: repo, openUrl: (_) async => true, today: today, briefingStore: MemoryBriefingStore()),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      // 오늘 가·오늘 나·바뀜·새것 (소식별 합 5건이 아니라 4건)
+      expect(
+        find.byWidgetPredicate((w) => w is Semantics && w.properties.label == '오늘의 귀띔 도착, 확인할 공고 4건'),
+        findsOneWidget,
+      );
+      await tester.pumpAndSettle();
+      Finder inRow(String text) => find.descendant(of: find.byType(BriefingStatRow), matching: find.text(text));
+      expect(inRow('오늘 마감'), findsOneWidget);
+      expect(inRow('마감 변경'), findsOneWidget);
+      expect(inRow('새 공고'), findsOneWidget);
+      expect(inRow('2건'), findsNWidgets(2)); // 오늘 마감 2, 새 공고 2
+      expect(inRow('1건'), findsOneWidget); // 마감 변경 1
+      await tester.tap(find.byTooltip('브리핑 닫기'));
+      await tester.pumpAndSettle();
+      expect(findText('오늘 마감 2건 · 새 소식 3건'), findsOneWidget); // 새 소식 = 마감 변경 1 + 새 공고 2
       semantics.dispose();
     });
 
@@ -548,8 +596,9 @@ void main() {
       final semantics = tester.ensureSemantics();
       await pumpHome(tester, ListRepo([entry('먼 것', deadline: '2026-10-22', reasons: interest)]));
       expect(findText('오늘 마감 없음 · 새 소식 없음'), findsOneWidget);
-      // 브리핑 소식(7일 안 마감)이 있어 열 수 있다
-      expect(find.bySemanticsLabel('오늘의 귀띔, 오늘 마감 없음, 새 소식 없음, 브리핑 열기'), findsOneWidget);
+      // 7일 안 마감만 있으면 달라진 것이 없어 브리핑이 비고, 한 줄은 버튼이 아니다(D-051: 마감 임박 소식 없음)
+      expect(find.bySemanticsLabel('오늘의 귀띔, 오늘 마감 없음, 새 소식 없음'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('브리핑 열기')), findsNothing);
       semantics.dispose();
     });
 
