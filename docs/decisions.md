@@ -3020,7 +3020,7 @@ SPEC 범위 변경 (AGENTS.md §3, SPEC 0.4)
 
 ## D-051. 브리핑은 달라진 것만, 홈 브리핑 한 줄과 같은 목록 (2026-11-23 결정, 2026-12-01 구현)
 
-- 상태: **팀장 결정**(팀원 확인 전), 2026-12-01 팀장 재확인. 구현 `feat/briefing-changes-only`(병합 전). 명세: [briefing-changes-only-spec.md](briefing-changes-only-spec.md), [ux-feedback-1201-spec.md](ux-feedback-1201-spec.md) §C(충돌하면 §C 우선)
+- 상태: **팀장 결정**(팀원 확인 전), 2026-12-01 팀장 재확인. 구현 PR #216(`feat/briefing-changes-only`, 병합 전). 명세: [briefing-changes-only-spec.md](briefing-changes-only-spec.md), [ux-feedback-1201-spec.md](ux-feedback-1201-spec.md) §C(충돌하면 §C 우선)
 - 근거: 2026-11-23 팀장 결정("달라진 것만")과 같은 날 브리핑 진단. 2026-12-01 UI 점검(Android 에뮬레이터에서 AI가 게스트로 1회 점검): 브리핑 머리 '마감 임박 8'인데 본문 공고 1건, 프로필을 미룬 홈의 가장 큰 카드가 다시 '프로필 입력'
 - 앱만 바뀐다. 서버·계약·사전·추천 순서는 그대로
 
