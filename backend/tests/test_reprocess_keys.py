@@ -866,3 +866,55 @@ def test_reanalysis_that_closes_notice_is_held(world, key, found):
         assert r["results"][0]["status"] == "held" and r["results"][0]["reason"] == "closes_on_reanalysis"
     assert r["results"][0]["interrupted"] is True
     assert sink.writes == [] and sink.public[nid] == public and notices[key] == local
+
+
+@pytest.mark.parametrize("key", TARGETS)
+def test_public_only_evidence_difference_is_not_overwritten(world, key):
+    """공개본의 마감일은 같고 근거 문구만 다름: 공개본 전후에 근거 변경이 보이고, 그 키는 빼서 공개본 근거를 덮지 않는다."""
+    store, sink, notices = world
+    nid = notices[key]["notice_id"]
+    deadline = dict(sink.public[nid]["application_deadline"], evidence="공개본에만 있는 근거 문구")
+    sink.public[nid] = dict(sink.public[nid], application_deadline=deadline)
+    public = copy.deepcopy(sink.public[nid])
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    e = doc["entries"][0]
+    assert e["status"] == "skipped" and e["reason"] == "public_differs_outside_preview"
+    assert e["public_changes"]["application_deadline"]["before"]["evidence"] == "공개본에만 있는 근거 문구"
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"] == [] and sink.writes == [] and sink.public[nid] == public
+
+
+class TouchBeforeCommitSink(TxSink):
+    """쓰기 트랜잭션 직전에 다른 실행(정기 배치)이 공개본의 원문 확인 시각만 갱신한다."""
+
+    def __init__(self, base, notice_id, verified_at):
+        super().__init__(base)
+        self.touch = (notice_id, verified_at)
+
+    def commit_notice_ops(self, notice_id, check, ops, mark=None):
+        nid, at = self.touch
+        if notice_id == nid and nid in self.public:
+            self.public[nid] = dict(self.public[nid], last_verified_at=at, last_collected_at=at)
+        return super().commit_notice_ops(notice_id, check, ops, mark=mark)
+
+
+@pytest.mark.parametrize("key", TARGETS)
+def test_check_time_updated_right_before_write_is_not_rolled_back(world, key):
+    """재분석 뒤 쓰기 직전에 확인 시각이 11/22로 갱신되면 11/21 값으로 덮지 않고 보류한다(다음 미리보기에서 다시 확인)."""
+    store, base, notices = world
+    nid = notices[key]["notice_id"]
+    doc = rk.preview([key], store=store, sink=base, notices=notices, today=TODAY, analyzer=NewRules())
+    assert doc["entries"][0]["status"] == "planned"
+    newer = "2026-11-22T03:00:00Z"
+    sink = TouchBeforeCommitSink(base, nid, newer)
+    journal = rk.Journal()
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), journal=journal)
+    assert r["results"][0]["status"] == "held" and r["results"][0]["reason"] == "public_changed_since_preview"
+    assert sink.public[nid]["last_verified_at"] == newer and sink.public[nid]["last_collected_at"] == newer
+    assert "electronics_hw" in sink.public[nid]["interest_tags"] and sink.writes == []
+    assert journal.get(key)["state"] == "aborted"
+    # 같은 미리보기로 다시 적용하면 지금 공개본의 새 시각을 그대로 두고 쓴다
+    r = rk.apply_preview(doc, store=store, sink=TxSink(base), notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"][0]["status"] == "applied"
+    assert base.public[nid]["last_verified_at"] == newer and notices[key]["last_verified_at"] == newer
+    assert "electronics_hw" not in base.public[nid]["interest_tags"]

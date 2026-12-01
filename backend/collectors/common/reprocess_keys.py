@@ -23,7 +23,8 @@
   원문 버전·마감·모집 상태가 어긋나면(공개본이 더 최신일 수 있음) 미리보기에서 빼고 쓰지 않는다. 꼬리표만 고치는 도구라
   공고를 새로 게시·재개하거나 닫지 않는다(닫기는 정기 배치, D-074): 다시 분석한 결과가 closed·removed면 그 키도 뺀다.
 - 원문을 다시 받지 않으므로 포스터·원문 확인 시각은 지금 공개본 값을 그대로 둔다(로컬도 맞춤). 미리보기는 로컬 전후(changes)와
-  공개본 전후(public_changes)를 함께 남기고, 공개본에서 바뀌는 칸이 로컬 전후에 없으면 그 키를 뺀다.
+  공개본 전후(public_changes)를 함께 남기고, 공개본에서 바뀌는 칸이 로컬 전후에 없으면(원문 근거 문구까지 비교) 그 키를 뺀다.
+  쓰기 트랜잭션은 공개본의 원문 확인 시각도 방금 읽은 값 그대로일 때만 쓴다(그 사이 배치가 갱신했으면 보류).
 - 분석기: 배치와 같은 Gemma 보강(OllamaAnalyzer). --no-llm이면 규칙 분석만. 적용은 미리보기와 같은 분석기 버전이어야 한다.
 - 게시 대상: GWITTIM_FIREBASE_PROJECT_ID가 있으면 Firestore, 없으면 메모리(로컬 사본 확인용, 게시 중인 로컬 기록을 공개본으로
   두고 시작, 아무 데도 쓰지 않음).
@@ -74,6 +75,7 @@ SHOWN_FIELDS = (
 VOLATILE = ("last_collected_at", "last_verified_at", "changed_fields")
 # 재처리는 원문을 다시 받지 않으므로 지금 공개본 값을 그대로 두는 칸 (공개본에만 채운 포스터·출처 스위치로 뺀 포스터, D-069)
 KEEP_PUBLIC = ("poster_url", "last_collected_at", "last_verified_at")
+CHECK_TIMES = ("last_collected_at", "last_verified_at")  # 원문 확인 시각: 쓰기 트랜잭션에서 방금 읽은 값 그대로인지 본다
 SCHOOL_BATCH_PREFIX = "mjc_www_"  # run_batch(build_notice → publish) 경로
 EXTERNAL_PATH_SOURCES = {"sewu_www_notice", *EXTERNAL_PRIORITY}  # run_external(_external_notice) 경로
 LOCK_NAME = "data.lock"  # scripts/run_batch.ps1과 같은 잠금 파일 (OS 잠금이라 프로세스가 끝나면 풀림)
@@ -105,11 +107,17 @@ def _plain(value):
     return value
 
 
-def diff_fields(before: dict | None, after: dict | None) -> dict[str, dict]:
+def diff_fields(before: dict | None, after: dict | None, *, strict: bool = False) -> dict[str, dict]:
+    """칸별 전후. strict면 원문 근거(evidence·unrestricted_evidence)만 다른 것도 변경으로 센다(공개본 덮어쓰기 확인용)."""
     before, after = before or {}, after or {}
+    same = (lambda a, b: a == b) if strict else (lambda a, b: _plain(a) == _plain(b))
     keys = [k for k in SHOWN_FIELDS if k in before or k in after]
     keys += sorted(k for k in set(before) | set(after) if k not in SHOWN_FIELDS and k not in VOLATILE)
-    return {k: {"before": before.get(k), "after": after.get(k)} for k in keys if _plain(before.get(k)) != _plain(after.get(k))}
+    return {k: {"before": before.get(k), "after": after.get(k)} for k in keys if not same(before.get(k), after.get(k))}
+
+
+def _check_times(public: dict | None) -> dict | None:
+    return None if public is None else {k: public.get(k) for k in CHECK_TIMES}
 
 
 def _shown(notice: dict) -> dict:
@@ -349,7 +357,7 @@ def _run(key: str, *, store, rec: RecordingSink, scratch: dict, today, analyzer)
         outcome = "published"
     else:
         outcome = "unchanged_public"
-    return Plan(scratch[key], ops, outcome, public0, copy.deepcopy(public1), diff_fields(public0, public1))
+    return Plan(scratch[key], ops, outcome, public0, copy.deepcopy(public1), diff_fields(public0, public1, strict=True))
 
 
 def _plan(key: str, *, store, sink, notices, today, analyzer) -> Plan:
@@ -357,17 +365,18 @@ def _plan(key: str, *, store, sink, notices, today, analyzer) -> Plan:
     return _run(key, store=store, rec=RecordingSink(sink), scratch=dict(notices), today=today, analyzer=analyzer)
 
 
-def plan_hold(p: Plan, changes: dict) -> str | None:
+def plan_hold(p: Plan, before: dict) -> str | None:
     """다시 처리한 결과를 쓰면 안 되는 이유. 미리보기·적용·재개가 같은 기준을 쓴다.
 
     - 다시 분석했더니 공고가 끝남(closed·removed, 예: 마감 미상이던 공고에서 지난 마감을 찾음): 닫기는 정기 배치(D-074)가 한다
-    - 공개본에서 바뀌는 칸이 로컬 전후(changes)에 없는 칸: 미리보기에 보이지 않는 공개본 변경이라 쓰지 않는다
-      (공고를 내리는 중복 처리는 쓰기 목록에 delete_public으로 보이므로 제외)
+    - 공개본에서 바뀌는 칸이 로컬 전후에 없는 칸: 공개본에만 있던 차이(원문 근거 문구 포함)를 로컬 값으로 덮게 되므로 쓰지 않는다.
+      둘 다 근거까지 엄격히 비교한다(공고를 내리는 중복 처리는 쓰기 목록에 delete_public으로 보이므로 제외)
     """
     if p.after.get("lifecycle_status") in ("closed", "removed"):
         return "closes_on_reanalysis"
     if p.outcome != "duplicate_down" and p.public_after is not None:
-        if [k for k in p.public_changes if k not in changes]:
+        local = diff_fields(before, p.after, strict=True)
+        if [k for k in p.public_changes if k not in local]:
             return "public_differs_outside_preview"
     return None
 
@@ -422,7 +431,7 @@ def preview(
             continue
         after, ops, outcome = p.after, p.ops, p.outcome
         changes = diff_fields(before, after)
-        hold = plan_hold(p, changes)
+        hold = plan_hold(p, before)
         if hold:  # 다시 분석하면 공고가 닫히거나, 미리보기에 안 보이는 공개본 변경이 생김
             rollback()
             entries.append({"key": key, "status": "skipped", "reason": hold, "title": after.get("title"),
@@ -578,15 +587,20 @@ def _get_mark(sink, mid: str) -> dict | None:
     return getattr(sink, "reprocess_marks", {}).get(mid)
 
 
-def _commit(sink, notice_id: str, expected: str | None, ops: list[dict], mark: tuple[str, dict]) -> bool:
-    """공개본 지문이 expected일 때만 쓰기 묶음과 완료 표시를 함께 쓴다. Firestore는 확인·쓰기·표시가 트랜잭션 하나
-    (사이에 내려가도 되살리지 않고, 쓰기와 표시가 따로 남지 않음). 메모리 대상(로컬 사본·테스트)은 한 프로세스 안이라
-    확인 뒤 바로 쓰고 표시는 sink.reprocess_marks에 둔다. 공개본이 달라 쓰지 않았으면 False."""
+def _commit(sink, notice_id: str, expected: str | None, ops: list[dict], mark: tuple[str, dict],
+            times: dict | None = None) -> bool:
+    """공개본 지문이 expected이고 (times가 있으면) 원문 확인 시각도 times 그대로일 때만 쓰기 묶음과 완료 표시를 함께 쓴다.
+    Firestore는 확인·쓰기·표시가 트랜잭션 하나(사이에 내려가도 되살리지 않고, 쓰기와 표시가 따로 남지 않음). 메모리 대상
+    (로컬 사본·테스트)은 한 프로세스 안이라 확인 뒤 바로 쓰고 표시는 sink.reprocess_marks에 둔다. 공개본이 달라 쓰지 않았으면 False."""
     if any(op["notice_id"] != notice_id for op in ops):
         raise ReprocessError(f"{notice_id}: 다른 공고에 쓰는 작업이 섞였습니다")
+
+    def check(public):  # 지문은 확인 시각을 빼고 보므로 시각은 따로 본다
+        return fingerprint(public) == expected and (times is None or _check_times(public) == times)
+
     if hasattr(sink, "commit_notice_ops"):
-        return sink.commit_notice_ops(notice_id, lambda public: fingerprint(public) == expected, ops, mark=mark)
-    if fingerprint(sink.get_public(notice_id)) != expected:
+        return sink.commit_notice_ops(notice_id, check, ops, mark=mark)
+    if not check(sink.get_public(notice_id)):
         return False
     _replay(ops, sink)
     if not hasattr(sink, "reprocess_marks"):
@@ -602,7 +616,7 @@ def _finish_local(key: str, after: dict, *, notices, journal: Journal, save_noti
 
 
 def _write(key: str, after: dict, ops: list[dict], *, expected: str | None, pid: str, sink, notices,
-           journal: Journal, save_notices) -> bool:
+           journal: Journal, save_notices, times: dict | None = None) -> bool:
     """진행 기록 'writing' → 게시 대상에 쓰기 묶음+완료 표시를 한 번에 → 'written' → notices 저장 → 'done'.
     공개본이 expected가 아니면 쓰지 않고 False(기록은 'aborted')."""
     nid = after["notice_id"]
@@ -611,7 +625,7 @@ def _write(key: str, after: dict, ops: list[dict], *, expected: str | None, pid:
     mark = (mid, {"preview_id": pid, "key": key, "notice_id": nid,
                   "at": datetime.now(KST).isoformat(timespec="seconds")})
     try:
-        ok = _commit(sink, nid, expected, ops, mark)
+        ok = _commit(sink, nid, expected, ops, mark, times)
     except ReprocessError:
         raise
     except Exception as ex:  # 게시 대상 오류: 쓰였는지는 다음 실행이 완료 표시로 판단한다. 이 키에서 멈춘다
@@ -710,7 +724,7 @@ def _check_and_write(e: dict, current: dict, record, *, pid: str, store, sink, n
     except Exception as ex:
         return {"key": key, "status": "failed", "error": f"{type(ex).__name__}: {ex}"[:300]}
     after, ops, outcome = p.after, p.ops, p.outcome
-    hold = plan_hold(p, diff_fields(current, after))
+    hold = plan_hold(p, current)
     if hold:  # 지금 다시 분석하면 닫히거나 미리보기에 안 보이는 공개본 변경이 생김: 쓰지 않는다
         return {"key": key, "status": "held", "reason": hold, "new_diff": diff_fields(current, after),
                 "public_changes": p.public_changes}
@@ -718,9 +732,10 @@ def _check_and_write(e: dict, current: dict, record, *, pid: str, store, sink, n
         return {"key": key, "status": "held", "reason": "result_differs_from_preview",
                 "vs_preview": diff_fields(e["after"], after), "writes_now": _op_shape(ops),
                 "writes_preview": e["writes"], "new_diff": diff_fields(current, after)}
-    # 재분석하는 동안 공개본이 바뀌었을 수 있다: 미리보기 때 공개본 그대로인지 쓰기와 같은 트랜잭션에서 다시 본다
-    if not _write(key, after, ops, expected=e["public_fingerprint"], pid=pid, sink=sink, notices=notices,
-                  journal=journal, save_notices=save_notices):
+    # 재분석하는 동안 공개본이 바뀌었을 수 있다: 미리보기 때 공개본 그대로이고 원문 확인 시각도 방금 읽은 그대로인지
+    # 쓰기와 같은 트랜잭션에서 다시 본다(그 사이 배치가 확인 시각만 갱신했으면 옛 시각으로 덮지 않음)
+    if not _write(key, after, ops, expected=e["public_fingerprint"], times=_check_times(p.public_before), pid=pid,
+                  sink=sink, notices=notices, journal=journal, save_notices=save_notices):
         return {"key": key, "status": "held", "reason": "public_changed_since_preview"}
     return {"key": key, "status": "applied", "outcome": outcome}
 
