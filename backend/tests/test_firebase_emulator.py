@@ -111,3 +111,31 @@ def test_full_api_flow_with_real_tokens(client):
     assert api.delete("/v1/profile", headers=h).status_code == 204
     assert api.get("/v1/profile", headers=h).status_code == 404
     assert api.get("/v1/saved", headers=h).json()["items"] == []
+
+
+def test_commit_notice_ops_checks_public_in_same_transaction(app):
+    """선별 재처리의 트랜잭션 쓰기: 공개본이 예상과 같을 때만 묶음을 쓰고, 내려간 공개본은 되살리지 않는다."""
+    from backend.collectors.common.reprocess_keys import fingerprint
+    from backend.firebase_store import FirestoreSink
+
+    sink = FirestoreSink(app)
+    old = fixture("notice/" + sorted(p.name for p in (ROOT / "fixtures/valid/notice").glob("*.json"))[0])
+    nid = f"n_reprocess_{uuid.uuid4().hex[:8]}"
+    old = dict(old, notice_id=nid, poster_url="https://example.invalid/p.png")
+    new = dict(old, interest_tags=[], analysis_version="rule-test+new")
+    sink.put_public(old)
+    sink.put_review(old, ["이전 검토"])
+    expected = fingerprint(sink.get_public(nid))
+    ops = [{"op": "put_public", "notice_id": nid, "notice": new}, {"op": "delete_review", "notice_id": nid}]
+
+    assert sink.commit_notice_ops(nid, lambda doc: fingerprint(doc) == expected, ops) is True
+    assert sink.get_public(nid) == new
+    assert sink.db.collection("review_queue").document(nid).get().exists is False
+
+    touch = [{"op": "touch_public", "notice_id": nid, "fields": {"poster_url": None}}]
+    assert sink.commit_notice_ops(nid, lambda doc: fingerprint(doc) == fingerprint(new), touch) is True
+    assert "poster_url" not in sink.get_public(nid)
+
+    sink.delete_public(nid)  # 운영자가 내림
+    assert sink.commit_notice_ops(nid, lambda doc: fingerprint(doc) == expected, ops) is False
+    assert sink.get_public(nid) is None

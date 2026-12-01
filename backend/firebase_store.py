@@ -273,6 +273,43 @@ class FirestoreSink(_Base):
     def delete_review(self, notice_id):
         self.db.collection(REVIEW_QUEUE).document(notice_id).delete()
 
+    def commit_notice_ops(self, notice_id, check, ops) -> bool:
+        """한 공고의 쓰기 묶음을 트랜잭션 하나로: 공개본을 읽어 check(공개본 또는 None)가 참일 때만 ops를 모두 쓴다.
+
+        선별 재처리(reprocess_keys)용. 확인과 쓰기 사이에 다른 실행이 공개본을 바꾸면 Firestore가 트랜잭션을 다시 돌려
+        check를 다시 본다. ops는 같은 공고에 대한 put_public·delete_public·touch_public·put_review·delete_review 기록이다.
+        """
+        public = self.db.collection(NOTICES).document(notice_id)
+        review = self.db.collection(REVIEW_QUEUE).document(notice_id)
+
+        @firestore.transactional
+        def run(transaction):
+            snap = public.get(transaction=transaction)
+            if not check(snap.to_dict() if snap.exists else None):
+                return False
+            for op in ops:
+                kind = op["op"]
+                if op["notice_id"] != notice_id:
+                    raise ValueError("다른 공고의 쓰기")
+                if kind == "put_public":
+                    transaction.set(public, op["notice"])
+                elif kind == "delete_public":
+                    transaction.delete(public)
+                elif kind == "touch_public":
+                    fields = op["fields"]
+                    if "poster_url" in fields and fields["poster_url"] is None:
+                        fields = dict(fields, poster_url=firestore.DELETE_FIELD)
+                    transaction.update(public, fields)
+                elif kind == "put_review":
+                    transaction.set(review, {"notice": op["notice"], "issues": op["issues"]})
+                elif kind == "delete_review":
+                    transaction.delete(review)
+                else:
+                    raise ValueError(kind)
+            return True
+
+        return run(self.db.transaction())
+
 
 class FirestoreKakaoInbox(_Base):
     """팀장 폰 수집기가 올린 알림톡 받은편지함 (D-036). 클라이언트 접근은 보안 규칙의 기본값으로 막힌다."""

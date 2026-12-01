@@ -189,11 +189,16 @@ def test_apply_writes_only_listed_keys_and_matches_preview(world):
 def test_rerun_is_idempotent(world):
     store, sink, notices = world
     doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
-    rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    journal = rk.Journal()
+    rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), journal=journal)
     sink.writes.clear()
     state = snapshot(store, sink, notices)
-    again = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    again = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
+                             journal=journal)
     assert again["counts"] == {"already_applied": 2} and sink.writes == [] and snapshot(store, sink, notices) == state
+    # 진행 기록 없이(다른 미리보기 기록) 다시 적용하면 '이미 적용'으로 넘기지 않고 미리보기와 달라진 것으로 보류한다
+    other = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert {r["reason"] for r in other["results"]} == {"notice_changed_since_preview"} and sink.writes == []
     analyzer = NewRules()
     doc2 = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=analyzer)
     assert [e["status"] for e in doc2["entries"]] == ["unchanged", "unchanged"]
@@ -428,10 +433,110 @@ def test_resume_after_notices_save_failed(world):
     after = doc["entries"][0]["after"]
     assert sink.public[after["notice_id"]] == after  # 게시 대상에는 씀
     notices = on_disk  # 다음 실행은 파일에서 다시 읽는다
+    assert journal.get("wevity_contest:w1")["state"] == "written"
+    sink.writes.clear()
     again = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
                              journal=journal)
-    assert again["results"] == [{"key": "wevity_contest:w1", "status": "resumed"}]
+    assert again["results"] == [{"key": "wevity_contest:w1", "status": "resumed_local"}] and sink.writes == []
     assert rk.fingerprint(notices["wevity_contest:w1"]) == doc["entries"][0]["after_fingerprint"]
+
+
+def test_resume_does_not_republish_after_operator_takedown(world):
+    """게시 대상에 쓴 뒤 notices.json 저장이 막히고, 그 사이 운영자가 공고를 내렸다: 재시도는 로컬만 맞추고 다시 게시하지 않는다."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS[:1], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    journal, on_disk = rk.Journal(), copy.deepcopy(notices)
+
+    def blocked():
+        raise rk.ReprocessError("notices.json이 실행 중 바뀜")
+
+    rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), journal=journal,
+                     save_notices=blocked)
+    nid = doc["entries"][0]["after"]["notice_id"]
+    sink.delete_public(nid)  # 운영자가 내림
+    sink.writes.clear()
+    again = rk.apply_preview(doc, store=store, sink=sink, notices=on_disk, today=TODAY, analyzer=NewRules(),
+                             journal=journal)
+    assert again["results"][0]["status"] == "resumed_local"
+    assert sink.get_public(nid) is None and sink.writes == []
+
+
+def test_resume_writing_state_uses_public_state(world):
+    """'writing'에서 멈춘 키(쓰기 성공 여부를 모름): 공개본이 쓴 뒤 상태면 로컬만, 쓰기 전 상태면 쓰고, 둘 다 아니면 보류."""
+    store, sink, notices = world
+    key = TARGETS[0]
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    e = doc["entries"][0]
+    nid = e["after"]["notice_id"]
+    ops = [{"op": "put_public", "notice_id": nid, "notice": e["after"]}, {"op": "delete_review", "notice_id": nid}]
+    entry = {"state": "writing", "after": e["after"], "ops": ops, "public_before": e["public_fingerprint"],
+             "public_after": e["after_fingerprint"]}
+
+    # 1) 트랜잭션은 끝났는데 'written'을 남기기 전에 죽음 → 로컬만
+    sink.put_public(e["after"])
+    sink.writes.clear()
+    journal = rk.Journal()
+    journal.mark(key, **entry)
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=copy.deepcopy(notices), today=TODAY,
+                         analyzer=NewRules(), journal=journal)
+    assert r["results"][0]["status"] == "resumed_local" and sink.writes == []
+
+    # 2) 운영자가 내림(쓰기 전·뒤 어느 쪽도 아님) → 보류, 쓰지 않음
+    sink.delete_public(nid)
+    sink.writes.clear()
+    journal = rk.Journal()
+    journal.mark(key, **entry)
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=copy.deepcopy(notices), today=TODAY,
+                         analyzer=NewRules(), journal=journal)
+    assert r["results"][0]["reason"] == "public_changed_while_interrupted" and sink.writes == []
+    assert journal.get(key)["state"] == "aborted"
+
+
+class TxSink(CountingSink):
+    """Firestore 트랜잭션 흉내: commit_notice_ops 안에서 공개본을 다시 읽어 check한다. vanish면 그 직전에 다른 실행이 내린다."""
+
+    def __init__(self, base: InMemorySink):
+        super().__init__()
+        self.public, self.review = base.public, base.review
+        self.vanish = None
+
+    def commit_notice_ops(self, notice_id, check, ops):
+        if self.vanish == notice_id:
+            self.public.pop(notice_id, None)  # 재분석하는 사이 운영자가 내림
+        if not check(self.public.get(notice_id)):
+            return False
+        rk._replay(ops, self)
+        return True
+
+
+def test_public_removed_during_reanalysis_is_not_revived(world):
+    """공개본 확인 뒤 재분석하는 사이에 내려가도, 쓰기와 같은 트랜잭션에서 다시 확인해 되살리지 않는다."""
+    store, base, notices = world
+    sink = TxSink(base)
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    nid = notices["wevity_contest:w1"]["notice_id"]
+    sink.vanish = nid
+    journal = rk.Journal()
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), journal=journal)
+    assert _held(r, "wevity_contest:w1")["reason"] == "public_changed_since_preview"
+    assert sink.get_public(nid) is None and nid not in {n for _, n in sink.writes}
+    assert journal.get("wevity_contest:w1")["state"] == "aborted"
+    assert _held(r, "mjc_www_job:BD2")["status"] == "applied"
+
+
+def test_local_same_but_public_missing_is_published(world):
+    """로컬은 이미 새 결과와 같고 게시 대상에만 공개본이 없어 미리보기가 게시를 계획했다: 첫 적용에서 건너뛰지 않는다."""
+    store, sink, notices = world
+    key = TARGETS[0]
+    first = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    rk.apply_preview(first, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    nid = notices[key]["notice_id"]
+    sink.delete_public(nid)
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    e = doc["entries"][0]
+    assert e["before_fingerprint"] == e["after_fingerprint"] and e["writes"][0] == ["put_public", nid]
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"][0]["status"] == "applied" and sink.get_public(nid) == notices[key]
 
 
 def test_checkpoint_stops_before_next_key(world):
