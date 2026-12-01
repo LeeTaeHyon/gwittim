@@ -1,0 +1,351 @@
+"""선별 재처리(reprocess_keys). 메모리 저장소·가짜 게시 대상·가짜 분석기만 쓴다.
+
+옛 규칙(맨 '전자'에 전자·하드웨어 꼬리표)으로 게시된 상태를 만든 뒤, 목록의 키만 지금 규칙으로 다시 처리한다.
+"""
+import copy
+import json
+from datetime import date, datetime
+
+import pytest
+
+from backend.analysis import build_notice
+from backend.analysis.rules import RuleBasedAnalyzer
+from backend.batch import run_external
+from backend.collectors.common import InMemoryStore, content_hash, ingest
+from backend.collectors.common import reprocess_keys as rk
+from backend.collectors.common.external import to_raw
+from backend.publish import InMemorySink, publish
+
+AT = "2026-11-21T03:00:00Z"
+TODAY = date(2026, 11, 21)
+BODY = "응모대상: 대학생\n접수기간: 2026-11-20 ~ 2026-12-18\n"
+
+
+class OldRules:
+    """rule-0.17처럼 본문에 '전자'만 있어도 전자·하드웨어 꼬리표를 붙이는 분석기."""
+
+    version = "rule-old"
+
+    def analyze(self, raw, source):
+        fields = RuleBasedAnalyzer().analyze(raw, source)
+        if "전자" in raw["title"] + raw["body_text"] and "electronics_hw" not in fields["interest_tags"]:
+            fields["interest_tags"] = ["electronics_hw", *fields["interest_tags"]]
+        fields["summary"] = "옛 요약"
+        return fields
+
+
+class NewRules:
+    """지금 규칙 + 요약 (LLM 보강 흉내). summary_suffix로 '다시 돌린 결과가 다름'을 만든다."""
+
+    def __init__(self, summary_suffix=""):
+        self.base = RuleBasedAnalyzer()
+        self.version = self.base.version + "+fake"
+        self.summary_suffix = summary_suffix
+        self.calls = []
+
+    def analyze(self, raw, source):
+        self.calls.append(raw["source_notice_id"])
+        fields = self.base.analyze(raw, source)
+        fields["summary"] = "옛 요약" + self.summary_suffix
+        return fields
+
+
+class CountingSink(InMemorySink):
+    def __init__(self):
+        super().__init__()
+        self.writes = []
+
+    def put_public(self, notice):
+        self.writes.append(("put_public", notice["notice_id"]))
+        super().put_public(notice)
+
+    def delete_public(self, notice_id):
+        self.writes.append(("delete_public", notice_id))
+        super().delete_public(notice_id)
+
+    def touch_public(self, notice_id, fields):
+        self.writes.append(("touch_public", notice_id))
+        super().touch_public(notice_id, fields)
+
+    def put_review(self, notice, issues):
+        self.writes.append(("put_review", notice["notice_id"]))
+        super().put_review(notice, issues)
+
+    def delete_review(self, notice_id):
+        self.writes.append(("delete_review", notice_id))
+        super().delete_review(notice_id)
+
+
+def ext(source_id, nid, title, body):
+    return to_raw(source_id=source_id, notice_id=nid, url=f"https://example.invalid/{source_id}/{nid}", title=title,
+                  body_text=body, source_fields={"audience": "대학생"}, collected_at=AT)
+
+
+def school(nid, title, body):
+    raw = {
+        "schema_version": "1.0", "source_id": "mjc_www_job", "source_notice_id": nid,
+        "source_url": f"https://www.mjc.ac.kr/bbs/data/view.do?menu_idx=1&data_idx={nid}", "title": title,
+        "body_text": body,
+        "published": {"date": "2026-11-20", "time": None, "timezone": None, "precision": "date", "evidence": "날짜 2026-11-20"},
+        "collected_at": AT, "source_fields": {"posted_date": "2026-11-20"}, "attachments": [],
+    }
+    raw["content_hash"] = content_hash(raw)
+    return raw
+
+
+EMAIL = "[합성 샘플] 아트 공모전"  # 전자우편 오탐 (대상)
+FIELD = "[합성 샘플] 생산직 채용"  # 지원 전공 (보존)
+OTHER = "[합성 샘플] 웹소설 공모전"  # 같은 오탐이지만 목록 밖
+ENDED = "[합성 샘플] 끝난 공모전"
+
+
+@pytest.fixture
+def world():
+    store, sink, notices = InMemoryStore(), CountingSink(), {}
+    run_external([ext("wevity_contest", "w1", EMAIL, BODY + "제출: 전자우편으로 제출")], source_id="wevity_contest",
+                 store=store, sink=sink, notices=notices, today=TODAY, analyzer=OldRules())
+    run_external([ext("linkareer_contest", "l1", OTHER, BODY + "모집 분야: 전자책, 웹소설"),
+                  ext("linkareer_contest", "l2", ENDED, "응모대상: 대학생\n접수기간: 2026-11-01 ~ 2026-11-10\n전자파일 제출")],
+                 source_id="linkareer_contest", store=store, sink=sink, notices=notices, today=date(2026, 11, 5),
+                 analyzer=OldRules())
+    for raw in (school("BD1", FIELD, "지원 자격: 전기, 전자, 기계 등 공학계열\n접수기간: 2026.11.20 ~ 2026.12.10."),
+                school("BD2", "[합성 샘플] 사무 보조 채용", "제출: 전자우편\n접수기간: 2026.11.20 ~ 2026.12.10.")):
+        key = ingest(raw, store).key
+        notice, issues = build_notice(store.get(key), today=TODAY, analyzer=OldRules())
+        notices[key] = notice
+        publish(notice, issues, sink)
+    # l2는 그 뒤 마감이 지나 닫혔다
+    run_external([], source_id="linkareer_contest", store=store, sink=sink, notices=notices, today=TODAY, analyzer=OldRules())
+    sink.writes.clear()
+    return store, sink, notices
+
+
+TARGETS = ["wevity_contest:w1", "mjc_www_job:BD2"]
+
+
+def snapshot(store, sink, notices):
+    return copy.deepcopy((store.records, sink.public, sink.review, notices))
+
+
+def test_select_picks_only_live_notices_whose_tags_change(world):
+    store, sink, notices = world
+    assert notices["linkareer_contest:l2"]["lifecycle_status"] == "closed"
+    before = snapshot(store, sink, notices)
+    cands = rk.select_candidates(notices, store)
+    assert sorted(c["key"] for c in cands) == ["linkareer_contest:l1", "mjc_www_job:BD2", "wevity_contest:w1"]
+    w1 = next(c for c in cands if c["key"] == "wevity_contest:w1")
+    assert w1["changes"] == {"interest_tags": {"before": ["electronics_hw"], "after": []}}
+    assert snapshot(store, sink, notices) == before and sink.writes == []
+
+
+def test_preview_changes_nothing_and_shows_before_after(world):
+    store, sink, notices = world
+    before = snapshot(store, sink, notices)
+    keys = [*TARGETS, "linkareer_contest:l2", "mjc_kakao:x", "wevity_contest:nope"]
+    doc = rk.preview(keys, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert snapshot(store, sink, notices) == before and sink.writes == []  # 원본 변경 0건
+    by = {e["key"]: e for e in doc["entries"]}
+    assert by["linkareer_contest:l2"] == {"key": "linkareer_contest:l2", "status": "skipped", "reason": "not_live",
+                                          "title": ENDED}
+    assert by["mjc_kakao:x"]["reason"] == "unsupported_source"
+    assert by["wevity_contest:nope"]["reason"] == "not_in_notices"
+    w1 = by["wevity_contest:w1"]
+    assert w1["status"] == "planned" and w1["tag_changes"] == ["interest_tags"]
+    assert w1["changes"]["interest_tags"] == {"before": ["electronics_hw"], "after": []}
+    assert w1["changed_outside_tags"] == [] and w1["before"]["analysis_version"] == "rule-old"
+    assert w1["writes"] == [["put_public", notices["wevity_contest:w1"]["notice_id"]],
+                            ["delete_review", notices["wevity_contest:w1"]["notice_id"]]]
+    assert doc["counts"] == {"planned": 2, "skipped": 3, "tag_changed": 2, "changed_outside_tags": 0}
+    json.dumps(doc, ensure_ascii=False)  # 파일로 남길 수 있다
+
+
+def test_apply_writes_only_listed_keys_and_matches_preview(world):
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    untouched = {k: copy.deepcopy(v) for k, v in notices.items() if k not in TARGETS}
+    public_before = copy.deepcopy(sink.public)
+    analyzer = NewRules()
+    result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=analyzer)
+    assert result["counts"] == {"applied": 2}
+    target_ids = {notices[k]["notice_id"] for k in TARGETS}
+    assert {nid for _, nid in sink.writes} <= target_ids  # 대상 밖 쓰기 0건
+    assert sorted(analyzer.calls) == ["BD2", "w1"]  # 목록의 공고만 다시 분석
+    assert {k: v for k, v in notices.items() if k not in TARGETS} == untouched
+    for nid, pub in public_before.items():
+        if nid not in target_ids:
+            assert sink.public[nid] == pub
+    for k in TARGETS:
+        e = next(e for e in doc["entries"] if e["key"] == k)
+        assert notices[k] == e["after"]  # 적용 결과 = 미리보기
+        assert sink.public[notices[k]["notice_id"]] == e["after"]
+        assert "electronics_hw" not in notices[k]["interest_tags"]
+    # 정상 채용(지원 전공)과 목록 밖 오탐은 그대로
+    assert "electronics_hw" in notices["mjc_www_job:BD1"]["interest_tags"]
+    assert "electronics_hw" in notices["linkareer_contest:l1"]["interest_tags"]
+
+
+def test_rerun_is_idempotent(world):
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    sink.writes.clear()
+    state = snapshot(store, sink, notices)
+    again = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert again["counts"] == {"already_applied": 2} and sink.writes == [] and snapshot(store, sink, notices) == state
+    analyzer = NewRules()
+    doc2 = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=analyzer)
+    assert [e["status"] for e in doc2["entries"]] == ["unchanged", "unchanged"]
+    assert analyzer.calls == [] and sink.writes == []  # 같은 분석 버전이면 다시 분석하지 않는다
+
+
+def _held(result, key):
+    return next(r for r in result["results"] if r["key"] == key)
+
+
+def test_held_when_deadline_passed_after_preview(world):
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    later = date(2026, 12, 15)  # w1(12/18)은 열려 있고 BD2(12/10)는 닫힘
+    result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=later, analyzer=NewRules())
+    held = _held(result, "mjc_www_job:BD2")
+    assert held["status"] == "held" and held["reason"] == "result_differs_from_preview"
+    assert held["vs_preview"]["lifecycle_status"] == {"before": "open", "after": "closed"}
+    assert held["new_diff"]["interest_tags"]["after"] == []
+    assert _held(result, "wevity_contest:w1")["status"] == "applied"
+    assert {nid for _, nid in sink.writes} == {notices["wevity_contest:w1"]["notice_id"]}
+    assert "electronics_hw" in notices["mjc_www_job:BD2"]["interest_tags"]  # 보류한 공고는 그대로
+
+
+def test_held_when_batch_changed_notice_after_preview(world):
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    # 미리보기 뒤 배치가 원문이 바뀐 w1을 옛 분석기로 다시 처리했다(버전 변경)
+    changed = ext("wevity_contest", "w1", EMAIL, BODY + "제출: 전자우편으로 제출\n추가 안내")
+    run_external([changed], source_id="wevity_contest", store=store, sink=sink, notices=notices, today=TODAY,
+                 analyzer=OldRules())
+    sink.writes.clear()
+    result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    held = _held(result, "wevity_contest:w1")
+    assert held["status"] == "held" and held["reason"] == "notice_changed_since_preview"
+    assert held["since_preview"]["notice_version"] == {"before": 1, "after": 2}
+    assert held["new_diff"]["interest_tags"] == {"before": ["electronics_hw"], "after": []}  # 새 차이를 보여준다
+    assert notices["wevity_contest:w1"]["notice_version"] == 2 and "electronics_hw" in notices["wevity_contest:w1"]["interest_tags"]
+    assert notices["wevity_contest:w1"]["notice_id"] not in {nid for _, nid in sink.writes}
+
+
+def test_held_when_removed_after_preview(world):
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    store.records["mjc_www_job:BD2"].removed = True  # 삭제 확인(배치가 아직 공고를 다시 만들지 않음)
+    result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    held = _held(result, "mjc_www_job:BD2")
+    assert held["status"] == "held" and held["vs_preview"]["lifecycle_status"]["after"] == "removed"
+    assert notices["mjc_www_job:BD2"]["notice_id"] not in {nid for _, nid in sink.writes}
+
+
+def test_held_when_reanalysis_differs(world):
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY,
+                              analyzer=NewRules(summary_suffix=" (다르게 나옴)"))
+    assert result["counts"] == {"held": 2} and sink.writes == []
+    assert _held(result, "wevity_contest:w1")["vs_preview"]["summary"]["after"] == "옛 요약 (다르게 나옴)"
+
+
+def test_apply_refuses_other_analyzer_version(world):
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    with pytest.raises(rk.ReprocessError):
+        rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=RuleBasedAnalyzer())
+
+
+def test_key_limit(world):
+    store, sink, notices = world
+    keys = [f"wevity_contest:k{i}" for i in range(rk.MAX_KEYS + 1)]
+    with pytest.raises(rk.ReprocessError):
+        rk.preview(keys, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    doc = rk.preview(keys, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), allow_over_limit=True)
+    assert doc["counts"]["skipped"] == rk.MAX_KEYS + 1
+    with pytest.raises(rk.ReprocessError):
+        rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    rk.check_limit(rk.MAX_KEYS, False)
+
+
+def test_batch_guard_and_lock(tmp_path):
+    kst = rk.KST
+    rk.batch_guard(tmp_path, datetime(2026, 12, 3, 9, 30, tzinfo=kst))  # batch.log 없는 사본 폴더는 시각 제한 없음
+    (tmp_path / "batch.log").write_text("=== 2026-12-03T09:00:01\n...\n", encoding="utf-8")
+    for hh, mm in ((8, 50), (9, 30), (10, 29), (17, 46), (19, 0)):
+        with pytest.raises(rk.ReprocessError):
+            rk.batch_guard(tmp_path, datetime(2026, 12, 3, hh, mm, tzinfo=kst))
+    rk.batch_guard(tmp_path, datetime(2026, 12, 3, 14, 0, tzinfo=kst))
+    (tmp_path / "batch.log").write_text("=== 2026-12-03T13:00:00\n", encoding="utf-8")  # 손으로 돌린 배치
+    with pytest.raises(rk.ReprocessError):
+        rk.batch_guard(tmp_path, datetime(2026, 12, 3, 14, 0, tzinfo=kst))
+    with rk.DataDirLock(tmp_path), pytest.raises(rk.ReprocessError), rk.DataDirLock(tmp_path):
+        pass
+    assert not (tmp_path / rk.LOCK_NAME).exists()
+
+
+def test_cli_select_preview_apply_on_copy(world, tmp_path, monkeypatch, capsys):
+    """명령줄: 고르기 → 미리보기(파일 바이트 그대로) → 적용 → 재적용. 게시 대상은 메모리."""
+    from dataclasses import asdict
+
+    monkeypatch.delenv("GWITTIM_FIREBASE_PROJECT_ID", raising=False)
+    store, _, notices = world
+    (tmp_path / "pipeline").mkdir()
+    (tmp_path / "pipeline" / "records.json").write_text(
+        json.dumps({k: asdict(v) for k, v in store.records.items()}, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / "notices.json").write_text(json.dumps(notices, ensure_ascii=False), encoding="utf-8")
+    records_bytes = (tmp_path / "pipeline" / "records.json").read_bytes()
+
+    def run(*args):
+        code = rk.main(["--data-dir", str(tmp_path), *args])
+        return code, json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+
+    keys = tmp_path / "keys.txt"
+    code, out = run("--select", "--out", str(keys))
+    assert code == 0 and out["candidates"] == 3 and "--dry-run" in out["next"]
+    keys.write_text("# 오탐 2건\nwevity_contest:w1\nmjc_www_job:BD2\n\nwevity_contest:w1\n", encoding="utf-8")
+    before = (tmp_path / "notices.json").read_bytes()
+    code, out = run("--keys", str(keys), "--dry-run", "--no-llm", "--today", "2026-11-21", "--out", str(tmp_path / "p.json"))
+    assert code == 0 and out["planned"] == 2 and "--apply" in out["apply"]
+    assert (tmp_path / "notices.json").read_bytes() == before
+    with pytest.raises(SystemExit):
+        rk.main(["--data-dir", str(tmp_path), "--apply", str(tmp_path / "p.json"), "--today", "2026-11-21"])
+    capsys.readouterr()
+    monkeypatch.setattr(rk, "_now", lambda: datetime(2026, 11, 21, 14, 0, tzinfo=rk.KST))  # 적용은 오늘 날짜로만
+    memory_sink = rk._sink
+    monkeypatch.setattr(rk, "_sink", lambda: (InMemorySink(), "firestore:other"))  # 미리보기와 다른 게시 대상: 쓰기 전에 멈춤
+    code, out = run("--apply", str(tmp_path / "p.json"), "--no-llm")
+    assert code == 2 and "게시 대상" in out["error"] and (tmp_path / "notices.json").read_bytes() == before
+    monkeypatch.setattr(rk, "_sink", memory_sink)
+    code, out = run("--apply", str(tmp_path / "p.json"), "--no-llm")
+    saved = json.loads((tmp_path / "notices.json").read_text(encoding="utf-8"))
+    assert code == 0 and out["applied"] == 2 and "electronics_hw" not in saved["wevity_contest:w1"]["interest_tags"]
+    assert "electronics_hw" in saved["linkareer_contest:l1"]["interest_tags"]
+    code, out = run("--apply", str(tmp_path / "p.json"), "--no-llm")
+    assert out["already_applied"] == 2 and json.loads((tmp_path / "notices.json").read_text(encoding="utf-8")) == saved
+    assert (tmp_path / "pipeline" / "records.json").read_bytes() == records_bytes  # 원문 기록은 그대로
+    assert not (tmp_path / rk.LOCK_NAME).exists()
+
+
+def test_preview_follows_key_order_like_apply():
+    """중복 공고 짝: 앞 키(남는 쪽)가 닫히면 뒤 키는 더 이상 중복이 아니다. 미리보기도 적용처럼 앞 키 결과를 반영한다."""
+    store, sink, notices = InMemoryStore(), CountingSink(), {}
+    title = "[합성 샘플] 제7회 합성 패키지디자인 공모전"
+    body = "응모대상: 대학생\n접수기간: 2026-11-20 ~ 2026-12-01\n전자우편으로 제출"
+    for src, nid in (("wevity_contest", "w9"), ("linkareer_contest", "l9")):
+        run_external([ext(src, nid, title, body)], source_id=src, store=store, sink=sink, notices=notices, today=TODAY,
+                     analyzer=OldRules())
+    assert sink.get_public(notices["linkareer_contest:l9"]["notice_id"]) is None  # 뒤쪽은 게시하지 않음
+    sink.writes.clear()
+    keys = ["wevity_contest:w9", "linkareer_contest:l9"]
+    later = date(2026, 12, 2)
+    doc = rk.preview(keys, store=store, sink=sink, notices=notices, today=later, analyzer=NewRules())
+    assert sink.writes == []
+    by = {e["key"]: e for e in doc["entries"]}
+    assert by["wevity_contest:w9"]["changes"]["lifecycle_status"]["after"] == "closed"
+    assert by["linkareer_contest:l9"]["outcome"] == "published"  # 남는 쪽이 닫혀 뒤쪽이 다시 보임 (D-048)
+    result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=later, analyzer=NewRules())
+    assert result["counts"] == {"applied": 2}
