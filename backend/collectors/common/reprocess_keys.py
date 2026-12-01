@@ -24,7 +24,8 @@
   공고를 새로 게시·재개하거나 닫지 않는다(닫기는 정기 배치, D-074): 다시 분석한 결과가 closed·removed면 그 키도 뺀다.
 - 원문을 다시 받지 않으므로 포스터·원문 확인 시각은 지금 공개본 값을 그대로 둔다(로컬도 맞춤). 미리보기는 로컬 전후(changes)와
   공개본 전후(public_changes)를 함께 남기고, 공개본에서 바뀌는 칸이 로컬 전후에 없으면(원문 근거 문구까지 비교) 그 키를 뺀다.
-  쓰기 트랜잭션은 공개본의 원문 확인 시각도 방금 읽은 값 그대로일 때만 쓴다(그 사이 배치가 갱신했으면 보류).
+  적용 때 다시 계산한 공개본 전후가 승인된 미리보기와 다르면 보류한다. 쓰기 트랜잭션은 공개본의 원문 확인 시각도 방금 읽은
+  값 그대로일 때만 쓴다(그 사이 배치가 갱신했으면 보류). 게시가 끝난 키를 로컬만 마무리할 때도 더 최신 확인 시각은 되돌리지 않는다.
 - 분석기: 배치와 같은 Gemma 보강(OllamaAnalyzer). --no-llm이면 규칙 분석만. 적용은 미리보기와 같은 분석기 버전이어야 한다.
 - 게시 대상: GWITTIM_FIREBASE_PROJECT_ID가 있으면 Firestore, 없으면 메모리(로컬 사본 확인용, 게시 중인 로컬 기록을 공개본으로
   두고 시작, 아무 데도 쓰지 않음).
@@ -79,7 +80,7 @@ CHECK_TIMES = ("last_collected_at", "last_verified_at")  # 원문 확인 시각:
 SCHOOL_BATCH_PREFIX = "mjc_www_"  # run_batch(build_notice → publish) 경로
 EXTERNAL_PATH_SOURCES = {"sewu_www_notice", *EXTERNAL_PRIORITY}  # run_external(_external_notice) 경로
 LOCK_NAME = "data.lock"  # scripts/run_batch.ps1과 같은 잠금 파일 (OS 잠금이라 프로세스가 끝나면 풀림)
-PREVIEW_FORMAT = 4  # 4: 포스터·확인 시각은 공개본 값 유지, 공개본 기준 전후(public_changes), 다시 분석해 닫히는 공고 제외. 3:공개본이 없거나 끝났거나 로컬과 어긋난 공고는 미리보기에서 제외(public_hold). 2: 공개본 지문(public_fingerprint)
+PREVIEW_FORMAT = 5  # 5: 공개본 비교에 원문 근거 문구 포함, 적용 때 공개본 전후가 미리보기와 같아야 함. 4: 포스터·확인 시각은 공개본 값 유지, 공개본 기준 전후(public_changes), 다시 분석해 닫히는 공고 제외. 3:공개본이 없거나 끝났거나 로컬과 어긋난 공고는 미리보기에서 제외(public_hold). 2: 공개본 지문(public_fingerprint)
 BATCH_HOURS = (9, 18)  # scripts/run_batch.ps1 (D-006)
 BATCH_BEFORE = timedelta(minutes=15)
 BATCH_AFTER = timedelta(minutes=90)  # 배치 전체 상한 60분 + 여유
@@ -118,6 +119,28 @@ def diff_fields(before: dict | None, after: dict | None, *, strict: bool = False
 
 def _check_times(public: dict | None) -> dict | None:
     return None if public is None else {k: public.get(k) for k in CHECK_TIMES}
+
+
+def _canon(value) -> str:
+    """미리보기 파일(JSON)과 지금 계산한 값을 같은 모양으로 비교한다."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _when(value: str):
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError):
+        return None
+
+
+def _with_newer_times(after: dict, current: dict) -> dict:
+    """after의 원문 확인 시각이 current(지금 로컬)보다 오래됐으면 current 값을 둔다."""
+    out = dict(after)
+    for k in CHECK_TIMES:
+        new, cur = _when(after.get(k)), _when(current.get(k))
+        if cur is not None and (new is None or cur > new):
+            out[k] = current[k]
+    return out
 
 
 def _shown(notice: dict) -> dict:
@@ -660,7 +683,9 @@ def _resume(e: dict, j: dict, current: dict, record, *, pid: str, sink, notices,
         return {"key": key, "status": "held", "reason": "interrupted_then_changed",
                 "since_preview": diff_fields(e["before"], _shown(current))}
     if j["state"] == "written" or _get_mark(sink, j["mark_id"]) is not None:
-        _finish_local(key, j["after"], notices=notices, journal=journal, save_notices=save_notices)
+        # 그 사이 배치가 로컬 확인 시각을 새로 했을 수 있다(지문은 시각을 빼고 봄): 더 최신 시각은 되돌리지 않는다
+        _finish_local(key, _with_newer_times(j["after"], current), notices=notices, journal=journal,
+                      save_notices=save_notices)
         return {"key": key, "status": "resumed_local"}  # 게시 대상은 끝났고 notices.json만 맞춤
     return None  # 쓰기 전에 멈춤: 처음 적용처럼 지금 시점에서 다시 확인한다
 
@@ -732,6 +757,9 @@ def _check_and_write(e: dict, current: dict, record, *, pid: str, store, sink, n
         return {"key": key, "status": "held", "reason": "result_differs_from_preview",
                 "vs_preview": diff_fields(e["after"], after), "writes_now": _op_shape(ops),
                 "writes_preview": e["writes"], "new_diff": diff_fields(current, after)}
+    if _canon(p.public_changes) != _canon(e.get("public_changes")):  # 팀장이 본 공개본 전후와 다르면 쓰지 않는다
+        return {"key": key, "status": "held", "reason": "public_changes_differ_from_preview",
+                "public_changes_now": p.public_changes, "public_changes_preview": e.get("public_changes")}
     # 재분석하는 동안 공개본이 바뀌었을 수 있다: 미리보기 때 공개본 그대로이고 원문 확인 시각도 방금 읽은 그대로인지
     # 쓰기와 같은 트랜잭션에서 다시 본다(그 사이 배치가 확인 시각만 갱신했으면 옛 시각으로 덮지 않음)
     if not _write(key, after, ops, expected=e["public_fingerprint"], times=_check_times(p.public_before), pid=pid,

@@ -918,3 +918,62 @@ def test_check_time_updated_right_before_write_is_not_rolled_back(world, key):
     assert r["results"][0]["status"] == "applied"
     assert base.public[nid]["last_verified_at"] == newer and notices[key]["last_verified_at"] == newer
     assert "electronics_hw" not in base.public[nid]["interest_tags"]
+
+
+def test_preview_from_previous_format_is_refused(world):
+    """형식 4(9e700c0·608b71c 이전 계산) 미리보기는 공개본 근거 변경을 보이지 않았을 수 있어 받지 않는다."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert doc["format"] == 5
+    doc["format"] = 4
+    with pytest.raises(rk.ReprocessError):
+        rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert sink.writes == []
+
+
+@pytest.mark.parametrize("key", TARGETS)
+def test_public_changes_not_shown_in_preview_are_held(world, key):
+    """공개본 근거가 바뀌는데 승인된 미리보기의 공개본 전후에는 없었다(예전 계산으로 만든 파일): 쓰지 않고 보류한다."""
+    store, sink, notices = world
+    nid = notices[key]["notice_id"]
+    notices[key] = dict(notices[key], application_deadline=dict(notices[key]["application_deadline"], evidence="로컬 옛 근거"))
+    sink.public[nid] = dict(sink.public[nid],
+                            application_deadline=dict(sink.public[nid]["application_deadline"], evidence="공개본 근거"))
+    public = copy.deepcopy(sink.public[nid])
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    e = doc["entries"][0]
+    assert e["status"] == "planned" and e["public_changes"]["application_deadline"]["before"]["evidence"] == "공개본 근거"
+    e["public_changes"].pop("application_deadline")  # 근거 변경을 보이지 않던 미리보기
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    held = r["results"][0]
+    assert held["status"] == "held" and held["reason"] == "public_changes_differ_from_preview"
+    assert "application_deadline" in held["public_changes_now"]
+    assert sink.writes == [] and sink.public[nid] == public
+
+
+@pytest.mark.parametrize("key", TARGETS)
+def test_resume_local_keeps_newer_check_time(world, key):
+    """게시는 끝났고 로컬 저장만 실패 → 그 사이 배치가 공개본·로컬 확인 시각을 11/22로 갱신 → 재개: 로컬도 11/22를 유지하고
+    공개본에는 쓰지 않는다."""
+    store, sink, notices = world
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    journal, on_disk = rk.Journal(), copy.deepcopy(notices)
+
+    def blocked():
+        raise rk.ReprocessError("notices.json이 실행 중 바뀜")
+
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), journal=journal,
+                         save_notices=blocked)
+    assert r["results"][0]["status"] == "interrupted" and journal.get(key)["state"] == "written"
+    nid = notices[key]["notice_id"]
+    newer = "2026-11-22T03:00:00Z"
+    assert journal.get(key)["after"]["last_verified_at"] < newer
+    sink.public[nid] = dict(sink.public[nid], last_verified_at=newer, last_collected_at=newer)
+    on_disk[key] = dict(on_disk[key], last_verified_at=newer, last_collected_at=newer)
+    sink.writes.clear()
+    again = rk.apply_preview(doc, store=store, sink=sink, notices=on_disk, today=TODAY, analyzer=NewRules(),
+                             journal=journal)
+    assert again["results"] == [{"key": key, "status": "resumed_local"}] and sink.writes == []
+    assert on_disk[key]["last_verified_at"] == newer and on_disk[key]["last_collected_at"] == newer
+    assert sink.public[nid]["last_verified_at"] == newer
+    assert "electronics_hw" not in on_disk[key]["interest_tags"]
