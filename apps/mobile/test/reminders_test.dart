@@ -39,8 +39,8 @@ class FakeNotifier implements ReminderNotifier {
   Future<String?> launchPayload() async => null;
 }
 
-ReminderInput input(NoticeSummary n, {DateInfo? start, int? todo}) =>
-    ReminderInput(notice: n, applicationStart: start, todoLeft: todo);
+ReminderInput input(NoticeSummary n, {DateInfo? start, int? todo, bool preparing = false}) =>
+    ReminderInput(notice: n, applicationStart: start, todoLeft: todo, preparing: preparing);
 
 void main() {
   final now = DateTime(2026, 11, 27, 12);
@@ -56,8 +56,10 @@ void main() {
 
     test('마감 2일 전 09:00 할 일 남음, 마감 당일 09:00 시각 있음·없음', () {
       final timed = summaryOf('a', title: 'A', deadline: seoul('2026-12-05', '18:00'));
-      final plan = planReminders([input(timed, todo: 2)], now);
+      final plan = planReminders([input(timed, todo: 2, preparing: true)], now);
       expect(plan.map((p) => (p.at, p.body)), [
+        (DateTime(2026, 11, 28, 9), '마감 7일 전 · 할 일 2개 남음'),
+        (DateTime(2026, 12, 2, 9), '마감 3일 전 · 할 일 2개 남음'),
         (DateTime(2026, 12, 3, 9), '마감 2일 전 · 할 일 2개 남음'),
         (DateTime(2026, 12, 5, 9), '오늘 18:00 마감'),
       ]);
@@ -102,6 +104,77 @@ void main() {
       input(summaryOf('y', title: 'Y'), start: dateOnly('2026-12-03')),
     ], now);
     expect(mixed.firstWhere((p) => p.at.day == 3).body, '오늘 신청 시작 1건 · 마감 2일 전 1건');
+  });
+
+  // D-072: 준비 중이면서 할 일이 남은 공고는 마감 7일·3일 전 09:00도 알림
+  group('준비 중 7일·3일 전', () {
+    test('준비 중·할 일 2개·마감 12/10 18:00', () {
+      final n = summaryOf('a', title: 'A', deadline: seoul('2026-12-10', '18:00'));
+      final plan = planReminders([input(n, todo: 2, preparing: true)], now);
+      expect(plan.map((p) => (p.at, p.body)), [
+        (DateTime(2026, 12, 3, 9), '마감 7일 전 · 할 일 2개 남음'),
+        (DateTime(2026, 12, 7, 9), '마감 3일 전 · 할 일 2개 남음'),
+        (DateTime(2026, 12, 8, 9), '마감 2일 전 · 할 일 2개 남음'),
+        (DateTime(2026, 12, 10, 9), '오늘 18:00 마감'),
+      ]);
+    });
+
+    test('대상 아님: saved, 할 일 0, 할 일 null, 마감 없음', () {
+      final n = summaryOf('a', title: 'A', deadline: seoul('2026-12-10', '18:00'));
+      for (final i in [input(n, todo: 2), input(n, todo: 0, preparing: true), input(n, preparing: true)]) {
+        expect(planReminders([i], now).map((p) => p.at), [DateTime(2026, 12, 8, 9), DateTime(2026, 12, 10, 9)]);
+      }
+      final none = summaryOf('b', title: 'B');
+      expect(planReminders([input(none, todo: 2, preparing: true)], now), isEmpty);
+    });
+
+    test('이른 마감이어도 7일·3일 전은 09:00', () {
+      final n = summaryOf('a', title: 'A', deadline: seoul('2026-12-10', '09:30'));
+      final plan = planReminders([input(n, todo: 1, preparing: true)], now);
+      expect(plan.map((p) => p.at), [
+        DateTime(2026, 12, 3, 9),
+        DateTime(2026, 12, 7, 9),
+        DateTime(2026, 12, 8, 9),
+        DateTime(2026, 12, 9, 20),
+      ]);
+    });
+
+    test('이미 지난 7일 전은 빼고 3일 전만', () {
+      final n = summaryOf('a', title: 'A', deadline: seoul('2026-12-01', '18:00'));
+      final soon = DateTime(2026, 11, 27, 12);
+      final plan = planReminders([input(n, todo: 1, preparing: true)], soon);
+      expect(plan.map((p) => p.body), ['마감 3일 전 · 할 일 1개 남음', '마감 2일 전 · 할 일 1개 남음', '오늘 18:00 마감']);
+      expect(plan.first.at, DateTime(2026, 11, 28, 9));
+    });
+
+    test('다른 공고의 7일 전과 2일 전이 섞이면 한 알림, 하루 최대 2번', () {
+      final x = summaryOf('x', title: 'X', deadline: dateOnly('2026-12-10'));
+      final y = summaryOf('y', title: 'Y', deadline: dateOnly('2026-12-05'));
+      final plan = planReminders([input(x, todo: 1, preparing: true), input(y)], now);
+      expect(plan.firstWhere((p) => p.at.day == 3).body, '마감 7일 전 1건 · 마감 2일 전 1건');
+      final perDay = <int, int>{};
+      for (final p in plan) {
+        perDay[p.at.day] = (perDay[p.at.day] ?? 0) + 1;
+      }
+      expect(perDay.values.every((v) => v <= 2), isTrue);
+    });
+
+    test('한 공고의 신청 시작과 7일 전이 같은 날이면 한 줄', () {
+      final n = summaryOf('a', title: 'A', deadline: seoul('2026-12-10', '18:00'));
+      final plan = planReminders([input(n, start: dateOnly('2026-12-03'), todo: 2, preparing: true)], now);
+      expect(plan.first.body, '오늘 신청 시작 · 마감 7일 전 · 할 일 2개 남음');
+    });
+  });
+
+  test('마감 2일 전 준비 단계 문구 (D-072)', () {
+    final n = summaryOf('a', title: 'A', deadline: dateOnly('2026-12-05'));
+    String twoDays(ReminderInput i) => planReminders([i], now).firstWhere((p) => p.at.day == 3).body;
+    expect(twoDays(input(n, todo: 2)), '마감 2일 전 · 준비 시작 전');
+    expect(twoDays(input(n, todo: 1, preparing: true)), '마감 2일 전 · 할 일 1개 남음');
+    expect(twoDays(input(n, todo: 0, preparing: true)), '마감 2일 전 · 할 일 완료, 신청 전');
+    // 할 일 목록이 없으면(상세 분석 없음) 단계 문구를 붙이지 않음
+    expect(twoDays(input(n)), '마감 2일 전');
+    expect(twoDays(input(n, preparing: true)), '마감 2일 전');
   });
 
   group('예약기', () {
@@ -167,10 +240,38 @@ void main() {
       await service.onSavedList([savedOf(a)]);
       await store.recordTodoLines('a', ['가', '나']);
       await service.idle;
-      expect(notifier.scheduled.first.body, '마감 2일 전 · 할 일 2개 남음');
+      expect(notifier.scheduled.first.body, '마감 2일 전 · 준비 시작 전');
+      await store.startPreparing('a');
+      await service.idle;
+      String twoDays() => notifier.scheduled.firstWhere((p) => p.body.startsWith('마감 2일 전')).body;
+      expect(twoDays(), '마감 2일 전 · 할 일 2개 남음');
       await store.toggleTodo('a', '가');
       await service.idle;
-      expect(notifier.scheduled.first.body, '마감 2일 전 · 할 일 1개 남음');
+      expect(twoDays(), '마감 2일 전 · 할 일 1개 남음');
+    });
+
+    test('준비 중 7일·3일 전: 마지막 할 일을 체크하면 사라지고, 신청함이면 전부 취소', () async {
+      final b = summaryOf('a', title: '공고 a', deadline: seoul('2026-12-10', '18:00'));
+      await service.onSavedList([savedOf(b)]);
+      await store.recordTodoLines('a', ['가', '나']);
+      await store.startPreparing('a');
+      await store.toggleTodo('a', '가');
+      await service.idle;
+      expect(notifier.scheduled.map((p) => p.body), [
+        '마감 7일 전 · 할 일 1개 남음',
+        '마감 3일 전 · 할 일 1개 남음',
+        '마감 2일 전 · 할 일 1개 남음',
+        '오늘 18:00 마감',
+      ]);
+      await store.toggleTodo('a', '나');
+      await service.idle;
+      expect(notifier.scheduled.map((p) => p.body), ['마감 2일 전 · 할 일 완료, 신청 전', '오늘 18:00 마감']);
+      await store.toggleTodo('a', '나'); // 다시 풀면 돌아옴
+      await service.idle;
+      expect(notifier.scheduled.length, 4);
+      await store.markApplied('a');
+      await service.idle;
+      expect(notifier.scheduled, isEmpty);
     });
 
     test('끔 설정이면 0건, 다시 켜면 예약', () async {
