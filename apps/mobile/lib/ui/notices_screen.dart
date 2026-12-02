@@ -14,6 +14,7 @@ import 'format.dart';
 import 'home_sections.dart' show detailedReasonParts;
 import 'home_widgets.dart' show PosterFill;
 import 'icons.dart';
+import 'notice_filters.dart';
 import 'report_screen.dart';
 import 'skeleton.dart';
 import 'theme.dart';
@@ -22,6 +23,7 @@ import 'theme.dart';
 ///
 /// 제목 아래에 검색·분류 칩 줄을 늘 둔다 (D-026). 끌어내리면 새로 고침만 한다.
 /// 검색어·분류를 고르면 서버가 추천 후보 전체에서 찾는다 (받아 둔 50건 안이 아니라).
+/// '필터' 칩은 지원 조건·마감·출처 필터와 마감 임박순 정렬을 연다 (D-077). 서버가 보낸 목록 안에서만 거르고 늘어놓는다.
 class NoticesScreen extends StatefulWidget {
   const NoticesScreen({super.key, required this.repository, required this.openUrl, this.today, this.shareConsent});
 
@@ -56,6 +58,9 @@ class NoticesScreenState extends State<NoticesScreen> {
 
   /// 칩 줄 자리에 검색 칸을 연 상태
   bool _typing = false;
+
+  /// 받은 목록 안에서 거르는 필터와 정렬 (서버 요청과 별개)
+  NoticeFilters _filters = const NoticeFilters();
 
   /// 공고 상세에서 얻은 포스터 주소와 구체적인 추천 이유('공고id:버전' → 값). 카드가 화면에 만들어진 뒤 부탁한다(홈과 같은 방식).
   final _posters = <String, String>{};
@@ -215,6 +220,13 @@ class NoticesScreenState extends State<NoticesScreen> {
     }
   }
 
+  Future<void> _openFilters(bool personalized) async {
+    final picked = await showNoticeFilterDialog(context, current: _filters, personalized: personalized);
+    if (picked != null && mounted) setState(() => _filters = picked);
+  }
+
+  void _resetFilters() => setState(() => _filters = const NoticeFilters());
+
   Future<void> _open(RecommendationEntry e) async {
     await Navigator.of(context).push(
       gwRoute(
@@ -261,7 +273,11 @@ class NoticesScreenState extends State<NoticesScreen> {
       return const ListSkeleton(header: true);
     }
     // 검색 결과를 받기 전에는 예전 목록을 그대로 두지 않고 비운다 (다른 조건의 공고가 섞여 보이지 않게).
-    final items = !_filtering ? list.items : (_results?.items ?? const <RecommendationEntry>[]);
+    final received = !_filtering ? list.items : (_results?.items ?? const <RecommendationEntry>[]);
+    final items = _filters.apply(received, _today);
+    final narrowed = _filtering || _filters.narrows;
+    // 받은 공고를 필터가 다 걸렀는가 (서버 검색 결과가 빈 것과 안내가 다르다)
+    final filteredOut = _filters.narrows && received.isNotEmpty;
     return RefreshIndicator(
       onRefresh: refresh,
       child: CustomScrollView(
@@ -270,7 +286,9 @@ class NoticesScreenState extends State<NoticesScreen> {
           SliverToBoxAdapter(
             child: ScreenHeader(
               list.personalized ? '나에게 맞는 공고' : '최신 공고',
-              trailing: !_filtering ? (list.personalized ? '추천순' : '최신순') : (_searching ? '찾는 중' : '${items.length}건'),
+              trailing: _filtering && _searching
+                  ? '찾는 중'
+                  : (narrowed ? '${items.length}건' : sortName(_filters.sort, personalized: list.personalized)),
             ),
           ),
           SliverToBoxAdapter(
@@ -292,7 +310,9 @@ class NoticesScreenState extends State<NoticesScreen> {
                       },
                       selected: _category,
                       query: _query,
+                      filters: _filters,
                       onSearch: _openSearch,
+                      onFilters: () => _openFilters(list.personalized),
                       onSelect: _onCategory,
                     ),
             ),
@@ -303,7 +323,7 @@ class NoticesScreenState extends State<NoticesScreen> {
             ),
           // 공고를 찾는 곳이라 학교 밖 찾기 입구를 칩 줄 바로 아래에 둔다 (D-049).
           // 검색 결과가 없을 때는 빈 화면 버튼으로 같은 곳에 간다.
-          if (!_typing && !(items.isEmpty && _filtering && !_searching))
+          if (!_typing && !(items.isEmpty && _filtering && !_searching && !filteredOut))
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -313,7 +333,14 @@ class NoticesScreenState extends State<NoticesScreen> {
           if (items.isEmpty && !_searching)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: _filtering
+              // 받은 공고가 있는데 필터로 다 걸렀으면 필터 안내, 서버 검색 결과가 비었으면 검색 안내
+              child: filteredOut
+                  ? MessageView(
+                      title: '조건에 맞는 공고가 없습니다',
+                      detail: '다른 필터를 고르거나 필터를 초기화해 주세요.',
+                      action: (label: '필터 초기화', onPressed: _resetFilters),
+                    )
+                  : _filtering
                   ? MessageView(
                       title: '찾는 공고가 없습니다',
                       detail: '다른 검색어나 분류로 찾거나, 학교 밖 공모전·대외활동을 찾아 보세요.',
@@ -440,20 +467,24 @@ class _CardChip extends StatelessWidget {
   }
 }
 
-/// 제목 아래 칩 줄: 검색 + 전체 + 분류. 옆으로 넘긴다.
+/// 제목 아래 칩 줄: 검색 + 필터 + 전체 + 분류. 옆으로 넘긴다.
 class _ChipRow extends StatelessWidget {
   const _ChipRow({
     required this.categories,
     required this.selected,
     required this.query,
+    required this.filters,
     required this.onSearch,
+    required this.onFilters,
     required this.onSelect,
   });
 
   final Map<String, String> categories;
   final String? selected;
   final String query;
+  final NoticeFilters filters;
   final VoidCallback onSearch;
+  final VoidCallback onFilters;
   final ValueChanged<String?> onSelect;
 
   @override
@@ -469,6 +500,15 @@ class _ChipRow extends StatelessWidget {
             icon: Icons.search_rounded,
             on: query.trim().isNotEmpty,
             onTap: onSearch,
+          ),
+          // 필터를 고르면 '필터 2'처럼 고른 수, 정렬만 바꾸면 정렬 이름을 보인다
+          _CardChip(
+            label: filters.narrows
+                ? '필터 ${filters.count}'
+                : (filters.sort == NoticeSort.deadline ? '마감 임박순' : '필터'),
+            icon: Icons.tune_rounded,
+            on: !filters.isDefault,
+            onTap: onFilters,
           ),
           _CardChip(label: '전체', on: selected == null, onTap: () => onSelect(null)),
           for (final MapEntry(:key, :value) in categories.entries)
