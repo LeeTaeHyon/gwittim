@@ -36,7 +36,7 @@ from backend.agent import service as agent
 from backend.collectors.mjc_kakao.inbox import InboxError, accept
 from backend.contracts import schema_errors
 from backend.dictionaries import codes, unknown_profile_codes, unlisted_with_major
-from backend.recommendation import evaluate, recommend
+from backend.recommendation import evaluate, reason_codes_for, recommend
 from backend.recommendation.config import RANKING_VERSION
 from backend.shared_notices import service as shared
 
@@ -198,7 +198,7 @@ def create_app(deps: Deps) -> FastAPI:
 
     @app.get("/v1/notices/{notice_id}/eligibility")
     def get_notice_eligibility(notice_id: str, uid: str = Depends(current_uid)):
-        # 판정만 돌려준다(D-073). 추천 제외 규칙·점수는 없고, 아무것도 저장하지 않는다
+        # 판정과 추천 이유 코드만 돌려준다(D-073). 추천 제외 규칙·점수는 없고, 아무것도 저장하지 않는다
         notice = deps.notices.get(notice_id)
         if notice is None:
             raise ApiError("not_found")
@@ -211,6 +211,7 @@ def create_app(deps: Deps) -> FastAPI:
             "condition_results": results,
             "generated_at": deps.now_iso(),
             "ranking_version": RANKING_VERSION,
+            "reason_codes": reason_codes_for(notice, profile, status, deps.today_kst()),
         }
 
     @app.get("/v1/saved")

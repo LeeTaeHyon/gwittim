@@ -9,7 +9,7 @@ SPEC §5·§7의 필드 의미를 JSON Schema(Draft 2020-12)로 고정합니다.
 | `notice.schema.json` | 앱이 사용하는 공고 |
 | `user_profile.schema.json` | 사용자 프로필 (선택 필드 `agent_consent`: AI 전송 동의 기록) |
 | `recommendation_item.schema.json` | 추천 항목 |
-| `notice_eligibility_response.schema.json` | `get_notice_eligibility` 응답: 공고 1건의 지원 조건 판정만(점수·추천 이유 없음, D-073) |
+| `notice_eligibility_response.schema.json` | `get_notice_eligibility` 응답: 공고 1건의 지원 조건 판정(점수 없음, D-073). 추천 이유 `reason_codes`는 선택 필드로 추천 목록과 같은 계산 |
 | `recommendation_list_response.schema.json` | `list_recommendations` 응답 (`mode`) |
 | `saved_notice.schema.json`, `saved_notice_list_response.schema.json` | 저장, 저장 목록 응답 |
 | `analysis_request.schema.json` | 상세 분석 요청 (칩) |

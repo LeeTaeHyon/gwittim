@@ -240,6 +240,10 @@ List<CheckRow> sortCheckRows(List<CheckRow> rows) => [
   );
 }
 
+/// 개인 추천 이유(관심·직무·전공·졸업생 진로)가 있는가. 마감 임박(deadline_timing)이나 판정 이유(eligibility_*)만으로는
+/// '추천 이유' 구역을 그리지 않는다
+bool _hasPersonalReason(Recommendation r) => reasonParts(r).$1.isNotEmpty;
+
 /// 공고 리포트 (D-009). 기존 상세 화면을 대신한다.
 class ReportScreen extends StatefulWidget {
   const ReportScreen({
@@ -287,9 +291,6 @@ class _ReportScreenState extends State<ReportScreen> {
 
   /// 화면에 쓰는 판정. 공고 본문과 notice_version이 같은 것만 들어온다(없으면 판정 없는 화면). D-073
   Recommendation? _rec;
-
-  /// 목록에서 넘긴 판정을 그대로 쓰는가(추천 이유는 이때만 그린다)
-  bool _recFromList = false;
 
   /// 판정을 아직 기다리는 중(조건 줄·체크리스트는 자리표시)
   bool _eligPending = false;
@@ -346,7 +347,6 @@ class _ReportScreenState extends State<ReportScreen> {
     _waitTimer?.cancel();
     _deadlineTimer?.cancel();
     _rec = null;
-    _recFromList = false;
     _eligPending = false;
     _refetched = null;
     // await 뒤에는 widget을 읽지 않는다(화면이 닫힌 뒤에도 끝나는 일이 있음)
@@ -373,7 +373,6 @@ class _ReportScreenState extends State<ReportScreen> {
       _deadlineTimer?.cancel();
       if (live() && notice != null) {
         _rec = given;
-        _recFromList = true;
       }
       return notice;
     }
@@ -905,7 +904,8 @@ class _ReportScreenState extends State<ReportScreen> {
                 onPlayed: () => _actionPlayed = true,
               ),
               _Schedule(notice: notice, today: today, info: info),
-              if (rec != null && _recFromList && widget.shared == null) _Reasons(recommendation: rec),
+              // 목록에서 왔든 1건 판정에서 왔든 이유 코드가 있으면 같은 문장(옛 서버 판정 응답은 코드가 없어 구역 없음)
+              if (rec != null && widget.shared == null && _hasPersonalReason(rec)) _Reasons(recommendation: rec),
               if (notice.relatedNotices.isNotEmpty) _Related(notices: notice.relatedNotices, onOpen: _openRelated),
             ],
           ),
@@ -1863,18 +1863,17 @@ class _Reasons extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (words, soon) = reasonParts(recommendation);
-    if (words.isEmpty && !soon) return const SizedBox.shrink();
+    // 개인 이유가 있을 때만 그린다. 마감 임박만으로는 구역을 열지 않고, 개인 이유 문장 뒤에 붙인다(D.3)
+    if (words.isEmpty) return const SizedBox.shrink();
     final style = TextStyle(fontSize: 16, height: 1.75, color: context.gw.body);
     final spans = <InlineSpan>[];
     for (var i = 0; i < words.length; i++) {
       if (i > 0) spans.add(const TextSpan(text: ', '));
       spans.add(markSpan(words[i], style));
     }
-    if (words.isNotEmpty) {
-      // 받침 있는 '전공'은 '과', 나머지는 '와'
-      spans.add(TextSpan(text: words.last == '전공' ? '과 관련 있' : '와 관련 있'));
-      spans.add(TextSpan(text: soon ? '고 ' : '습니다.'));
-    }
+    // 받침 있는 '전공'은 '과', 나머지는 '와'
+    spans.add(TextSpan(text: words.last == '전공' ? '과 관련 있' : '와 관련 있'));
+    spans.add(TextSpan(text: soon ? '고 ' : '습니다.'));
     if (soon) spans.addAll([markSpan('2주 안에', style), const TextSpan(text: ' 마감됩니다.')]);
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 36, 24, 0),

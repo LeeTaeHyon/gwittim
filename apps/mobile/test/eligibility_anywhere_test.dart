@@ -9,6 +9,7 @@ import 'package:gwittim/data/application_case.dart';
 import 'package:gwittim/data/cached_repository.dart';
 import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
+import 'package:gwittim/ui/components.dart' show Marker;
 import 'package:gwittim/ui/report_screen.dart';
 import 'package:gwittim/ui/skeleton.dart';
 import 'package:gwittim/ui/theme.dart';
@@ -63,12 +64,13 @@ Recommendation eligV(
   int? version, {
   String status = 'needs_check',
   List<ConditionResult> results = _missing,
+  List<String> reasons = const [],
 }) => Recommendation(
   noticeId: 'n',
   noticeVersion: version,
   score: null,
   eligibilityStatus: status,
-  reasonCodes: const [],
+  reasonCodes: reasons,
   conditionResults: results,
 );
 
@@ -116,6 +118,25 @@ Future<void> pumpReport(
 }
 
 Finder get _skeleton => find.byType(GwSkeleton);
+
+/// '추천 이유' 구역 본문 문장(형광펜 낱말은 Marker 글자로 풀어 씀)
+List<String> _reasonSentences(WidgetTester tester) {
+  String plain(InlineSpan span) {
+    final out = StringBuffer();
+    span.visitChildren((s) {
+      if (s is TextSpan) out.write(s.text ?? '');
+      if (s is WidgetSpan && s.child is Marker) out.write((s.child as Marker).text);
+      return true;
+    });
+    return out.toString();
+  }
+
+  return [
+    for (final t in tester.widgetList<Text>(find.byType(Text)))
+      if (t.textSpan case final span?)
+        if (plain(span) case final s when s.contains('관련 있') || s.contains('마감됩니다')) s,
+  ];
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -337,6 +358,67 @@ void main() {
       await tester.pumpAndSettle();
       expect(lines(), a);
       expect(verdict(tester).take(2), verdictA);
+    });
+
+    testWidgets('목록 판정과 받은 판정(reason_codes 있음)으로 연 화면의 결론 카드 세 줄과 추천 이유가 같다', (tester) async {
+      const reasons = ['interest_match', 'major_match', 'deadline_timing', 'eligibility_needs_check'];
+      await pumpReport(
+        tester,
+        EligRepo(noticeAt: (_) => noticeV(1), eligAt: (_) async => null),
+        recommendation: eligV(1, reasons: reasons),
+      );
+      await tester.pumpAndSettle();
+      final verdictA = verdict(tester);
+      final whyA = _reasonSentences(tester);
+      expect(verdictA, containsAllInOrder(['조건', '마감', '추천', '관심·전공 관련']));
+      expect(find.text('추천 이유'), findsOneWidget);
+      expect(whyA, ['관심 분야, 전공과 관련 있고 2주 안에 마감됩니다.']);
+
+      final fetched = EligRepo(
+        noticeAt: (_) => noticeV(1),
+        eligAt: (_) async => eligV(1, reasons: reasons),
+      );
+      await pumpReport(tester, fetched);
+      await tester.pumpAndSettle();
+      expect(fetched.eligCalls, 1);
+      expect(verdict(tester), verdictA);
+      expect(find.text('추천 이유'), findsOneWidget);
+      expect(_reasonSentences(tester), whyA);
+    });
+
+    testWidgets('받은 판정에 reason_codes가 없거나 판정 이유뿐이면 추천 줄·추천 이유 구역이 없다', (tester) async {
+      for (final reasons in [const <String>[], const ['eligibility_needs_check']]) {
+        await pumpReport(
+          tester,
+          EligRepo(noticeAt: (_) => noticeV(1), eligAt: (_) async => eligV(1, reasons: reasons)),
+        );
+        await tester.pumpAndSettle();
+        expect(verdict(tester), isNot(contains('추천')), reason: '$reasons');
+        expect(verdict(tester).take(2), ['조건', startsWith('확인 필요 1개')]);
+        expect(find.text('추천 이유'), findsNothing, reason: '$reasons');
+      }
+    });
+
+    testWidgets('마감 임박(deadline_timing)과 판정 이유뿐이면 목록·저장함 경로 모두 추천 이유 구역이 없다', (tester) async {
+      const reasons = ['deadline_timing', 'eligibility_needs_check'];
+      await pumpReport(
+        tester,
+        EligRepo(noticeAt: (_) => noticeV(1), eligAt: (_) async => null),
+        recommendation: eligV(1, reasons: reasons),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('추천 이유'), findsNothing, reason: '목록 경로');
+      expect(_reasonSentences(tester), isEmpty);
+
+      final fetched = EligRepo(
+        noticeAt: (_) => noticeV(1),
+        eligAt: (_) async => eligV(1, reasons: reasons),
+      );
+      await pumpReport(tester, fetched);
+      await tester.pumpAndSettle();
+      expect(fetched.eligCalls, 1);
+      expect(find.text('추천 이유'), findsNothing, reason: '저장함 경로');
+      expect(_reasonSentences(tester), isEmpty);
     });
 
     testWidgets('버전이 같은 목록 판정이 있으면 판정을 부르지 않는다', (tester) async {
