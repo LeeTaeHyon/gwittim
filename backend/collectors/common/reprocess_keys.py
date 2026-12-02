@@ -21,10 +21,13 @@
   알림톡·넘긴 글(mjc_kakao·user_share)은 다루지 않는다. 끝난 공고(closed·removed)와 게시되지 않은 공고는 대상이 아니다.
 - 지금 공개본도 본다: 공개본이 없거나(운영자가 내림·중복으로 내려감), 끝났거나(closed·removed·오늘 기준 마감 지남), 로컬과
   원문 버전·마감·모집 상태가 어긋나면(공개본이 더 최신일 수 있음) 미리보기에서 빼고 쓰지 않는다. 꼬리표만 고치는 도구라
-  공고를 새로 게시·재개하거나 닫지 않는다(닫기는 정기 배치, D-074): 다시 분석한 결과가 closed·removed면 그 키도 뺀다.
-- 원문을 다시 받지 않으므로 포스터·원문 확인 시각은 지금 공개본 값을 그대로 둔다(로컬도 맞춤). 미리보기는 로컬 전후(changes)와
+  공고를 새로 게시·재개하거나 닫거나 내리지 않는다(닫기·중복 정리는 정기 배치, D-074·D-048): 다시 분석한 결과가 closed·removed이거나
+  공개본을 내리게 되면(같은 공고의 뒤쪽, 검증 실패) 그 키도 뺀다.
+- 원문을 다시 받지 않으므로 포스터·원문 확인 시각·변경 이력(changed_fields)은 지금 공개본 값을 그대로 둔다(로컬도 맞추되,
+  로컬 확인 시각이 더 최신이면 로컬은 되돌리지 않음). 로컬·원문 포스터가 달라도 이전 분석을 재사용하지 않고 다시 분석한다. 미리보기는 로컬 전후(changes)와
   공개본 전후(public_changes)를 함께 남기고, 공개본에서 바뀌는 칸이 로컬 전후에 없으면(원문 근거 문구까지 비교) 그 키를 뺀다.
-  적용 때 다시 계산한 공개본 전후가 승인된 미리보기와 다르면 보류한다. 쓰기 트랜잭션은 공개본의 원문 확인 시각도 방금 읽은
+  적용은 미리보기 항목이 키 목록과 맞고 게시 대상 이름이 같을 때만(에뮬레이터는 운영과 다른 이름). 키마다 쓰기 직전에
+  날짜(자정)·배치 시간을 다시 본다. 적용 때 다시 계산한 공개본 전후가 승인된 미리보기와 다르면 보류한다. 쓰기 트랜잭션은 공개본의 원문 확인 시각도 방금 읽은
   값 그대로일 때만 쓴다(그 사이 배치가 갱신했으면 보류). 게시가 끝난 키를 로컬만 마무리할 때도 더 최신 확인 시각은 되돌리지 않는다.
 - 분석기: 배치와 같은 Gemma 보강(OllamaAnalyzer). --no-llm이면 규칙 분석만. 적용은 미리보기와 같은 분석기 버전이어야 한다.
 - 게시 대상: GWITTIM_FIREBASE_PROJECT_ID가 있으면 Firestore, 없으면 메모리(로컬 사본 확인용, 게시 중인 로컬 기록을 공개본으로
@@ -74,13 +77,15 @@ SHOWN_FIELDS = (
 )
 # 원문을 다시 확인한 시각 등 실행마다 바뀌는 칸: 같은 공고인지 비교할 때 뺀다
 VOLATILE = ("last_collected_at", "last_verified_at", "changed_fields")
-# 재처리는 원문을 다시 받지 않으므로 지금 공개본 값을 그대로 두는 칸 (공개본에만 채운 포스터·출처 스위치로 뺀 포스터, D-069)
-KEEP_PUBLIC = ("poster_url", "last_collected_at", "last_verified_at")
-CHECK_TIMES = ("last_collected_at", "last_verified_at")  # 원문 확인 시각: 쓰기 트랜잭션에서 방금 읽은 값 그대로인지 본다
+# 재처리는 원문을 다시 받지 않으므로 지금 공개본 값을 그대로 두는 칸 (공개본에만 채운 포스터·출처 스위치로 뺀 포스터(D-069),
+# 원문 확인 시각, 마지막 버전의 변경 이력 changed_fields: 꼬리표 정정은 앱의 '달라진 것'에 새 변경으로 올리지 않는다)
+KEEP_PUBLIC = ("poster_url", "last_collected_at", "last_verified_at", "changed_fields")
+# 지문에서 빠지는 칸이라 쓰기 트랜잭션에서 방금 읽은 값 그대로인지 따로 본다
+CHECK_TIMES = ("last_collected_at", "last_verified_at", "changed_fields")
 SCHOOL_BATCH_PREFIX = "mjc_www_"  # run_batch(build_notice → publish) 경로
 EXTERNAL_PATH_SOURCES = {"sewu_www_notice", *EXTERNAL_PRIORITY}  # run_external(_external_notice) 경로
 LOCK_NAME = "data.lock"  # scripts/run_batch.ps1과 같은 잠금 파일 (OS 잠금이라 프로세스가 끝나면 풀림)
-PREVIEW_FORMAT = 5  # 5: 공개본 비교에 원문 근거 문구 포함, 적용 때 공개본 전후가 미리보기와 같아야 함. 4: 포스터·확인 시각은 공개본 값 유지, 공개본 기준 전후(public_changes), 다시 분석해 닫히는 공고 제외. 3:공개본이 없거나 끝났거나 로컬과 어긋난 공고는 미리보기에서 제외(public_hold). 2: 공개본 지문(public_fingerprint)
+PREVIEW_FORMAT = 6  # 6: 공고를 내리는 키 제외, changed_fields 공개본 값 유지, 원문과 포스터가 달라도 다시 분석. 5: 공개본 비교에 원문 근거 문구 포함, 적용 때 공개본 전후가 미리보기와 같아야 함. 4: 포스터·확인 시각은 공개본 값 유지, 공개본 기준 전후(public_changes), 다시 분석해 닫히는 공고 제외. 3:공개본이 없거나 끝났거나 로컬과 어긋난 공고는 미리보기에서 제외(public_hold). 2: 공개본 지문(public_fingerprint)
 BATCH_HOURS = (9, 18)  # scripts/run_batch.ps1 (D-006)
 BATCH_BEFORE = timedelta(minutes=15)
 BATCH_AFTER = timedelta(minutes=90)  # 배치 전체 상한 60분 + 여유
@@ -136,7 +141,7 @@ def _when(value: str):
 def _with_newer_times(after: dict, current: dict) -> dict:
     """after의 원문 확인 시각이 current(지금 로컬)보다 오래됐으면 current 값을 둔다."""
     out = dict(after)
-    for k in CHECK_TIMES:
+    for k in ("last_collected_at", "last_verified_at"):
         new, cur = _when(after.get(k)), _when(current.get(k))
         if cur is not None and (new is None or cur > new):
             out[k] = current[k]
@@ -342,6 +347,12 @@ def _run(key: str, *, store, rec: RecordingSink, scratch: dict, today, analyzer)
     start = len(rec.ops)
     nid = scratch[key]["notice_id"]
     public0 = copy.deepcopy(rec.get_public(nid))
+    # build_notice는 이전 공고와 원문의 포스터가 다르면 이전 분석을 그대로 쓴다(포스터만 바뀐 재수집용). 재처리는 다시 분석해야
+    # 하므로 비교용 이전 공고의 포스터를 원문 값에 맞춘다. 결과 포스터는 아래에서 공개본 값으로 둔다
+    poster = store.get(key).raw["source_fields"].get("poster_url")
+    if scratch[key].get("poster_url") != poster:
+        prev = {k: v for k, v in scratch[key].items() if k != "poster_url"}
+        scratch[key] = {**prev, "poster_url": poster} if poster else prev
     report = BatchReport()
     if path_for(key) == "school_board":
         notice, issues = build_notice(store.get(key), today=today, previous=scratch[key], analyzer=analyzer)
@@ -392,15 +403,18 @@ def plan_hold(p: Plan, before: dict) -> str | None:
     """다시 처리한 결과를 쓰면 안 되는 이유. 미리보기·적용·재개가 같은 기준을 쓴다.
 
     - 다시 분석했더니 공고가 끝남(closed·removed, 예: 마감 미상이던 공고에서 지난 마감을 찾음): 닫기는 정기 배치(D-074)가 한다
+    - 공개본을 내리게 됨(같은 공고의 뒤쪽이라 내림 D-048, 검증 실패로 검토 대기): 꼬리표만 고치는 도구라 공고를 내리지 않는다.
+      중복 판정은 남는 쪽의 지금 공개본 상태까지 보는 정기 배치가 한다
     - 공개본에서 바뀌는 칸이 로컬 전후에 없는 칸: 공개본에만 있던 차이(원문 근거 문구 포함)를 로컬 값으로 덮게 되므로 쓰지 않는다.
-      둘 다 근거까지 엄격히 비교한다(공고를 내리는 중복 처리는 쓰기 목록에 delete_public으로 보이므로 제외)
+      둘 다 근거까지 엄격히 비교한다
     """
     if p.after.get("lifecycle_status") in ("closed", "removed"):
         return "closes_on_reanalysis"
-    if p.outcome != "duplicate_down" and p.public_after is not None:
-        local = diff_fields(before, p.after, strict=True)
-        if [k for k in p.public_changes if k not in local]:
-            return "public_differs_outside_preview"
+    if any(op["op"] == "delete_public" for op in p.ops) or p.public_after is None:
+        return "would_unpublish"
+    local = diff_fields(before, p.after, strict=True)
+    if [k for k in p.public_changes if k not in local]:
+        return "public_differs_outside_preview"
     return None
 
 
@@ -566,7 +580,10 @@ def apply_preview(
     analyzer = analyzer or RuleBasedAnalyzer()
     if doc["analyzer_version"] != analyzer.version:
         raise ReprocessError(f"분석기 버전이 미리보기({doc['analyzer_version']})와 다릅니다({analyzer.version})")
-    check_limit(len(doc["keys"]), allow_over_limit)
+    entry_keys = [e.get("key") for e in doc["entries"]]
+    if len(entry_keys) != len(set(entry_keys)) or not set(entry_keys) <= set(doc["keys"]):
+        raise ReprocessError("미리보기의 항목이 키 목록과 맞지 않습니다(중복이거나 목록 밖 키). 미리보기를 다시 만드세요")
+    check_limit(max(len(doc["keys"]), len(entry_keys)), allow_over_limit)
     journal = journal or Journal()
     pid = preview_id(doc)
     planned = [e for e in doc["entries"] if e["status"] == "planned"]
@@ -576,7 +593,8 @@ def apply_preview(
         try:
             checkpoint()
             results.append(_apply_one(e, pid=pid, store=store, sink=sink, notices=notices, today=today,
-                                      analyzer=analyzer, journal=journal, save_notices=save_notices))
+                                      analyzer=analyzer, journal=journal, save_notices=save_notices,
+                                      checkpoint=checkpoint))
         except (ReprocessError, OSError) as ex:  # 멈춤 조건, 그리고 파일·연결 오류(디스크 가득 참 등)는 키 하나의 실패가 아님
             stopped = str(ex) if isinstance(ex, ReprocessError) else f"{type(ex).__name__}: {ex}"[:300]
             done = {r["key"] for r in results}
@@ -690,7 +708,8 @@ def _resume(e: dict, j: dict, current: dict, record, *, pid: str, sink, notices,
     return None  # 쓰기 전에 멈춤: 처음 적용처럼 지금 시점에서 다시 확인한다
 
 
-def _apply_one(e: dict, *, pid: str, store, sink, notices, today, analyzer, journal: Journal, save_notices) -> dict:
+def _apply_one(e: dict, *, pid: str, store, sink, notices, today, analyzer, journal: Journal, save_notices,
+               checkpoint: Callable[[], None] = lambda: None) -> dict:
     key = e["key"]
     current = notices.get(key)
     record = store.get(key)
@@ -708,7 +727,7 @@ def _apply_one(e: dict, *, pid: str, store, sink, notices, today, analyzer, jour
             return r
 
     held = _check_and_write(e, current, record, pid=pid, store=store, sink=sink, notices=notices, today=today,
-                            analyzer=analyzer, journal=journal, save_notices=save_notices)
+                            analyzer=analyzer, journal=journal, save_notices=save_notices, checkpoint=checkpoint)
     if resuming and held["status"] == "held":
         journal.mark(key, state="aborted")  # 다시 쓰지 않음. 새 미리보기로 다시 확인한다
         held["interrupted"] = True
@@ -718,7 +737,7 @@ def _apply_one(e: dict, *, pid: str, store, sink, notices, today, analyzer, jour
 
 
 def _check_and_write(e: dict, current: dict, record, *, pid: str, store, sink, notices, today, analyzer,
-                     journal: Journal, save_notices) -> dict:
+                     journal: Journal, save_notices, checkpoint: Callable[[], None] = lambda: None) -> dict:
     """처음 적용(또는 쓰기 전에 멈춘 키의 재시도): 지금 공고·원문·공개본이 미리보기 때와 같고, 공개본이 진행 중이며,
     지금 날짜로 다시 분석한 결과·쓰기가 미리보기와 같을 때만 쓴다."""
     key = e["key"]
@@ -760,6 +779,9 @@ def _check_and_write(e: dict, current: dict, record, *, pid: str, store, sink, n
     if _canon(p.public_changes) != _canon(e.get("public_changes")):  # 팀장이 본 공개본 전후와 다르면 쓰지 않는다
         return {"key": key, "status": "held", "reason": "public_changes_differ_from_preview",
                 "public_changes_now": p.public_changes, "public_changes_preview": e.get("public_changes")}
+    # 재분석하는 데 시간이 걸린다: 쓰기 직전에 날짜(자정이 지나면 오늘 기준 판정이 달라짐)·배치 시간·notices.json을 다시 본다
+    checkpoint()
+    after = _with_newer_times(after, current)  # 로컬 확인 시각이 공개본보다 최신이면 로컬은 되돌리지 않는다(공개본 쓰기와 무관)
     # 재분석하는 동안 공개본이 바뀌었을 수 있다: 미리보기 때 공개본 그대로이고 원문 확인 시각도 방금 읽은 그대로인지
     # 쓰기와 같은 트랜잭션에서 다시 본다(그 사이 배치가 확인 시각만 갱신했으면 옛 시각으로 덮지 않음)
     if not _write(key, after, ops, expected=e["public_fingerprint"], times=_check_times(p.public_before), pid=pid,
@@ -846,12 +868,19 @@ def _write_json(path: Path, doc) -> None:
     tmp.replace(path)
 
 
+def sink_name(project: str | None, emulator_host: str | None) -> str:
+    """미리보기·적용이 같은 게시 대상인지 비교하는 이름. 에뮬레이터는 같은 프로젝트 ID여도 운영과 다른 이름이다."""
+    if not project:
+        return "memory"
+    return f"firestore:{project}" + (f"@emulator:{emulator_host}" if emulator_host else "")
+
+
 def _sink(notices: dict[str, dict]):
     project = os.environ.get("GWITTIM_FIREBASE_PROJECT_ID")
     if project:
         from backend.firebase_store import FirestoreSink, init_app
 
-        return FirestoreSink(init_app(project)), f"firestore:{project}"
+        return FirestoreSink(init_app(project)), sink_name(project, os.environ.get("FIRESTORE_EMULATOR_HOST"))
     from backend.publish import InMemorySink
 
     # 로컬 사본 확인용: 배치가 게시한 공고는 공개본 = 로컬 기록이므로, 게시 중인 로컬 기록을 공개본으로 둔다(아무 데도 쓰지 않음)
@@ -951,7 +980,10 @@ def main(argv: list[str] | None = None) -> int:
             expected = {"sha": loaded_sha}  # notices.json의 마지막으로 알고 있는 내용(이 도구가 쓰면 갱신)
 
             def checkpoint() -> None:
-                batch_guard(data_dir, _now())  # 키마다 배치 시간을 다시 본다(시작 뒤 배치 시각이 다가옴)
+                at = _now()
+                batch_guard(data_dir, at)  # 키마다(적용은 쓰기 직전에도) 배치 시간을 다시 본다(시작 뒤 배치 시각이 다가옴)
+                if args.today is None and at.astimezone(KST).date() != now.astimezone(KST).date():
+                    raise ReprocessError("실행 중 날짜가 바뀌었습니다(자정). 마감 판정이 달라지므로 멈춥니다. 다시 실행하세요")
                 if _sha(notices_path) != expected["sha"]:
                     raise ReprocessError("notices.json이 실행 중 바뀌었습니다(배치·다른 실행과 겹침). 멈춥니다")
 

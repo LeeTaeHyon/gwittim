@@ -599,13 +599,26 @@ def test_checkpoint_stops_before_next_key(world):
 
     def checkpoint():
         calls.append(1)
-        if len(calls) == 2:
+        if len(calls) == 3:  # 키마다 시작 전·쓰기 직전 두 번: 셋째는 둘째 키 시작 전
             raise rk.ReprocessError("정기 배치 시간")
 
     result = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
                               checkpoint=checkpoint)
     assert result["stopped"] == "정기 배치 시간"
     assert [r["status"] for r in result["results"]] == ["applied", "not_run"]
+    # 재분석 뒤 쓰기 직전에 멈추면(자정·배치 시간) 그 키도 쓰지 않는다
+    sink.writes.clear()
+    doc2 = rk.preview(TARGETS[1:], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    calls.clear()
+
+    def before_write():
+        calls.append(1)
+        if len(calls) == 2:
+            raise rk.ReprocessError("날짜가 바뀜")
+
+    r2 = rk.apply_preview(doc2, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
+                          checkpoint=before_write)
+    assert r2["stopped"] == "날짜가 바뀜" and [r["status"] for r in r2["results"]] == ["not_run"] and sink.writes == []
     assert notices["mjc_www_job:BD2"]["notice_id"] not in {n for _, n in sink.writes}
     with pytest.raises(rk.ReprocessError):
         rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
@@ -924,8 +937,8 @@ def test_preview_from_previous_format_is_refused(world):
     """형식 4(9e700c0·608b71c 이전 계산) 미리보기는 공개본 근거 변경을 보이지 않았을 수 있어 받지 않는다."""
     store, sink, notices = world
     doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
-    assert doc["format"] == 5
-    doc["format"] = 4
+    assert doc["format"] == rk.PREVIEW_FORMAT
+    doc["format"] = rk.PREVIEW_FORMAT - 1
     with pytest.raises(rk.ReprocessError):
         rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
     assert sink.writes == []
@@ -977,3 +990,132 @@ def test_resume_local_keeps_newer_check_time(world, key):
     assert on_disk[key]["last_verified_at"] == newer and on_disk[key]["last_collected_at"] == newer
     assert sink.public[nid]["last_verified_at"] == newer
     assert "electronics_hw" not in on_disk[key]["interest_tags"]
+
+
+def test_sink_name_separates_emulator_from_production():
+    """에뮬레이터에서 만든 미리보기를 같은 프로젝트 ID의 운영에 적용하지 못하게 이름이 다르다."""
+    assert rk.sink_name("gwittim-dev", None) == "firestore:gwittim-dev"
+    assert rk.sink_name("gwittim-dev", "127.0.0.1:8080") == "firestore:gwittim-dev@emulator:127.0.0.1:8080"
+    assert rk.sink_name(None, None) == "memory"
+
+
+@pytest.mark.parametrize("tamper", ["keys_shrunk", "duplicate_entry"])
+def test_entries_outside_key_list_are_refused(world, tamper):
+    """키 목록과 항목이 맞지 않는 미리보기(목록을 줄였거나 항목이 겹침)는 첫 쓰기 전에 거부한다. 상한도 항목 수로 본다."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    if tamper == "keys_shrunk":
+        doc["keys"] = doc["keys"][:1]
+    else:
+        doc["entries"].append(copy.deepcopy(doc["entries"][0]))
+    with pytest.raises(rk.ReprocessError):
+        rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert sink.writes == []
+
+
+def test_duplicate_takedown_is_not_done_by_reprocess():
+    """뒤쪽 출처 공고를 내리게 되는 키(D-048)는 미리보기에서 빼고 공개본을 지우지 않는다(중복 정리는 정기 배치)."""
+    store, sink, notices = InMemoryStore(), CountingSink(), {}
+    title = "[합성 샘플] 제8회 합성 패키지디자인 공모전"
+    body = "응모대상: 대학생\n접수기간: 2026-11-20 ~ 2026-12-18\n전자우편으로 제출"
+    for src, nid in (("linkareer_contest", "l8"), ("wevity_contest", "w8")):  # 뒤쪽이 먼저 게시돼 둘 다 공개본 있음
+        run_external([ext(src, nid, title, body)], source_id=src, store=store, sink=sink, notices=notices, today=TODAY,
+                     analyzer=OldRules())
+    loser = notices["linkareer_contest:l8"]["notice_id"]
+    assert sink.get_public(loser) is not None and sink.get_public(notices["wevity_contest:w8"]["notice_id"]) is not None
+    public = copy.deepcopy(sink.public[loser])
+    sink.writes.clear()
+    doc = rk.preview(["linkareer_contest:l8"], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert doc["entries"][0]["status"] == "skipped" and doc["entries"][0]["reason"] == "would_unpublish"
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"] == [] and sink.writes == [] and sink.public[loser] == public
+
+
+@pytest.mark.parametrize("key", TARGETS)
+def test_public_changed_fields_are_kept(world, key):
+    """공개본의 변경 이력(changed_fields, 예: 마감 변경)을 꼬리표 정정으로 덮지 않는다. 미리보기 뒤에 바뀌었어도 그 값을 둔다."""
+    store, sink, notices = world
+    nid = notices[key]["notice_id"]
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    sink.public[nid] = dict(sink.public[nid], changed_fields=["application_deadline"])
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"][0]["status"] == "applied"
+    assert sink.public[nid]["changed_fields"] == ["application_deadline"]
+    assert "electronics_hw" not in sink.public[nid]["interest_tags"]
+
+
+class ChangedFieldsBeforeCommitSink(TxSink):
+    def __init__(self, base, notice_id):
+        super().__init__(base)
+        self.nid = notice_id
+
+    def commit_notice_ops(self, notice_id, check, ops, mark=None):
+        self.public[self.nid] = dict(self.public[self.nid], changed_fields=["application_deadline"])
+        return super().commit_notice_ops(notice_id, check, ops, mark=mark)
+
+
+def test_changed_fields_updated_right_before_write_is_held(world):
+    store, base, notices = world
+    key = TARGETS[0]
+    nid = notices[key]["notice_id"]
+    doc = rk.preview([key], store=store, sink=base, notices=notices, today=TODAY, analyzer=NewRules())
+    sink = ChangedFieldsBeforeCommitSink(base, nid)
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"][0]["reason"] == "public_changed_since_preview" and sink.writes == []
+    assert base.public[nid]["changed_fields"] == ["application_deadline"]
+
+
+@pytest.mark.parametrize("key", TARGETS)
+def test_first_apply_keeps_newer_local_check_time(world, key):
+    """처음 적용: 로컬 확인 시각이 공개본보다 최신이면 로컬은 되돌리지 않는다(공개본 시각은 공개본 값 그대로)."""
+    store, sink, notices = world
+    nid = notices[key]["notice_id"]
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    newer = "2026-12-01T22:00:00Z"
+    notices[key] = dict(notices[key], last_verified_at=newer)
+    public_time = sink.public[nid]["last_verified_at"]
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"][0]["status"] == "applied"
+    assert notices[key]["last_verified_at"] == newer and sink.public[nid]["last_verified_at"] == public_time
+
+
+@pytest.mark.parametrize("key", TARGETS)
+def test_local_poster_different_from_record_still_reanalyzes(world, key):
+    """로컬·공개본에는 포스터가 있고 원문 기록에는 없음: 이전 분석을 재사용하지 않고 새 규칙으로 꼬리표를 고치며 포스터는 유지한다."""
+    store, sink, notices = world
+    nid = notices[key]["notice_id"]
+    notices[key] = dict(notices[key], poster_url=POSTER)
+    sink.public[nid] = dict(sink.public[nid], poster_url=POSTER)
+    assert key in {c["key"] for c in rk.select_candidates(notices, store)}
+    analyzer = NewRules()
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=analyzer)
+    e = doc["entries"][0]
+    assert e["status"] == "planned" and e["tag_changes"] == ["interest_tags"] and analyzer.calls
+    rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert sink.public[nid]["poster_url"] == POSTER and notices[key]["poster_url"] == POSTER
+    assert "electronics_hw" not in sink.public[nid]["interest_tags"]
+    assert key not in {c["key"] for c in rk.select_candidates(notices, store)}  # 다시 골라지지 않는다
+
+
+def test_cli_apply_stops_when_date_changes(world, tmp_path, monkeypatch, capsys):
+    """적용 중 자정이 지나면 쓰기 전에 멈춘다(시작 때 정한 오늘로 마감을 판정하지 않음)."""
+    from dataclasses import asdict
+
+    monkeypatch.delenv("GWITTIM_FIREBASE_PROJECT_ID", raising=False)
+    store, _, notices = world
+    (tmp_path / "pipeline").mkdir()
+    (tmp_path / "pipeline" / "records.json").write_text(
+        json.dumps({k: asdict(v) for k, v in store.records.items()}, ensure_ascii=False), encoding="utf-8")
+    (tmp_path / "notices.json").write_text(json.dumps(notices, ensure_ascii=False), encoding="utf-8")
+    keys = tmp_path / "keys.txt"
+    keys.write_text("\n".join(TARGETS) + "\n", encoding="utf-8")
+    assert rk.main(["--data-dir", str(tmp_path), "--keys", str(keys), "--dry-run", "--no-llm", "--today", "2026-11-21",
+                    "--out", str(tmp_path / "p.json")]) == 0
+    capsys.readouterr()
+    times = iter([datetime(2026, 11, 21, 23, 59, tzinfo=rk.KST)] * 2)  # 시작·첫 키 시작 전까지 23:59, 쓰기 직전에 자정 지남
+    monkeypatch.setattr(rk, "_now", lambda: next(times, datetime(2026, 11, 22, 0, 1, tzinfo=rk.KST)))
+    before = (tmp_path / "notices.json").read_bytes()
+    code = rk.main(["--data-dir", str(tmp_path), "--apply", str(tmp_path / "p.json"), "--no-llm"])
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code != 0 and "날짜" in out["stopped"]
+    assert (tmp_path / "notices.json").read_bytes() == before
