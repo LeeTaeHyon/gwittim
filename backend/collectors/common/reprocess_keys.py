@@ -86,7 +86,7 @@ CHECK_TIMES = ("last_collected_at", "last_verified_at", "changed_fields")
 SCHOOL_BATCH_PREFIX = "mjc_www_"  # run_batch(build_notice → publish) 경로
 EXTERNAL_PATH_SOURCES = {"sewu_www_notice", *EXTERNAL_PRIORITY}  # run_external(_external_notice) 경로
 LOCK_NAME = "data.lock"  # scripts/run_batch.ps1과 같은 잠금 파일 (OS 잠금이라 프로세스가 끝나면 풀림)
-PREVIEW_FORMAT = 8  # 8: 공개본 꼬리표가 이미 새 규칙과 같으면 제외. 7: 꼬리표가 그대로인 키 제외, 키·공고 ID 일치 확인, 공개본 칸 있음·없음 구분. 6: 공고를 내리는 키 제외, changed_fields 공개본 값 유지, 원문과 포스터가 달라도 다시 분석. 5: 공개본 비교에 원문 근거 문구 포함, 적용 때 공개본 전후가 미리보기와 같아야 함. 4: 포스터·확인 시각은 공개본 값 유지, 공개본 기준 전후(public_changes), 다시 분석해 닫히는 공고 제외. 3:공개본이 없거나 끝났거나 로컬과 어긋난 공고는 미리보기에서 제외(public_hold). 2: 공개본 지문(public_fingerprint)
+PREVIEW_FORMAT = 9  # 9: 공개본 쓰기가 없는 키는 꼬리표가 이미 맞는 것으로 보고 제외. 8: 공개본 꼬리표가 이미 새 규칙과 같으면 제외. 7: 꼬리표가 그대로인 키 제외, 키·공고 ID 일치 확인, 공개본 칸 있음·없음 구분. 6: 공고를 내리는 키 제외, changed_fields 공개본 값 유지, 원문과 포스터가 달라도 다시 분석. 5: 공개본 비교에 원문 근거 문구 포함, 적용 때 공개본 전후가 미리보기와 같아야 함. 4: 포스터·확인 시각은 공개본 값 유지, 공개본 기준 전후(public_changes), 다시 분석해 닫히는 공고 제외. 3:공개본이 없거나 끝났거나 로컬과 어긋난 공고는 미리보기에서 제외(public_hold). 2: 공개본 지문(public_fingerprint)
 BATCH_HOURS = (9, 18)  # scripts/run_batch.ps1 (D-006)
 BATCH_BEFORE = timedelta(minutes=15)
 BATCH_AFTER = timedelta(minutes=90)  # 배치 전체 상한 60분 + 여유
@@ -423,8 +423,10 @@ def plan_hold(p: Plan, before: dict) -> str | None:
     shown = diff_fields(before, p.after)
     if (shown or p.ops) and not any(f in shown for f in TAG_FIELDS):
         return "no_tag_change"  # 꼬리표가 그대로인 공고는 다시 쓰지 않는다(요약·분석 버전만 바뀌는 쓰기 없음, D-075 선별 기준)
-    if p.ops and not any(f in p.public_changes for f in TAG_FIELDS):
-        return "public_tags_already_current"  # 공개본 꼬리표는 이미 새 규칙과 같다: 공개본을 다시 쓰지 않는다
+    if (shown or p.ops) and not any(f in p.public_changes for f in TAG_FIELDS):
+        # 공개본 꼬리표는 이미 새 규칙과 같다(예: 앞선 실행이 공개본에 쓰고 notices.json 저장만 실패): 공개본·완료 표시·로컬 모두
+        # 쓰지 않는다. 같은 미리보기로 멈춘 키는 진행 기록으로 로컬만 마무리한다
+        return "public_tags_already_current"
     local = diff_fields(before, p.after, strict=True)
     if [k for k in p.public_changes if k not in local]:
         return "public_differs_outside_preview"
@@ -801,6 +803,8 @@ def _check_and_write(e: dict, current: dict, record, *, pid: str, store, sink, n
     after = _with_newer_times(after, current)  # 로컬 확인 시각이 공개본보다 최신이면 로컬은 되돌리지 않는다(공개본 쓰기와 무관)
     # 재분석하는 동안 공개본이 바뀌었을 수 있다: 미리보기 때 공개본 그대로이고 원문 확인 시각도 방금 읽은 그대로인지
     # 쓰기와 같은 트랜잭션에서 다시 본다(그 사이 배치가 확인 시각만 갱신했으면 옛 시각으로 덮지 않음)
+    if not ops:  # 공개본에 쓸 것이 없는 키는 완료 표시도 남기지 않는다(미리보기에서 빠지므로 여기 오지 않음)
+        return {"key": key, "status": "held", "reason": "no_public_write"}
     if after.get("notice_id") != notice_id_for(key) or any(op["notice_id"] != after.get("notice_id") for op in ops):
         return {"key": key, "status": "held", "reason": "key_mismatch"}  # 목록의 키가 아닌 공고에 쓰지 않는다
     if not _write(key, after, ops, expected=e["public_fingerprint"], times=_check_times(p.public_before), pid=pid,

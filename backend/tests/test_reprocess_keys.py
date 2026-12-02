@@ -1239,3 +1239,28 @@ def test_field_added_as_null_right_before_write_is_held(world):
     r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
     assert r["results"][0]["reason"] == "public_changed_since_preview" and sink.writes == []
     assert "last_verified_at" in base.public[nid] and base.public[nid]["last_verified_at"] is None
+
+
+def test_new_preview_after_save_failure_skips_already_written_key(world):
+    """앞선 실행이 공개본에 쓰고 notices.json 저장만 실패한 뒤 새 미리보기를 만들면, 공개본 꼬리표가 이미 맞으므로 그 키를 빼고
+    공개본·완료 표시·로컬 모두 쓰지 않는다."""
+    store, base, notices = world
+    key = TARGETS[0]
+    nid = notices[key]["notice_id"]
+    sink = TxSink(base)
+    on_disk = copy.deepcopy(notices)
+
+    def blocked():
+        raise rk.ReprocessError("notices.json이 실행 중 바뀜")
+
+    first = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    rk.apply_preview(first, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(), save_notices=blocked)
+    assert "electronics_hw" not in base.public[nid]["interest_tags"] and len(sink.marks) == 1
+    public, marks, local = copy.deepcopy(base.public[nid]), dict(sink.marks), copy.deepcopy(on_disk[key])
+    sink.writes.clear()
+    doc = rk.preview([key], store=store, sink=sink, notices=on_disk, today=TODAY, analyzer=NewRules())
+    e = doc["entries"][0]
+    assert e["status"] == "skipped" and e["reason"] == "public_tags_already_current"
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=on_disk, today=TODAY, analyzer=NewRules())
+    assert r["results"] == [] and sink.writes == [] and sink.marks == marks
+    assert base.public[nid] == public and on_disk[key] == local
