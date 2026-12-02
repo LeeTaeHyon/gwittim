@@ -22,6 +22,7 @@ USERS = "users"
 SAVED = "saved"
 RAW_NOTICES = "raw_notices"
 PIPELINE_FAILURES = "pipeline_failures"
+REPROCESS_MARKS = "reprocess_marks"  # 선별 재처리 완료 표시 {미리보기ID}_{공고ID} (비공개, 서버만)
 
 
 class PublishOutcome(str, Enum):
