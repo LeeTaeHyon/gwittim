@@ -339,3 +339,37 @@ def test_qualification_boilerplate_not_tagged():
                    "\n제출 서류 / 이력서, 어학성적증명서\n자유로운 수평문화")
     assert f["interest_tags"] == ["finance_accounting"]
     assert "global_language" in job_fields("담당 업무 / 해외 출장 / 연간 약 6개월")["interest_tags"]
+
+
+# ---- Codex 재검토(3b1bc54) 재현 입력 (실제 공고 형식을 줄인 합성 본문) ----
+
+def test_headcount_table_lists_jobs():
+    """'모집인원' 아래 직무별 인원표('금융일반 : 340명')의 직무 이름을 쓴다."""
+    f = job_fields("■ 모집인원 / - 금융일반 : 340명\n- 디지털·IT : 50명")
+    assert "finance_accounting" in f["interest_tags"]
+
+
+def test_company_intro_header_with_homepage_url():
+    """'회사소개 (홈페이지: https://…)'도 회사 소개 머리: 주소의 쌍점에서 머리가 쪼개지지 않는다."""
+    f = job_fields("* / 회사소개 (홈페이지: https://www.example.invalid)\n네트워크 하드웨어부터 소프트웨어까지 공급하는 기업입니다"
+                   "\n담당 업무 / 회계 장부 관리")
+    assert f["interest_tags"] == ["finance_accounting"]
+
+
+def test_prefixed_qualification_header_is_job_header():
+    """'[필수지원자격]'도 직무 머리: 다음 줄('패션을 사랑하고 …')도 자격 근거로 쓴다."""
+    f = job_fields("[필수지원자격] / 만18세이상으로 고졸이상의 학력소유\n패션을 사랑하고 다이나믹한 환경에서 근무 가능한 분")
+    assert "mjc.fashion_living_design" in f["related_majors"]
+
+
+def test_overseas_travel_disqualification_variants():
+    for body in ("지원 자격 / 해외여행(출장)에 결격 사유가 없는 자",
+                 "지원 자격 / 해외 여행시 결격사유가 없으며, 입사초기 신입사원·직무교육에 성실히 참여하고 정상적인 근무가 가능한 자"):
+        assert "global_language" not in job_fields(body)["interest_tags"], body
+
+
+def test_benefit_word_inside_duty_kept_in_job_paragraph():
+    """직무 머리 아래에서 업무 낱말이 함께 있으면 혜택 낱말이 섞여도 직무로 남긴다."""
+    f = job_fields("담당 업무 / 회계 및 퇴직금 정산")
+    assert "finance_accounting" in f["interest_tags"] and "accountant" in f["related_roles"]
+    assert "educator" in job_fields("모집 직종 / 사내 어린이집 보육교사")["related_roles"]
