@@ -105,6 +105,8 @@ JOB_START = re.compile(r"^\W*(?:\d\d?\s*[.)]\s*)?(?:" + _JOB_HEAD_WORDS + r")")
 OTHER_HEAD = re.compile(
     r"^\W*(?:\d\d?\s*[.)]\s*)?[가-힣A-Za-z ]{0,8}(?:부문|분야|개요|내용|자격|대상|기간|일정|방법|안내|특전|시상|활동|참가|응모|과정)\W*$"
 )
+# 표 머리 줄에 흔한 중립 열 이름('모집 부문 / 인원 / 근무지'의 '인원'): 이런 열이 섞여도 머리 줄로 보고, 그 열 값은 머리 없는 값처럼 다룬다
+COLUMN_LABEL = re.compile(_HEAD.format(r"인원|구분|비고|학력|경력|직급|직위|연령|지역|순번|번호|계"))
 # 혜택 항목: 쉼표 항목째 뺀다(직무 단락 안에 섞여도). 직무 이름과 겹치지 않게 문맥으로만(사회복지사·사내 소프트웨어는 직무)
 BENEFIT_ITEM = re.compile(
     r"복리\s*후생|(?<!사회)(?<!사회 )복지(?!사|관|시설|학)|휴가|휴직|수당|퇴직금|상여|인센티브|학자금|경조|명절|식대|통근|건강\s*검진|단체\s*보험"
@@ -153,6 +155,8 @@ def _head_kind(piece: str) -> str | None:
         return "job"
     if OTHER_HEAD.search(piece):
         return "other"
+    if COLUMN_LABEL.search(piece):
+        return "label"
     return None
 
 
@@ -192,7 +196,7 @@ def job_phrases(lines: list[str]) -> list[str]:
         kinds = [_head_kind(p) for p in pieces]
         if all(kinds):
             if len(pieces) == 1:
-                state = {"job": "job", "other": None}.get(kinds[0], "block")
+                state = {"job": "job", "other": None, "label": None}.get(kinds[0], "block")
                 columns = None
             else:
                 columns = kinds
@@ -202,6 +206,8 @@ def job_phrases(lines: list[str]) -> list[str]:
         row_columns = columns
         inline: str | None = None
         for i, (piece, kind) in enumerate(zip(pieces, kinds)):
+            if kind == "label":
+                continue  # 중립 열 이름('비고')은 단락 상태를 바꾸지 않는다
             if kind:
                 inline = kind
                 state = {"block": "block", "job": "job"}.get(kind)

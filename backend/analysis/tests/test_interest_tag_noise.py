@@ -373,3 +373,12 @@ def test_benefit_word_inside_duty_kept_in_job_paragraph():
     f = job_fields("담당 업무 / 회계 및 퇴직금 정산")
     assert "finance_accounting" in f["interest_tags"] and "accountant" in f["related_roles"]
     assert "educator" in job_fields("모집 직종 / 사내 어린이집 보육교사")["related_roles"]
+
+
+def test_table_header_with_neutral_column_label():
+    """표 머리 줄에 직무·안내 머리가 아닌 열 이름('인원')이 섞여도 머리 줄로 보고 열 위치를 지킨다: 근무지 열 '반도체 공장'은 직무가 아니다."""
+    f = job_fields("모집 부문 / 인원 / 근무지\n회계 / 1명 / 반도체 공장")
+    assert "finance_accounting" in f["interest_tags"]
+    assert "electronics_hw" not in f["interest_tags"] and "hw_engineer" not in f["related_roles"]
+    assert "mjc.electronic_engineering" not in f["related_majors"]
+    assert "service" in job_fields("모집 직종 / 승무원")["related_roles"]  # 값 칸은 열 이름으로 오인하지 않는다
