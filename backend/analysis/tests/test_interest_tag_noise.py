@@ -96,3 +96,85 @@ def test_sports_agency_names_not_tagged():
     f = fields_for("생활체육 지도자 모집")
     assert "sports" in f["interest_tags"] and "mjc.sports" in f["related_majors"]
     assert "sports" in fields_for("주최: 문화체육관광부\n대학생 스포츠 기자단")["interest_tags"]
+
+# ---- 채용·인턴 꼬리표는 제목 + 직무 구절 (rule-0.19, D-078). 본문은 [합성 샘플] 짧은 글 ----
+
+JOBT = "[합성 샘플] 채용 안내"
+
+
+def job_fields(body: str, title=JOBT) -> dict:
+    return fields_for(body, JOB, title)
+
+
+def test_board_header_with_u119e_not_startup():
+    body = "명지전문대학 / 진로취ᆞ창업팀 https://example.invalid\n모집 직종 / 사무 보조"
+    for source in (JOB, MJC):
+        f = fields_for(body, source, JOBT if source is JOB else TITLE)
+        assert "startup" not in f["interest_tags"] and "entrepreneur" not in f["related_roles"]
+    f = fields_for("진로취ㆍ창업팀 안내", MJC)
+    assert "startup" not in f["interest_tags"]
+    assert "startup" in fields_for("창업 아이디어 공모", MJC)["interest_tags"]
+
+
+def test_board_boilerplate_lines_dropped_all_categories():
+    body = "※ 메일 제목 양식 ※\n[지원 업체명] 학번 학과 이름 자기소개서/이력서\n[필독 공지사항] 문화 예술 창업\nJOB-Cafe 추천채용"
+    for source, title in ((JOB, JOBT), (MJC, TITLE)):
+        f = fields_for(body, source, title)
+        assert not f["interest_tags"] and not f["related_roles"]
+
+
+def test_company_intro_paragraph_not_tagged():
+    body = "*회사소개 / 합성전자의 공식 파트너사로서 문화 예술 반도체 분야 기업입니다\n해외 창업 지원 사업도 합니다.\n담당 업무 / 회계 장부 정리"
+    f = job_fields(body)
+    assert f["interest_tags"] == ["finance_accounting"] and f["related_roles"] == ["accountant"]
+
+
+def test_benefit_phrases_not_tagged_even_without_marker():
+    body = "담당 업무 / 영상 편집\n연차제도, 출산휴가, 자유로운 휴가문화, 문화생활비 지원, 인센티브, 해외연수 지원"
+    f = job_fields(body)
+    assert "media_content" in f["interest_tags"]
+    assert "culture_arts" not in f["interest_tags"] and "global_language" not in f["interest_tags"]
+    assert "culture_arts" in fields_for("자유로운 휴가문화", MJC)["interest_tags"]  # 채용이 아니면 그대로
+
+
+def test_duty_lines_and_support_conditions_tagged():
+    f = job_fields("담당 업무\n- 반도체 설비 점검\n지원 자격: 기계 관련 전공자")
+    assert {"electronics_hw", "mechanical_manufacturing"} <= set(f["interest_tags"])
+    assert "hw_engineer" in f["related_roles"]
+    f = job_fields("전기, 전자, 기계 등 공학계열 전공자 / 접수 방법 이메일", title="[합성 샘플] 인턴 모집")
+    assert "electronics_hw" in f["interest_tags"]
+
+
+def test_mixed_table_line_keeps_job_cell():
+    body = "무 모집인원 근무시간 / 마케팅 담당 00명\n08:30-17:30 / 급여 3,000만원\n접수마감일 / 합성 문화 재단"
+    f = job_fields(body)
+    assert "business_marketing" in f["interest_tags"] and "marketer" in f["related_roles"]
+    assert "culture_arts" not in f["interest_tags"]
+    f = job_fields("근무시간 / 기술영업 엔지니어 00명\n급여 / 면접 후 협의")
+    assert "business_marketing" in f["interest_tags"]  # 영업은 관심 분야 규칙 그대로
+    assert "marketer" not in f["related_roles"]
+
+
+def test_no_job_phrase_means_title_only():
+    body = "회사소개 / 합성 문화 예술 반도체 기업\n복리후생 / 문화 휴가 수당\n접수 방법 / 이메일 창업팀"
+    f = job_fields(body, title="[합성 샘플] 반도체 장비 채용")
+    assert f["interest_tags"] == ["electronics_hw"]
+    f = job_fields(body)
+    assert f["interest_tags"] == [] and f["related_roles"] == []
+
+
+def test_marketer_needs_marketing_work():
+    assert "marketer" not in job_fields("모집 직종 / 영업 신입")["related_roles"]
+    assert "marketer" not in job_fields("모집 직종 / 세일즈 파트너")["related_roles"]
+    assert "marketer" in job_fields("담당 업무 / 브랜드 마케팅 보조")["related_roles"]
+    assert "marketer" in job_fields("담당 업무 / 온라인 광고 기획")["related_roles"]
+    assert "marketer" in fields_for("영업 서포터즈 모집", MJC)["related_roles"]  # 채용 아닌 분류는 그대로
+
+
+def test_device_service_phrase_counts_but_bare_service_engineer_does_not():
+    assert "electronics_hw" in job_fields("모집 직종 / 사무기기 및 IT기기 설치·유지보수")["interest_tags"]
+    assert "hw_engineer" in job_fields("업무 / 필드 엔지니어")["related_roles"]
+    assert "electronics_hw" in job_fields("업무 / 장비 엔지니어")["interest_tags"]
+    assert "electronics_hw" not in job_fields("업무 / 서비스 엔지니어")["interest_tags"]
+    assert "electronics_hw" not in job_fields("업무 / 건물 시설 유지보수")["interest_tags"]
+    assert "electronics_hw" not in job_fields("회사소개 / 삼성전자 파트너사\n담당 업무 / 고객 응대")["interest_tags"]

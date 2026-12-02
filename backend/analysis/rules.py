@@ -18,7 +18,7 @@ from backend.sources import SourceConfig
 from . import target
 from .dates import date_info, parse_line
 
-ANALYSIS_VERSION = "rule-0.18"  # 0.18: 관심 분야·직무·학과 꼬리표에서 글자만 겹치는 말을 뺌(전자우편·전자책·운전자·삼성전자·포장 품목 '전기·전자제품'의 전자, 자기계발·무기계약의 기계, 창간호의 간호, 문화체육관광부·국민체육진흥공단의 체육). '전자'는 분야를 가리키는 꼴(전자공학·전기전자·나열 속 '전자,')만 본다. 0.17: '관련 학과'·'○○ 계열 전공'처럼 범위가 정해지지 않은 학과 제한은 사전 학과 이름이 있어도 학과 조건으로 만들지 않고 직접 확인, '응모 대상:' 칸·두 번째 대상 줄의 학과 제한도 직접 확인(D-071). 0.16: 교외 사이트 응모대상 칸과 본문이 모두 전체 제한 없음이면 읽지 못한 포스터 이미지는 완전성을 막지 않음, image_unread 표시(D-065). 0.15: 보낸 단체 소개(학생회·학회·동아리 입니다)는 학과 조건으로 읽지 않음(D-060). 0.14: 지원 대상 낱말(대학생·재학 중·일반인)을 대상 문맥에서 읽고 확인되지 않은 학적은 unconfirmed_values로, 한정어가 붙은 '누구나'는 명시적 제한 없음이 아님(D-057). 0.12(0.11은 되돌린 자체 모델 실험이 썼다): 필수·우대·모호를 원문 위치로 나눠 우대·항목 제한 없음은 판정·완전성에서 제외, 필수·혼합 제목은 아래 읽은 항목으로 완전성 판단(D-056). 0.10: 졸업 예정자 줄은 재학 상태 조건으로 만들지 않고 직접 확인(D-046). 0.9: 재학상태 여러 값·기간형 신청 끝날짜·신청자 조건 줄·행정 공지 조건 제외·학년 전체 나열 무시·카테고리 보강. 0.8: 미해석 조건이 남으면 제한 없음 아님, 제한 없음 줄은 '무관' 면제 없음. 0.7: LLM 미해석 조건은 신청자 본인 조건만(D-023). 0.6: 미해석 조건 정리·우대 사항 표시(D-015). 0.5: 근로·근무 기간은 마감 아님. 0.4: 이미지 대체텍스트, 두 자리 연도(D-014). 0.3: 장학·채용·근로 게시판(D-013). 0.2: 부서명 오탐 제거, 직무·학과 키워드, admin_notice. 0.13: 항목 제한 없음은 구절 전체일 때만(긴 줄을 통째로 바꾸지 않음). 0.12(0.11은 되돌린 자체 모델 실험이 썼다): 필수·우대·모호를 원문 위치로 나눠 우대·항목 제한 없음은 판정·완전성에서 제외, 필수·혼합 제목은 아래 읽은 항목으로 완전성 판단(D-056). 0.10: 졸업 예정자 줄은 재학 상태 조건으로 만들지 않고 직접 확인(D-046). 0.9: 재학상태 여러 값·기간형 신청 끝날짜·신청자 조건 줄·행정 공지 조건 제외·학년 전체 나열 무시·카테고리 보강. 0.8: 미해석 조건이 남으면 제한 없음 아님, 제한 없음 줄은 '무관' 면제 없음. 0.7: LLM 미해석 조건은 신청자 본인 조건만(D-023). 0.6: 미해석 조건 정리·우대 사항 표시(D-015). 0.5: 근로·근무 기간은 마감 아님. 0.4: 이미지 대체텍스트, 두 자리 연도(D-014). 0.3: 장학·채용·근로 게시판(D-013). 0.2: 부서명 오탐 제거, 직무·학과 키워드, admin_notice
+ANALYSIS_VERSION = "rule-0.19"  # 0.19: 채용·인턴 공고의 관심 분야·직무·학과 꼬리표는 제목과 직무 구절에서만 찾음(회사 소개·복리후생·접수 안내·게시판 머리말 제외, 직무 구절이 없으면 제목만), 직무 marketer는 마케팅 업무 구절이 있을 때만, 기기 설치·유지보수 등은 전자·하드웨어 직무로, 머리말 가운뎃점 변형(ᆞ)도 부서 이름으로 지움(D-078). 0.18: 관심 분야·직무·학과 꼬리표에서 글자만 겹치는 말을 뺌(전자우편·전자책·운전자·삼성전자·포장 품목 '전기·전자제품'의 전자, 자기계발·무기계약의 기계, 창간호의 간호, 문화체육관광부·국민체육진흥공단의 체육). '전자'는 분야를 가리키는 꼴(전자공학·전기전자·나열 속 '전자,')만 본다. 0.17: '관련 학과'·'○○ 계열 전공'처럼 범위가 정해지지 않은 학과 제한은 사전 학과 이름이 있어도 학과 조건으로 만들지 않고 직접 확인, '응모 대상:' 칸·두 번째 대상 줄의 학과 제한도 직접 확인(D-071). 0.16: 교외 사이트 응모대상 칸과 본문이 모두 전체 제한 없음이면 읽지 못한 포스터 이미지는 완전성을 막지 않음, image_unread 표시(D-065). 0.15: 보낸 단체 소개(학생회·학회·동아리 입니다)는 학과 조건으로 읽지 않음(D-060). 0.14: 지원 대상 낱말(대학생·재학 중·일반인)을 대상 문맥에서 읽고 확인되지 않은 학적은 unconfirmed_values로, 한정어가 붙은 '누구나'는 명시적 제한 없음이 아님(D-057). 0.12(0.11은 되돌린 자체 모델 실험이 썼다): 필수·우대·모호를 원문 위치로 나눠 우대·항목 제한 없음은 판정·완전성에서 제외, 필수·혼합 제목은 아래 읽은 항목으로 완전성 판단(D-056). 0.10: 졸업 예정자 줄은 재학 상태 조건으로 만들지 않고 직접 확인(D-046). 0.9: 재학상태 여러 값·기간형 신청 끝날짜·신청자 조건 줄·행정 공지 조건 제외·학년 전체 나열 무시·카테고리 보강. 0.8: 미해석 조건이 남으면 제한 없음 아님, 제한 없음 줄은 '무관' 면제 없음. 0.7: LLM 미해석 조건은 신청자 본인 조건만(D-023). 0.6: 미해석 조건 정리·우대 사항 표시(D-015). 0.5: 근로·근무 기간은 마감 아님. 0.4: 이미지 대체텍스트, 두 자리 연도(D-014). 0.3: 장학·채용·근로 게시판(D-013). 0.2: 부서명 오탐 제거, 직무·학과 키워드, admin_notice. 0.13: 항목 제한 없음은 구절 전체일 때만(긴 줄을 통째로 바꾸지 않음). 0.12(0.11은 되돌린 자체 모델 실험이 썼다): 필수·우대·모호를 원문 위치로 나눠 우대·항목 제한 없음은 판정·완전성에서 제외, 필수·혼합 제목은 아래 읽은 항목으로 완전성 판단(D-056). 0.10: 졸업 예정자 줄은 재학 상태 조건으로 만들지 않고 직접 확인(D-046). 0.9: 재학상태 여러 값·기간형 신청 끝날짜·신청자 조건 줄·행정 공지 조건 제외·학년 전체 나열 무시·카테고리 보강. 0.8: 미해석 조건이 남으면 제한 없음 아님, 제한 없음 줄은 '무관' 면제 없음. 0.7: LLM 미해석 조건은 신청자 본인 조건만(D-023). 0.6: 미해석 조건 정리·우대 사항 표시(D-015). 0.5: 근로·근무 기간은 마감 아님. 0.4: 이미지 대체텍스트, 두 자리 연도(D-014). 0.3: 장학·채용·근로 게시판(D-013). 0.2: 부서명 오탐 제거, 직무·학과 키워드, admin_notice
 
 
 class Analyzer(Protocol):
@@ -59,8 +59,68 @@ TITLE_ONLY_TAG_CATEGORIES = {"scholarship", "academic"}
 
 # 꼬리표 키워드 판정 전에 지우는 부서·센터 이름 (예: '취·창업팀'이 창업 공고로, 'AI·IR센터'가 AI 공고로 잡히던 문제)
 TAG_NOISE = re.compile(
-    r"(?:진로)?\s*취\s*[·ㆍ・.]?\s*창업\s*(?:팀|지원센터|센터)|AI\s*[·ㆍ・]\s*IR\s*(?:센터|팀)|글로벌\s*교육\s*(?:센터|팀)"
+    r"(?:진로)?\s*취\s*[ᆞㆍ·・.·ㆍ・]?\s*창업\s*(?:팀|지원센터|센터)"
+    r"|AI\s*[ᆞㆍ·・.·ㆍ・]\s*IR\s*(?:센터|팀)|글로벌\s*교육\s*(?:센터|팀)"
 )
+# 학교 채용 게시판 공통 안내 줄 (rule-0.19): 지원서 메일 제목 양식, 필독 공지, 추천채용 머리글, 자소서 안내
+BOARD_BOILERPLATE = re.compile(
+    r"메일\s*제목\s*양식|지원\s*업체명|^예시\)|필독\s*공지|접수\s*전\s*유의|JOB-?\s*Cafe\s*추천채용|자소서\s*첨삭"
+    r"|이력서\s*및\s*자기\s*소개서\s*작성|채용\s*담당자에게\s*연락|^\[이미지\s*설명\]",
+    re.I,
+)
+TAGGED_JOB_CATEGORIES = {"job", "internship"}
+
+# 채용·인턴 꼬리표 글에서 뺄 구절 (rule-0.19). 지원 조건용 INFO_LINE과 달리 담당 업무·모집 직종은 뺄 대상이 아니다.
+JOB_SKIP_PIECE = re.compile(
+    r"복리\s*후생|복지|휴가|휴직|수당|퇴직금|상여|인센티브|학자금|보상\s*제도|경조|명절|주차|출산|육아|연차|제도|지원금|건강\s*검진|식대|통근|사내"
+    r"|급여|연봉|월급|임금|근무\s*(?:시간|지|지역|형태|조건|요일|예정)|근로\s*시간|휴일|\(?주\s*\d\s*일\)?|주소|\d{1,2}\s*:\s*\d{2}|\d[\d,]{3,}\s*원"
+    r"|[가-힣]+(?:특별시|광역시|시|도)\s+[가-힣]+(?:구|군|시)\s|[가-힣]+(?:로|길)\s*\d"
+    r"|연락|이메일|e-?mail|전화|☎|\d{2,4}-\d{3,4}-\d{4}|@|담당자"
+    r"|제출\s*서류|전형|서류|면접|합격|절차|접수|원서|채용\s*(?:진행|제목)|지원\s*방법|마감|\d{4}\s*[.\-]\s*\d|\d{2}\.\d{1,2}\.\d{1,2}"
+    r"|이력서|자기\s*소개서|자소서|양식|유의|허위|문의|공지|이미지\s*설명|모집\s*인원|회사\s*명|고용\s*형태"
+)
+COMPANY_START = re.compile(r"회사\s*소개|기업\s*소개|기관\s*소개|회사\s*개요|기업\s*개요|회사\s*현황")
+# 회사 소개 단락을 끝내는 구역 표지
+COMPANY_END = re.compile(
+    r"담당\s*업무|주요\s*업무|업무\s*내용|모집\s*(?:직종|부문|분야|직무)|지원\s*자격|자격\s*요건|우대|복리\s*후생|근무|급여|제출|전형|접수|채용\s*(?:절차|진행)|문의|유의"
+)
+# 직무 구절로 볼 낱말: 이 낱말이 없는 구절은 직무 근거가 아니다
+JOB_HINT = re.compile(
+    r"엔지니어|개발|설계|연구|영업|마케팅|마케터|홍보|광고|브랜드|디자|기획|운영|관리|생산|제조|품질|정비|시공|상담|판매|제안|서비스|기술|업무|직무|직종|부문|분야"
+    r"|전공|학과|계열|자격|경력|신입|유지\s*보수|설치|수리|분석|교육|강사|교사|간호|회계|세무|사무|공학|전자|전기|기계|반도체|소프트웨어|데이터|\bAI\b|\bIT\b|\bPC\b|토목|건설|보안|콘텐츠|영상|인턴|실습"
+)
+
+
+def job_phrases(lines: list[str]) -> list[str]:
+    """채용·인턴 본문에서 직무를 나타내는 구절만 남긴다 (rule-0.19). 표를 글로 옮긴 본문은 칸 순서가 섞여 있어
+    줄이 아니라 칸(' / ')과 쉼표 항목으로 나눠 판단한다. 회사 소개 단락과 복리후생·접수 안내 구절은 뺀다."""
+    out: list[str] = []
+    company = False
+    for line in lines:
+        if BOARD_BOILERPLATE.search(line):
+            continue
+        for piece in re.split(r"\s+/\s*|\s*/\s+|\t|\s[-•○□◦▶·]\s", line):
+            if COMPANY_START.search(piece):
+                company = True
+                continue
+            if company:
+                if not COMPANY_END.search(piece):
+                    continue
+                company = False
+            items = [i for i in re.split(r",\s*", piece) if i and not JOB_SKIP_PIECE.search(i)]
+            kept = ", ".join(items)
+            if kept and JOB_HINT.search(kept):
+                out.append(kept)
+    return out
+
+
+# 채용·인턴 공고에서 더 보는 직무 낱말 (rule-0.19, D-078)
+# 전자·하드웨어: 사무·IT·전자 기기의 설치·유지보수·수리·AS·기술 서비스, 필드·장비 엔지니어, 전기·전자 설비. 맨 '서비스 엔지니어'·'유지보수'는 아님.
+_DEVICE = r"(?:PC|IT|전자|사무)\s*[·ㆍ/및 ]*\s*(?:IT|전자|사무)?\s*기기"
+_DEVICE_SERVICE = r"설치|유지\s*보수|수리|\bAS\b|A/S|기술\s*서비스"
+JOB_HW = rf"{_DEVICE}[^\n]{{0,30}}(?:{_DEVICE_SERVICE})|(?:{_DEVICE_SERVICE})[^\n]{{0,30}}{_DEVICE}|필드\s*엔지니어|장비\s*엔지니어|전기\s*[·ㆍ/]?\s*전자\s*설비"
+# 직무 marketer: 마케팅 업무가 적힌 경우만. 영업·세일즈만으로는 붙이지 않는다.
+JOB_MARKETER = r"마케터|마케팅|홍보\s*(?:기획|업무|담당|운영|매니저|직|팀|활동|콘텐츠|대행|및|[·/])|광고\s*(?:기획|운영|대행|영업|업무|담당|매체)|브랜드\s*(?:마케팅|기획|매니저|관리|운영)|콘텐츠\s*기획|서포터즈"
 
 CATEGORY_RULES = [
     ("volunteer", r"(?:자원\s*)?봉사자\s*(?:모집|지원)|봉사단\s*모집"),  # '놀이대회 자원봉사자 모집'은 대회가 아니다
@@ -767,16 +827,26 @@ class RuleBasedAnalyzer:
         text = title + "\n" + "\n".join(lines)
         admin = is_admin_title(title, raw["source_id"])
         category = "admin_notice" if admin else self._category(TAG_NOISE.sub(" ", title), TAG_NOISE.sub(" ", text))
-        tag_source = title if category in TITLE_ONLY_TAG_CATEGORIES else text
+        job_tags = category in TAGGED_JOB_CATEGORIES
+        if category in TITLE_ONLY_TAG_CATEGORIES:
+            tag_source = title
+        elif job_tags:
+            tag_source = title + "\n" + "\n".join(job_phrases(lines))  # 제목 + 직무 구절 (rule-0.19)
+        else:
+            tag_source = title + "\n" + "\n".join(line for line in lines if not BOARD_BOILERPLATE.search(line))
         tag_text = "" if admin else TAG_NOISE.sub(" ", tag_source)  # 비학생 공지는 꼬리표 없음
         majors = {m["id"] for m in _dictionary("majors")}
         named = [m["id"] for m in _dictionary("majors") if m["name_ko"] in tag_text]
+        interest_rules, role_rules = INTEREST_RULES, ROLE_RULES
+        if job_tags:
+            interest_rules = {**INTEREST_RULES, "electronics_hw": f"{ELECTRONICS}|{JOB_HW}"}
+            role_rules = {**ROLE_RULES, "hw_engineer": f"{ROLE_RULES['hw_engineer']}|{JOB_HW}", "marketer": JOB_MARKETER}
         fields = {
             "summary": None,  # 검증된 요약은 LLM 단계 이후
             "category": category,
-            "interest_tags": _codes(INTEREST_RULES, tag_text, {i["id"] for i in _dictionary("interests")}),
+            "interest_tags": _codes(interest_rules, tag_text, {i["id"] for i in _dictionary("interests")}),
             "related_majors": named + [c for c in _codes(MAJOR_RULES, tag_text, majors) if c not in named],
-            "related_roles": _codes(ROLE_RULES, tag_text, {r["id"] for r in _dictionary("roles")}),
+            "related_roles": _codes(role_rules, tag_text, {r["id"] for r in _dictionary("roles")}),
             **self._dates(lines, source),
             "eligibility": self._eligibility(raw, lines, source),
         }
