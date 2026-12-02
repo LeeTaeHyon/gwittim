@@ -242,7 +242,7 @@ void main() {
       expect(findText('오늘 마감'), findsNothing); // 11/30 기준 12/1은 D-1
       expect(findText('D-1'), findsOneWidget);
       // 12장 중 10장 + 더 보기 카드(끝까지 넘겨야 보임)
-      // 제목 오른쪽은 '전체 보기'(공고 탭, 11/30 팀장). 이 시험엔 마감이 먼 공고가 없어 하나뿐
+      // 제목 오른쪽은 '전체 보기'(공고 탭, 11/30 팀장). 이 시험엔 그 밖의 맞춤 공고가 없어 하나뿐
       expect(find.text('앞으로 7일 · 12건'), findsNothing);
       expect(find.text('전체 보기'), findsOneWidget);
       await tester.fling(find.byType(CoverStrip), const Offset(-6000, 0), 6000);

@@ -128,11 +128,13 @@ void main() {
     // 학과 졸업생이 많이 가는 분야를 먼저 보이지만 미리 고르지 않는다 (D-020)
     expect(find.text('컴퓨터공학과 졸업생이 많이 가는 분야'), findsOneWidget);
     expect(findTextContaining('커리어넷 학과정보'), findsOneWidget);
-    expect(find.text('소프트웨어 개발'), findsNWidgets(2)); // 추천 칸과 전체 분야
-    await tapIn(tester, editList(), find.text('소프트웨어 개발').first);
+    // 추천 칸에 나온 분야는 아래 '그 밖의 분야'에 다시 나오지 않는다(1차 사용성 시험 3회)
+    expect(find.text('소프트웨어 개발'), findsOneWidget);
+    expect(find.text('그 밖의 분야'), findsOneWidget);
+    await tapIn(tester, editList(), find.text('소프트웨어 개발'));
     await tapIn(tester, editList(), find.text('AI·데이터'));
     await expectCount(tester, '2/5개 선택');
-    await tapIn(tester, editList(), find.text('소프트웨어 개발').last); // 전체 분야 칸에서도 같은 선택
+    await tapIn(tester, editList(), find.text('소프트웨어 개발'));
     await expectCount(tester, '1/5개 선택');
 
     // 뒤로 가면 앞 단계로, 고른 값은 남아 있다
@@ -275,6 +277,7 @@ void main() {
 
       await pickSchool(tester, '명지전문대학');
       expect(find.text(first.name), findsNothing); // 다른 학교 학과는 남지 않는다
+      expect(findTextContaining('학교가 바뀌어 학과 선택을 지웠습니다'), findsOneWidget);
       await pickSchool(tester, '숭의여자대학교');
       expect(find.text(first.name), findsNothing);
       await tapIn(tester, editList(), find.text('학과'));
@@ -289,6 +292,28 @@ void main() {
       expect(p.universityId, 'sewu');
       expect(p.majorId, first.id);
       expect(find.text('숭의여자대학교 ${first.name}'), findsOneWidget);
+    });
+
+    testWidgets('학과를 먼저 고르고 그 학과의 학교를 고르면 학과가 남는다 (1차 사용성 시험 3회)', (tester) async {
+      final repo = await openProfile(tester);
+      await tester.tap(find.text('입력하기'));
+      await tester.pumpAndSettle();
+      await pickSchool(tester, '선택 안 함');
+      await tapIn(tester, editList(), find.text('학과'));
+      await tester.tap(inDialog('컴퓨터공학과'));
+      await tester.pumpAndSettle();
+
+      await pickSchool(tester, '명지전문대학');
+      expect(find.text('컴퓨터공학과'), findsOneWidget);
+      expect(findTextContaining('학교가 바뀌어 학과 선택을 지웠습니다'), findsNothing);
+
+      await next(tester);
+      await next(tester);
+      await tester.tap(find.text('저장하기'));
+      await tester.pumpAndSettle();
+      final p = (await repo.getProfile())!;
+      expect(p.universityId, 'mjc');
+      expect(p.majorId, isNotNull);
     });
 
     testWidgets('학교를 선택 안 함으로 두면 학과 칸은 그대로 있다 (기존 동작)', (tester) async {

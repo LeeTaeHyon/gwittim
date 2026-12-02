@@ -384,3 +384,25 @@ def test_golden_matches_backend():
         GOLDEN.parent.mkdir(parents=True, exist_ok=True)
         GOLDEN.write_text(json.dumps(entries, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     assert json.loads(GOLDEN.read_text(encoding="utf-8")) == entries
+
+
+def test_preferred_cell_joined_with_next_heading():
+    """표 칸이 ' / '로 붙어 다음 구역 제목이 뒤에 온 우대 줄은 우대 사항이다 (1차 사용성 시험 4회, rule-0.20)."""
+    from backend.analysis.rules import tidy_unresolved
+
+    lines = [
+        "업무 내용 및 응시 자격",
+        "지원자격(필수사항) / - 방진복, 방진모 착용가능한 자",
+        "우대사항 / - 이공계열 우대",
+        "- 군필자 우대 / 제출서류 및 채용진행 과정",
+    ]
+    items, _ = tidy_unresolved(
+        [{"evidence": "이공계열 우대", "note": "우대 사항"}, {"evidence": "군필자 우대", "note": "LLM 추출"}], lines
+    )
+    assert items == [
+        {"evidence": "이공계열 우대", "note": "우대 사항"},
+        {"evidence": "군필자 우대", "note": "우대 사항"},
+    ]
+    # 뒤 칸이 조건이면(학년) 예전처럼 모호로 둔다
+    items, _ = tidy_unresolved([{"evidence": "군필자 우대 / 3학년 이상", "note": None}], ["군필자 우대 / 3학년 이상"])
+    assert items[0]["note"] != "우대 사항"

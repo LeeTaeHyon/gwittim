@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gwittim/ui/home_widgets.dart';
+import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/main.dart';
 import 'package:gwittim/ui/briefing_data.dart';
@@ -172,6 +173,35 @@ void main() {
     expect(tester.state(find.byType(HomeScreen)), same(home));
   });
 
+  testWidgets('다른 탭에 갔다가 오늘 탭으로 오면 저장 목록을 다시 받는다 (1차 사용성 시험 5회)', (tester) async {
+    tester.view.physicalSize = const Size(411, 891);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repo = _CountingRepository();
+    await tester.runAsync(repo.preload);
+    await tester.pumpWidget(
+      GwittimApp(
+        repository: repo,
+        openUrl: (_) async => true,
+        today: DateTime(2026, 10, 17),
+        briefingStore: MemoryBriefingStore(alwaysShown: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final before = repo.savedCalls;
+
+    await tester.tap(find.text('공고'));
+    await tester.pumpAndSettle();
+    expect(repo.savedCalls, before); // 공고 탭으로 갈 때는 홈을 다시 받지 않는다
+    await tester.tap(find.text('오늘'));
+    await tester.pumpAndSettle();
+    expect(repo.savedCalls, greaterThan(before));
+    final back = repo.savedCalls;
+    await tester.tap(find.text('오늘')); // 이미 홈이면 다시 받지 않는다
+    await tester.pumpAndSettle();
+    expect(repo.savedCalls, back);
+  });
+
   testWidgets('목록 끝은 탭 막대에 가리지 않는다', (tester) async {
     tester.view.padding = const FakeViewPadding(bottom: 48); // 제스처 막대
     addTearDown(tester.view.reset);
@@ -204,4 +234,15 @@ void main() {
     final last = find.descendant(of: find.byType(NoticesScreen), matching: find.byType(NoticeCard)).last;
     expect(tester.getBottomLeft(last).dy, lessThanOrEqualTo(barTop));
   });
+}
+
+/// 저장 목록을 몇 번 받았는지 센다
+class _CountingRepository extends SampleNoticeRepository {
+  int savedCalls = 0;
+
+  @override
+  Future<List<SavedEntry>> listSaved() {
+    savedCalls++;
+    return super.listSaved();
+  }
 }

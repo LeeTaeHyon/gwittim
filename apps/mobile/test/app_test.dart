@@ -562,7 +562,7 @@ void main() {
     expect(findText('D-13'), findsOneWidget); // 커버 카드 마감 알약
     expect(find.text('관심 분야 소프트웨어 개발'), findsOneWidget); // 상세 조회로 바뀐 추천 이유(처음 문구는 관심·직무·전공)
     expect(find.text('새 맞춤 공고'), findsNothing); // 가로 목록에 이미 나온 공고는 새 맞춤 공고 구역에 없다
-    expect(find.text('마감이 먼 맞춤 공고'), findsNothing); // 관련 공고가 이 하나뿐이다
+    expect(find.text('그 밖의 맞춤 공고'), findsNothing); // 관련 공고가 이 하나뿐이다
     // 브리핑 한 줄: 오늘 마감 · 새 소식 숫자 (D-067)
     expect(findText('오늘 마감 없음 · 새 소식 1건'), findsOneWidget);
     expect(find.text('브리핑 다시 보기'), findsNothing);
