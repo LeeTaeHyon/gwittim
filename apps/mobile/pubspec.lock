@@ -275,10 +275,9 @@ packages:
   google_mlkit_text_recognition:
     dependency: "direct main"
     description:
-      name: google_mlkit_text_recognition
-      sha256: "546e3e40181af7166d539f44416ff592a88bd12de61625ad9f2ec7166624f12b"
-      url: "https://pub.dev"
-    source: hosted
+      path: "third_party/google_mlkit_text_recognition"
+      relative: true
+    source: path
     version: "1.0.3"
   google_sign_in:
     dependency: "direct main"
