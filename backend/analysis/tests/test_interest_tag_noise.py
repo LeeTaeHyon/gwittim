@@ -178,3 +178,10 @@ def test_device_service_phrase_counts_but_bare_service_engineer_does_not():
     assert "electronics_hw" not in job_fields("업무 / 서비스 엔지니어")["interest_tags"]
     assert "electronics_hw" not in job_fields("업무 / 건물 시설 유지보수")["interest_tags"]
     assert "electronics_hw" not in job_fields("회사소개 / 삼성전자 파트너사\n담당 업무 / 고객 응대")["interest_tags"]
+
+
+def test_job_title_with_damdangja_kept_but_contact_dropped():
+    """'홍보 담당자'처럼 직무를 가리키는 '담당자'는 남기고, 연락처 문맥('채용 담당자', '담당자 이메일')만 뺀다."""
+    f = job_fields("모집 직종 / 브랜드 홍보 담당자 1명\n채용담당자 담당자이메일 / 문화 예술 창업")
+    assert "marketer" in f["related_roles"]
+    assert "culture_arts" not in f["interest_tags"] and "startup" not in f["interest_tags"]
