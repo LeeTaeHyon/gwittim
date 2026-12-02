@@ -185,3 +185,58 @@ def test_job_title_with_damdangja_kept_but_contact_dropped():
     f = job_fields("모집 직종 / 브랜드 홍보 담당자 1명\n채용담당자 담당자이메일 / 문화 예술 창업")
     assert "marketer" in f["related_roles"]
     assert "culture_arts" not in f["interest_tags"] and "startup" not in f["interest_tags"]
+
+
+# ---- Codex 검토(01deb1d) 재현 입력 ----
+
+def test_skip_words_do_not_drop_job_names():
+    """'복지'·'사내'·'서류'가 들어간 직무 이름(사회복지사, 사내 소프트웨어 개발, 회계 서류 관리)은 빼지 않는다."""
+    f = job_fields("모집 직종 / 사회복지사 1명")
+    assert "education_welfare" in f["interest_tags"] and "social_worker" in f["related_roles"]
+    assert "mjc.social_welfare" in f["related_majors"]
+    f = job_fields("담당 업무 / 사내 소프트웨어 개발")
+    assert "software" in f["interest_tags"] and "software_developer" in f["related_roles"]
+    f = job_fields("담당 업무 / 회계 서류 관리")
+    assert "finance_accounting" in f["interest_tags"] and "accountant" in f["related_roles"]
+
+
+def test_company_intro_sentence_with_work_word_stays_excluded():
+    """회사 소개 문장 속 '근무하는'은 구역 머리가 아니다: 다음 직무 머리까지 회사 소개로 뺀다."""
+    f = job_fields("회사소개 / 반도체 분야에서 100명이 근무하는 기업입니다\n담당 업무 / 회계 장부 정리")
+    assert f["interest_tags"] == ["finance_accounting"]
+    assert "hw_engineer" not in f["related_roles"] and "mjc.electronic_engineering" not in f["related_majors"]
+
+
+def test_benefit_content_after_separate_header_excluded():
+    """복리후생 머리와 내용이 다른 칸·다른 줄이어도 혜택(외국어 교육 지원)을 직무로 쓰지 않는다."""
+    for body in ("담당 업무 / 회계 장부 정리\n복리후생 / 외국어 교육 지원", "담당 업무 / 회계 장부 정리\n복리후생\n외국어 교육 지원"):
+        assert job_fields(body)["interest_tags"] == ["finance_accounting"]
+
+
+def test_info_header_does_not_swallow_next_cell():
+    """표를 글로 옮긴 줄: '근무시간' 머리 바로 뒤 칸이 다른 열의 직무 값이어도 남긴다."""
+    f = job_fields("근무시간 / 기술영업 엔지니어 00명\n급여 / 면접 후 협의")
+    assert "business_marketing" in f["interest_tags"]
+
+
+def test_board_notice_rules_only_for_job_and_per_cell():
+    """게시판 안내 판정은 채용·인턴에서만, 줄이 아니라 칸 단위로. 프로그램 공지의 '자소서 첨삭'은 그대로 꼬리표 글에 남는다."""
+    f = fields_for("프로그램 내용: 소프트웨어 개발자 자소서 첨삭", MJC, "[합성 샘플] 취업 특강")
+    assert f["category"] == "education_program"
+    assert "software" in f["interest_tags"] and "software_developer" in f["related_roles"]
+    f = job_fields("모집 직종 / 회계 / 모집인원 1명 / 메일 제목 양식")
+    assert "finance_accounting" in f["interest_tags"]
+
+
+def test_category_unchanged_by_tag_noise_extension():
+    """꼬리표용 부서 이름 지우기 보강('ᆞ')은 분류를 바꾸지 않는다(분류는 rule-0.18과 같은 패턴)."""
+    f = fields_for("진로취ᆞ창업팀\n참가 신청 안내", MJC, "[합성 샘플] 참가자 모집")
+    assert f["category"] == "startup"
+    assert "startup" not in f["interest_tags"]
+
+
+def test_job_words_stay_within_one_item():
+    """직무 낱말은 한 쉼표 항목 안에서만: '광고 매체 서버 소프트웨어 개발'은 마케터가 아니고, 'PC기기 판매, 자동차 수리'는 전자 직무가 아니다."""
+    assert "marketer" not in job_fields("담당 업무 / 광고 매체 서버 소프트웨어 개발")["related_roles"]
+    f = job_fields("담당 업무 / PC기기 판매, 자동차 수리")
+    assert "hw_engineer" not in f["related_roles"] and "electronics_hw" not in f["interest_tags"]
