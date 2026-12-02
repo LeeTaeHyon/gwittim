@@ -842,7 +842,7 @@ def test_poster_filled_after_reprocess_is_not_removed_on_rerun(world, key):
     sink.writes.clear()
     doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
     e = doc["entries"][0]
-    assert ["touch_public", nid] not in e["writes"] and e["public_changes"] == {}
+    assert e["status"] == "skipped" and e["reason"] == "no_tag_change" and e["public_changes"] == {}  # 포스터 지우는 쓰기 없음
     rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
     assert sink.public[nid]["poster_url"] == POSTER and ("touch_public", nid) not in sink.writes
 
@@ -1119,3 +1119,84 @@ def test_cli_apply_stops_when_date_changes(world, tmp_path, monkeypatch, capsys)
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert code != 0 and "날짜" in out["stopped"]
     assert (tmp_path / "notices.json").read_bytes() == before
+
+
+def test_key_pointing_to_other_notice_is_skipped(world):
+    """로컬 기록의 키 A에 다른 공고 B의 공고·원문이 들어 있으면 A를 처리하지 않는다(목록 밖 공고 B에 쓰지 않음)."""
+    store, sink, notices = world
+    a, b = "wevity_contest:w1", "mjc_www_job:BD2"
+    notices[a] = copy.deepcopy(notices[b])
+    store.records[a] = store.records[b]
+    public = copy.deepcopy(sink.public)
+    doc = rk.preview([a], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert doc["entries"][0]["status"] == "skipped" and doc["entries"][0]["reason"] == "key_mismatch"
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"] == [] and sink.writes == [] and sink.public == public
+
+
+def test_missing_entry_for_listed_key_is_refused(world):
+    """키 목록에 있는데 항목이 빠진 미리보기는 일부만 적용하지 않고 전체를 거부한다."""
+    store, sink, notices = world
+    doc = rk.preview(TARGETS, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    doc["entries"] = doc["entries"][:1]
+    with pytest.raises(rk.ReprocessError):
+        rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert sink.writes == []
+
+
+@pytest.mark.parametrize("key", TARGETS)
+def test_public_null_field_is_not_silently_removed(world, key):
+    """공개본에만 'apply_url: null'처럼 칸이 있으면(로컬은 칸 없음) 공개본 전후에 보이고 그 키는 빼서 칸을 지우지 않는다."""
+    store, sink, notices = world
+    nid = notices[key]["notice_id"]
+    assert "apply_url" not in notices[key]
+    sink.public[nid] = dict(sink.public[nid], apply_url=None)
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    e = doc["entries"][0]
+    assert e["status"] == "skipped" and e["reason"] == "public_differs_outside_preview" and "apply_url" in e["public_changes"]
+    rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert "apply_url" in sink.public[nid] and sink.writes == []
+
+
+@pytest.mark.parametrize("key", TARGETS)
+def test_public_without_kept_fields_does_not_gain_them(world, key):
+    """공개본에 변경 이력·확인 시각 칸이 없으면 적용 뒤에도 공개본에 새로 만들지 않는다(로컬은 로컬 값 유지)."""
+    store, sink, notices = world
+    nid = notices[key]["notice_id"]
+    sink.public[nid] = {k: v for k, v in sink.public[nid].items() if k not in ("changed_fields", "last_verified_at")}
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert doc["entries"][0]["status"] == "planned"
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"][0]["status"] == "applied"
+    assert "changed_fields" not in sink.public[nid] and "last_verified_at" not in sink.public[nid]
+    assert "electronics_hw" not in sink.public[nid]["interest_tags"] and "last_verified_at" in notices[key]
+
+
+def test_key_without_tag_change_is_not_written(world):
+    """꼬리표 세 칸이 그대로인 공고(정상 채용 BD1)는 요약·분석 버전만 바뀌어도 쓰지 않는다(D-075 선별 기준)."""
+    store, sink, notices = world
+    key = "mjc_www_job:BD1"
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    e = doc["entries"][0]
+    assert e["status"] == "skipped" and e["reason"] == "no_tag_change"
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"] == [] and sink.writes == []
+
+
+def test_date_guard_runs_inside_write_transaction(world):
+    """마지막 checkpoint 뒤 쓰기 트랜잭션 중에 자정이 지나면 쓰지 않고 멈춘다(재개는 다음 실행이 지금 날짜로 다시 판정)."""
+    store, base, notices = world
+    key = TARGETS[0]
+    nid = notices[key]["notice_id"]
+    doc = rk.preview([key], store=store, sink=base, notices=notices, today=TODAY, analyzer=NewRules())
+    sink = TxSink(base)
+    public = copy.deepcopy(base.public[nid])
+    journal = rk.Journal()
+
+    def midnight():
+        raise rk.ReprocessError("실행 중 날짜가 바뀌었습니다")
+
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules(),
+                         journal=journal, guard=midnight)
+    assert "날짜" in r["stopped"] and r["results"] == [{"key": key, "status": "interrupted"}]
+    assert sink.writes == [] and base.public[nid] == public and rk.mark_id(rk.preview_id(doc), nid) not in sink.marks

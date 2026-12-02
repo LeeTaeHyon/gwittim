@@ -23,6 +23,10 @@ param(
 )
 
 $ErrorActionPreference = "Continue"
+# 상대 경로로 받으면 잠금(data.lock)은 지금 폴더 기준, 수집기는 아래 Push-Location 뒤 저장소 기준으로 서로 다른 폴더를 볼 수 있다.
+# 시작할 때 지금 위치 기준 절대 경로로 바꿔 잠금·로그·수집기가 같은 데이터 폴더를 쓰게 한다
+$DataDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DataDir)
+$LogFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LogFile)
 $code = Split-Path $PSScriptRoot -Parent
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 
