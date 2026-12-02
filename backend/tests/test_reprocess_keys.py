@@ -1200,3 +1200,42 @@ def test_date_guard_runs_inside_write_transaction(world):
                          journal=journal, guard=midnight)
     assert "날짜" in r["stopped"] and r["results"] == [{"key": key, "status": "interrupted"}]
     assert sink.writes == [] and base.public[nid] == public and rk.mark_id(rk.preview_id(doc), nid) not in sink.marks
+
+
+@pytest.mark.parametrize("key", TARGETS)
+def test_public_tags_already_current_is_not_written(world, key):
+    """로컬에는 옛 꼬리표가 남았지만 공개본 꼬리표는 이미 새 규칙과 같음: 공개본에서 바뀔 꼬리표가 없으니 쓰지 않는다."""
+    store, sink, notices = world
+    nid = notices[key]["notice_id"]
+    sink.public[nid] = dict(sink.public[nid], interest_tags=[t for t in sink.public[nid]["interest_tags"]
+                                                             if t != "electronics_hw"])
+    public = copy.deepcopy(sink.public[nid])
+    doc = rk.preview([key], store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    e = doc["entries"][0]
+    assert e["status"] == "skipped" and e["reason"] == "public_tags_already_current"
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"] == [] and sink.writes == [] and sink.public[nid] == public
+
+
+class NullFieldBeforeCommitSink(TxSink):
+    def __init__(self, base, notice_id):
+        super().__init__(base)
+        self.nid = notice_id
+
+    def commit_notice_ops(self, notice_id, check, ops, mark=None):
+        self.public[self.nid] = dict(self.public[self.nid], last_verified_at=None)  # 다른 작성자가 칸을 null로 추가
+        return super().commit_notice_ops(notice_id, check, ops, mark=mark)
+
+
+def test_field_added_as_null_right_before_write_is_held(world):
+    """확인 시각 칸이 없던 공개본에 쓰기 직전 'last_verified_at: null'이 생기면 감지해 보류하고 그 칸을 지우지 않는다."""
+    store, base, notices = world
+    key = TARGETS[0]
+    nid = notices[key]["notice_id"]
+    base.public[nid] = {k: v for k, v in base.public[nid].items() if k != "last_verified_at"}
+    doc = rk.preview([key], store=store, sink=base, notices=notices, today=TODAY, analyzer=NewRules())
+    assert doc["entries"][0]["status"] == "planned"
+    sink = NullFieldBeforeCommitSink(base, nid)
+    r = rk.apply_preview(doc, store=store, sink=sink, notices=notices, today=TODAY, analyzer=NewRules())
+    assert r["results"][0]["reason"] == "public_changed_since_preview" and sink.writes == []
+    assert "last_verified_at" in base.public[nid] and base.public[nid]["last_verified_at"] is None

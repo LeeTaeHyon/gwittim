@@ -86,7 +86,7 @@ CHECK_TIMES = ("last_collected_at", "last_verified_at", "changed_fields")
 SCHOOL_BATCH_PREFIX = "mjc_www_"  # run_batch(build_notice → publish) 경로
 EXTERNAL_PATH_SOURCES = {"sewu_www_notice", *EXTERNAL_PRIORITY}  # run_external(_external_notice) 경로
 LOCK_NAME = "data.lock"  # scripts/run_batch.ps1과 같은 잠금 파일 (OS 잠금이라 프로세스가 끝나면 풀림)
-PREVIEW_FORMAT = 7  # 7: 꼬리표가 그대로인 키 제외, 키·공고 ID 일치 확인, 공개본 칸 있음·없음 구분. 6: 공고를 내리는 키 제외, changed_fields 공개본 값 유지, 원문과 포스터가 달라도 다시 분석. 5: 공개본 비교에 원문 근거 문구 포함, 적용 때 공개본 전후가 미리보기와 같아야 함. 4: 포스터·확인 시각은 공개본 값 유지, 공개본 기준 전후(public_changes), 다시 분석해 닫히는 공고 제외. 3:공개본이 없거나 끝났거나 로컬과 어긋난 공고는 미리보기에서 제외(public_hold). 2: 공개본 지문(public_fingerprint)
+PREVIEW_FORMAT = 8  # 8: 공개본 꼬리표가 이미 새 규칙과 같으면 제외. 7: 꼬리표가 그대로인 키 제외, 키·공고 ID 일치 확인, 공개본 칸 있음·없음 구분. 6: 공고를 내리는 키 제외, changed_fields 공개본 값 유지, 원문과 포스터가 달라도 다시 분석. 5: 공개본 비교에 원문 근거 문구 포함, 적용 때 공개본 전후가 미리보기와 같아야 함. 4: 포스터·확인 시각은 공개본 값 유지, 공개본 기준 전후(public_changes), 다시 분석해 닫히는 공고 제외. 3:공개본이 없거나 끝났거나 로컬과 어긋난 공고는 미리보기에서 제외(public_hold). 2: 공개본 지문(public_fingerprint)
 BATCH_HOURS = (9, 18)  # scripts/run_batch.ps1 (D-006)
 BATCH_BEFORE = timedelta(minutes=15)
 BATCH_AFTER = timedelta(minutes=90)  # 배치 전체 상한 60분 + 여유
@@ -127,7 +127,8 @@ def diff_fields(before: dict | None, after: dict | None, *, strict: bool = False
 
 
 def _check_times(public: dict | None) -> dict | None:
-    return None if public is None else {k: public.get(k) for k in CHECK_TIMES}
+    # 칸이 없음과 null도 다르게 본다(그 사이 다른 작성자가 칸을 새로 만들었으면 감지)
+    return None if public is None else {k: [k in public, public.get(k)] for k in CHECK_TIMES}
 
 
 def _canon(value) -> str:
@@ -422,6 +423,8 @@ def plan_hold(p: Plan, before: dict) -> str | None:
     shown = diff_fields(before, p.after)
     if (shown or p.ops) and not any(f in shown for f in TAG_FIELDS):
         return "no_tag_change"  # 꼬리표가 그대로인 공고는 다시 쓰지 않는다(요약·분석 버전만 바뀌는 쓰기 없음, D-075 선별 기준)
+    if p.ops and not any(f in p.public_changes for f in TAG_FIELDS):
+        return "public_tags_already_current"  # 공개본 꼬리표는 이미 새 규칙과 같다: 공개본을 다시 쓰지 않는다
     local = diff_fields(before, p.after, strict=True)
     if [k for k in p.public_changes if k not in local]:
         return "public_differs_outside_preview"
