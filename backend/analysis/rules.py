@@ -110,18 +110,30 @@ OTHER_HEAD = re.compile(
 COLUMN_LABEL = re.compile(_HEAD.format(r"[가-힣]{0,4}(?:인원|구분|비고|학력|경력|직급|직위|연령|지역|순번|번호)|계"))
 
 
+@cache
+def _tag_word() -> re.Pattern:
+    """관심 분야·직무·학과 꼬리표 규칙 중 하나라도 걸리는지 보는 패턴(사전 학과 이름 포함)."""
+    pats = [*INTEREST_RULES.values(), *ROLE_RULES.values(), *MAJOR_RULES.values(), *map(re.escape, _major_names())]
+    return re.compile("|".join(f"(?:{p})" for p in pats))
+
+
 def _label_like(piece: str) -> bool:
-    """목록에 없는 칸이 표의 열 이름처럼 생겼는지: 짧고(6자 이하) 숫자·직무 낱말이 없음('TO', '선발수')."""
-    return len(piece) <= 6 and not re.search(r"\d", piece) and not JOB_HINT.search(piece)
+    """목록에 없는 칸이 표의 열 이름처럼 생겼는지: 짧고(6자 이하) 숫자·직무 낱말이 없고 꼬리표 규칙에도 걸리지 않음
+    ('TO', '선발수'는 열 이름, '승무원'은 직무 값)."""
+    return len(piece) <= 6 and not re.search(r"\d", piece) and not JOB_HINT.search(piece) and not _tag_word().search(piece)
 
 
 def _header_row(pieces: list[str], kinds: list[str | None]) -> bool:
     """칸 여럿인 줄이 표의 머리 줄인지. 모든 칸이 알려진 머리·열 이름이거나, 직무·안내·회사 소개 머리가 둘 이상이고
-    나머지 칸이 열 이름처럼 생겼으면 머리 줄('모집 부문 / 채용인원 / 근무지'). '모집 직종 / 승무원'(머리 하나)은 머리와 값이다."""
+    나머지 칸이 열 이름처럼 생겼으면 머리 줄('모집 부문 / 채용인원 / 근무지'). 머리와 모르는 칸이 번갈아 나오면
+    ('모집 직종 / 승무원 / 근무지 / 서울') 머리·값 쌍이다. '모집 직종 / 승무원'(머리 하나)도 머리와 값이다."""
     if len(pieces) < 2:
         return False
     if all(kinds):
         return True
+    alternating = len(pieces) % 2 == 0 and all(bool(k) == (i % 2 == 0) for i, k in enumerate(kinds))
+    if alternating:
+        return False
     strong = sum(k in ("job", "info", "block") for k in kinds)
     return strong >= 2 and all(k or _label_like(p) for p, k in zip(pieces, kinds))
 # 혜택 항목: 쉼표 항목째 뺀다(직무 단락 안에 섞여도). 직무 이름과 겹치지 않게 문맥으로만(사회복지사·사내 소프트웨어는 직무)

@@ -392,6 +392,13 @@ def test_table_header_with_unlisted_column_label(label):
     assert "electronics_hw" not in f["interest_tags"] and "hw_engineer" not in f["related_roles"]
 
 
+@pytest.mark.parametrize("body", ["모집 직종 / 승무원 / 근무지 / 서울", "모집 직종 / 승무원 / 근무지 / 인천 / 고용 형태 / 정규직"])
+def test_alternating_head_value_line_is_not_header_row(body):
+    """머리와 값이 번갈아 나오는 줄은 표 머리가 아니다: '승무원'(꼬리표 규칙에 걸리는 직무 값)을 그대로 쓴다."""
+    f = job_fields(body)
+    assert "service" in f["related_roles"] and "mjc.aviation_service" in f["related_majors"]
+
+
 def test_head_value_line_with_job_word_is_not_header_row():
     """'담당 업무 / 회계 / 급여'의 '회계'는 직무 낱말이 있는 값이라 머리 줄로 보지 않는다."""
     assert "finance_accounting" in job_fields("담당 업무 / 회계 / 급여")["interest_tags"]
