@@ -294,3 +294,48 @@ def test_device_and_maintenance_of_different_tasks_not_joined():
     assert "electronics_hw" not in f["interest_tags"] and "hw_engineer" not in f["related_roles"]
     f = job_fields("고용형태 / 사무기기 및 IT기기 판매·유지보수 정규직")
     assert "electronics_hw" in f["interest_tags"] and "hw_engineer" in f["related_roles"]
+
+
+# ---- Codex 재검토(87f4ab9) 재현 입력 ----
+
+def test_table_columns_hold_for_every_data_row():
+    """표 머리 줄 뒤 데이터 줄이 여럿이어도 같은 열 대응을 쓴다(둘째 줄의 'UX'는 직무, '간호사 상주'는 복리후생)."""
+    f = job_fields("모집 직종 / 복리후생\n회계 / 식대 지원\nUX / 간호사 상주")
+    assert {"accountant", "designer"} <= set(f["related_roles"])
+    assert "healthcare" not in f["related_roles"] and "health" not in f["interest_tags"]
+
+
+def test_inline_job_header_context_continues_to_next_line():
+    """'우대사항 / …' 다음 줄('- 일본어 …')도 직무 단락으로 이어진다."""
+    f = job_fields("우대사항 / 외국어 능통자 우대\n- 일본어 SJPT LEVEL 6 이상 보유")
+    assert "global_language" in f["interest_tags"] and "mjc.japanese" in f["related_majors"]
+
+
+def test_benefit_items_dropped_even_in_job_paragraph():
+    """직무 단락 안에 섞인 혜택 나열도 뺀다."""
+    f = fields_for("담당 업무\n회계 장부 관리\n연차제도, 자유로운 휴가문화, 외국어 교육 지원", source_config("linkareer_activity"),
+                   "[합성 샘플] 인턴 모집")
+    assert f["interest_tags"] == ["finance_accounting"]
+
+
+def test_linkareer_company_and_service_intro_header():
+    """링커리어 '■ 기업 및 서비스 소개' 단락은 회사 소개로 빼고, '■ 모집 개요'에서 끝난다."""
+    f = fields_for("■ 기업 및 서비스 소개\nAI 엔지니어 출신 대표가 설립한 기업입니다.\n■ 모집 개요\n담당 업무 / 회계",
+                   source_config("linkareer_activity"), "[합성 샘플] 인턴 모집")
+    assert "finance_accounting" in f["interest_tags"]
+    assert "ai_data" not in f["interest_tags"] and "data_ai" not in f["related_roles"]
+
+
+def test_marketing_strategy_development_is_marketer():
+    """'개발'이 붙어도 개발 대상이 소프트웨어가 아니면 마케터다('마케팅 전략 개발')."""
+    assert job_fields("담당 업무 / 마케팅 전략 개발")["related_roles"] == ["marketer"]
+    assert "marketer" not in job_fields("담당 업무 / 광고 운영 소프트웨어 개발")["related_roles"]
+
+
+def test_qualification_boilerplate_not_tagged():
+    """자격 요건·제출 서류의 상투 문구는 꼬리표 근거가 아니다: '전문학사'의 '문학', '해외여행에 결격사유가 없는 자',
+    '국내/해외 출장 가능자', '어학성적증명서', '자유로운 수평문화'. 실제 해외 근무('해외 출장 / 연간 6개월')는 그대로 본다."""
+    f = job_fields("지원 자격 / 전문학사 이상\n- 해외여행에 결격사유가 없는 자\n- 국내/해외 출장 가능자\n담당 업무 / 회계 장부 관리"
+                   "\n제출 서류 / 이력서, 어학성적증명서\n자유로운 수평문화")
+    assert f["interest_tags"] == ["finance_accounting"]
+    assert "global_language" in job_fields("담당 업무 / 해외 출장 / 연간 약 6개월")["interest_tags"]
