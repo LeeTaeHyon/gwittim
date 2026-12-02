@@ -792,7 +792,8 @@ class _ReportScreenState extends State<ReportScreen> {
     final cases = ApplicationCaseScope.maybeOf(context);
     final kase = cases?[widget.noticeId];
     if (cases != null && kase != null) _recordSeen(cases, kase, n);
-    final seenChange = kase != null && _seenAtOpen == deadlineKey(n.applicationDeadline);
+    // 화면을 열 때 읽은 '본 마감'은 저장을 취소해 지원 건이 사라져도 그대로 쓴다(숨겼던 변경 배너가 다시 나와 내용이 밀리지 않게)
+    final seenChange = _seenRecorded && _seenAtOpen == deadlineKey(n.applicationDeadline);
     final changed = _savedEntry != null && _savedEntry!.deadlineChanged && !seenChange ? _savedEntry : null;
     final c = context.gw;
     final checks = checklistRows(notice, rec, _profileValue);

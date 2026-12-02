@@ -44,6 +44,7 @@ Future<ApplicationCaseStore> _pump(
   bool shell = false,
   bool firstSaveDialog = false,
   Completer<Recommendation?>? lateElig,
+  bool seenDeadlineChange = false,
 }) async {
   tester.view.physicalSize = size * 3;
   tester.view.devicePixelRatio = 3;
@@ -62,13 +63,26 @@ Future<ApplicationCaseStore> _pump(
     lastVerifiedAt: null,
     relatedNotices: [for (var i = 1; i <= 8; i++) (noticeId: 'r$i', title: '관련 공고 $i')],
   );
-  final savedList = saved ? [savedOf(a)] : const <SavedEntry>[];
+  // seenDeadlineChange: 저장한 뒤 마감이 바뀌었고, 그 바뀐 마감을 지난번에 이미 확인함(변경 배너 숨김)
+  final savedList = !saved
+      ? const <SavedEntry>[]
+      : [seenDeadlineChange ? savedOf(a, snapshot: seoul('2026-11-28', '10:00'), sameSnapshot: false) : savedOf(a)];
   final repo = lateElig == null
       ? FakeCaseRepository(saved: savedList, notices: {'a': notice})
       : _LateEligRepo(eligibility: lateElig, saved: savedList, notices: {'a': notice});
   final navKey = GlobalKey<NavigatorState>();
   final store = ApplicationCaseStore(
-    storage: MemoryCaseStorage(saved ? {'a': caseOf('a', CaseState.saved)} : const {}),
+    storage: MemoryCaseStorage(
+      saved
+          ? {
+              'a': caseOf(
+                'a',
+                CaseState.saved,
+                seenDeadline: seenDeadlineChange ? deadlineKey(a.applicationDeadline) : null,
+              ),
+            }
+          : const {},
+    ),
     now: () => today,
   );
   await store.load();
@@ -185,6 +199,16 @@ void main() {
           final moved = await _tapAndTrack(tester, '저장 취소');
           expect(store['a'], isNull, reason: '저장 취소로 지원 건이 사라짐');
           expect(find.text('내 지원', skipOffstage: false), findsNothing);
+          expect(moved, lessThanOrEqualTo(1), reason: '기준 줄이 ${moved}px 움직임');
+        });
+
+        testWidgets('이미 확인한 마감 변경 배너는 저장 취소 뒤에도 다시 나오지 않고 기준 줄이 그대로', (tester) async {
+          await _pump(tester, saved: true, size: size, scale: scale, seenDeadlineChange: true);
+          final banner = find.textContaining('저장한 뒤', skipOffstage: false);
+          expect(banner, findsNothing, reason: '이미 확인한 변경이라 배너가 없음');
+          await _scrollRefTo(tester, 140);
+          final moved = await _tapAndTrack(tester, '저장 취소');
+          expect(banner, findsNothing, reason: '저장 취소 뒤에도 배너가 다시 나오지 않음');
           expect(moved, lessThanOrEqualTo(1), reason: '기준 줄이 ${moved}px 움직임');
         });
 
