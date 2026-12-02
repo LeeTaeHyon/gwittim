@@ -382,3 +382,16 @@ def test_table_header_with_neutral_column_label():
     assert "electronics_hw" not in f["interest_tags"] and "hw_engineer" not in f["related_roles"]
     assert "mjc.electronic_engineering" not in f["related_majors"]
     assert "service" in job_fields("모집 직종 / 승무원")["related_roles"]  # 값 칸은 열 이름으로 오인하지 않는다
+
+
+@pytest.mark.parametrize("label", ["채용인원", "TO", "선발수"])
+def test_table_header_with_unlisted_column_label(label):
+    """목록에 없는 열 이름('채용인원', 'TO')이 섞여도 직무·안내 머리가 둘 이상이면 머리 줄로 보고 열 위치를 지킨다."""
+    f = job_fields(f"모집 부문 / {label} / 근무지\n회계 / 1명 / 반도체 공장")
+    assert "finance_accounting" in f["interest_tags"]
+    assert "electronics_hw" not in f["interest_tags"] and "hw_engineer" not in f["related_roles"]
+
+
+def test_head_value_line_with_job_word_is_not_header_row():
+    """'담당 업무 / 회계 / 급여'의 '회계'는 직무 낱말이 있는 값이라 머리 줄로 보지 않는다."""
+    assert "finance_accounting" in job_fields("담당 업무 / 회계 / 급여")["interest_tags"]

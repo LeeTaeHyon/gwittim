@@ -105,8 +105,25 @@ JOB_START = re.compile(r"^\W*(?:\d\d?\s*[.)]\s*)?(?:" + _JOB_HEAD_WORDS + r")")
 OTHER_HEAD = re.compile(
     r"^\W*(?:\d\d?\s*[.)]\s*)?[가-힣A-Za-z ]{0,8}(?:부문|분야|개요|내용|자격|대상|기간|일정|방법|안내|특전|시상|활동|참가|응모|과정)\W*$"
 )
-# 표 머리 줄에 흔한 중립 열 이름('모집 부문 / 인원 / 근무지'의 '인원'): 이런 열이 섞여도 머리 줄로 보고, 그 열 값은 머리 없는 값처럼 다룬다
-COLUMN_LABEL = re.compile(_HEAD.format(r"인원|구분|비고|학력|경력|직급|직위|연령|지역|순번|번호|계"))
+# 표 머리 줄에 흔한 중립 열 이름('모집 부문 / 인원 / 근무지'의 '인원', '채용인원'·'최종학력'처럼 앞말이 붙은 꼴 포함):
+# 이런 열이 섞여도 머리 줄로 보고, 그 열 값은 머리 없는 값처럼 다룬다
+COLUMN_LABEL = re.compile(_HEAD.format(r"[가-힣]{0,4}(?:인원|구분|비고|학력|경력|직급|직위|연령|지역|순번|번호)|계"))
+
+
+def _label_like(piece: str) -> bool:
+    """목록에 없는 칸이 표의 열 이름처럼 생겼는지: 짧고(6자 이하) 숫자·직무 낱말이 없음('TO', '선발수')."""
+    return len(piece) <= 6 and not re.search(r"\d", piece) and not JOB_HINT.search(piece)
+
+
+def _header_row(pieces: list[str], kinds: list[str | None]) -> bool:
+    """칸 여럿인 줄이 표의 머리 줄인지. 모든 칸이 알려진 머리·열 이름이거나, 직무·안내·회사 소개 머리가 둘 이상이고
+    나머지 칸이 열 이름처럼 생겼으면 머리 줄('모집 부문 / 채용인원 / 근무지'). '모집 직종 / 승무원'(머리 하나)은 머리와 값이다."""
+    if len(pieces) < 2:
+        return False
+    if all(kinds):
+        return True
+    strong = sum(k in ("job", "info", "block") for k in kinds)
+    return strong >= 2 and all(k or _label_like(p) for p, k in zip(pieces, kinds))
 # 혜택 항목: 쉼표 항목째 뺀다(직무 단락 안에 섞여도). 직무 이름과 겹치지 않게 문맥으로만(사회복지사·사내 소프트웨어는 직무)
 BENEFIT_ITEM = re.compile(
     r"복리\s*후생|(?<!사회)(?<!사회 )복지(?!사|관|시설|학)|휴가|휴직|수당|퇴직금|상여|인센티브|학자금|경조|명절|식대|통근|건강\s*검진|단체\s*보험"
@@ -194,12 +211,12 @@ def job_phrases(lines: list[str]) -> list[str]:
         if not pieces:
             continue
         kinds = [_head_kind(p) for p in pieces]
-        if all(kinds):
-            if len(pieces) == 1:
-                state = {"job": "job", "other": None, "label": None}.get(kinds[0], "block")
-                columns = None
-            else:
-                columns = kinds
+        if len(pieces) == 1 and kinds[0]:
+            state = {"job": "job", "other": None, "label": None}.get(kinds[0], "block")
+            columns = None
+            continue
+        if _header_row(pieces, kinds):
+            columns = [k or "label" for k in kinds]  # 모르는 열은 중립 열로 위치만 지킨다
             continue
         if any(kinds) or len(pieces) == 1:
             columns = None  # 표가 끝남
