@@ -217,33 +217,55 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<HomeData> _load() async {
+  int _loadId = 0;
+  (RecommendationList, Map<String, String>)? _preview;
+
+  Future<(HomeData, bool)> _load(int id) async {
     final repo = widget.repository;
-    final list = await repo.listRecommendations();
-    final categories = await repo.categoryNames();
+    late RecommendationList list;
+    late Map<String, String> categories;
     List<SavedEntry> saved = const [];
     UserProfile? profile;
+    var profileMissing = false;
     var majors = const <String, String>{};
-    try {
-      saved = await repo.listSaved();
-    } catch (_) {
-      // 저장 목록을 못 읽어도 추천은 보여준다.
-    }
-    _profileMissing = false;
-    try {
-      profile = await repo.getProfile();
-      _profileMissing = profile == null;
-      majors = {for (final m in await repo.dictionary('majors')) m.id: m.name};
-    } catch (_) {
-      // 프로필 줄만 빠진다.
-    }
     var picks = const MajorPickState();
-    try {
-      picks = await widget.briefingStore.majorPicks();
-    } catch (_) {
-      // 기기 저장소를 못 쓰면 답하지 않은 상태로 본다.
+
+    Future<void> recommendations() async {
+      list = await repo.listRecommendations();
+      categories = await repo.categoryNames();
+      if (mounted && id == _loadId && _data == null) {
+        setState(() => _preview = (list, categories));
+      }
     }
-    return HomeData(list: list, categories: categories, saved: saved, profile: profile, majors: majors, picks: picks);
+
+    Future<void> loadSaved() async {
+      try {
+        saved = await repo.listSaved();
+      } catch (_) {
+        // 저장 목록을 못 읽어도 추천은 보여준다.
+      }
+    }
+
+    Future<void> loadProfile() async {
+      try {
+        profile = await repo.getProfile();
+        profileMissing = profile == null;
+        majors = {for (final m in await repo.dictionary('majors')) m.id: m.name};
+      } catch (_) {
+        // 읽기 실패로 프로필 설정을 띄우지 않는다.
+      }
+    }
+
+    Future<void> loadPicks() async {
+      try {
+        picks = await widget.briefingStore.majorPicks();
+      } catch (_) {
+        // 기기 저장소를 못 쓰면 답하지 않은 상태로 본다.
+      }
+    }
+
+    await Future.wait([recommendations(), loadSaved(), loadProfile(), loadPicks()], eagerError: true);
+    return (HomeData(list: list, categories: categories, saved: saved, profile: profile, majors: majors, picks: picks), profileMissing);
   }
 
   /// 당겨서 새로 고침: 탭끼리 나눠 쓰는 응답도 버리고 서버에서 다시 받는다.
@@ -256,17 +278,21 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   /// 프로필 저장·공고 저장 후 다시 받는다. 이미 보이는 내용은 받는 동안 그대로 둔다.
   Future<void> reload() async {
+    final id = ++_loadId;
     try {
-      final data = await _load();
-      if (!mounted) return;
+      final (data, profileMissing) = await _load(id);
+      if (!mounted || id != _loadId) return;
       setState(() {
         _data = data;
+        _preview = null;
+        _profileMissing = profileMissing;
         _error = null;
       });
+      if (ModalRoute.of(context)?.isCurrent == false) return;
       if (_maybeSetupProfile()) return;
       _maybeShowBriefing(data);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || id != _loadId) return;
       if (_data != null) {
         showRefreshFailed(context, e); // 보이던 내용은 그대로 둔다
       } else {
@@ -385,7 +411,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
-    reload();
+    if (mounted) reload();
   }
 
   Future<void> _paste() async {
@@ -515,7 +541,43 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           },
         );
       }
-      return const HomeSkeleton();
+      final preview = _preview;
+      final rows = preview == null ? const <RecommendationEntry>[] : deadlineCandidates(preview.$1).take(homeWeekMax).toList();
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: _Header(
+              profile: null,
+              majors: const {},
+              onOpenProfile: widget.onOpenProfile,
+              onShare: _canShare ? _openShareSheet : null,
+            ),
+          ),
+          if (preview == null || rows.isEmpty)
+            const Expanded(child: HomeSkeleton())
+          else
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  SectionTitle(preview.$1.personalized ? '추천 공고' : '최신 공고'),
+                  const SizedBox(height: 10),
+                  HomeThumbCard(children: [
+                    for (final entry in rows)
+                      HomeThumbRow(
+                        row: HomeRow(notice: entry.notice, recommendation: entry.recommendation),
+                        categories: preview.$2,
+                        today: _today,
+                        personalized: preview.$1.personalized,
+                        onTap: () => _openNotice(entry.notice, entry.recommendation),
+                      ),
+                  ]),
+                ],
+              ),
+            ),
+        ],
+      );
     }
     return RefreshIndicator(onRefresh: refresh, child: _body(data));
   }

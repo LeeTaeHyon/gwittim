@@ -9,6 +9,7 @@ import 'package:gwittim/main.dart';
 import 'package:gwittim/ui/briefing_data.dart';
 import 'package:gwittim/ui/home_sections.dart';
 import 'package:gwittim/ui/home_widgets.dart';
+import 'package:gwittim/ui/skeleton.dart';
 import 'package:gwittim/ui/theme.dart';
 
 import 'case_fakes.dart';
@@ -43,6 +44,21 @@ class HomeRepo extends FakeCaseRepository {
     'majors' => const [DictionaryItem('ee', '전자공학과')],
     _ => const [],
   };
+}
+
+class SlowHomeRepo extends HomeRepo {
+  final recommendationsGate = Completer<RecommendationList>();
+  final savedGate = Completer<List<SavedEntry>>();
+  final profileGate = Completer<UserProfile?>();
+
+  @override
+  Future<RecommendationList> listRecommendations() => recommendationsGate.future;
+
+  @override
+  Future<List<SavedEntry>> listSaved() => savedGate.future;
+
+  @override
+  Future<UserProfile?> getProfile() => profileGate.future;
 }
 
 Notice detailOf(NoticeSummary s, {List<String> interests = const [], String? poster, String? sourceId}) => Notice(
@@ -95,6 +111,28 @@ Future<ApplicationCaseStore> pump(
 void main() {
   RecommendationList listOf(List<RecommendationEntry> items, {bool personalized = true}) =>
       RecommendationList(mode: personalized ? 'personalized' : 'latest', items: items, generatedAt: today);
+
+  testWidgets('서버 대기 중 머리줄을 쓰고 저장 목록·프로필이 늦어도 추천을 먼저 읽는다', (tester) async {
+    final repo = SlowHomeRepo();
+    await pump(tester, repo, settle: false);
+    expect(find.byTooltip('내 정보'), findsOneWidget);
+    expect(find.byType(HomeSkeleton), findsOneWidget);
+
+    final n = summaryOf('early', title: '먼저 도착한 공고', deadline: dateOnly('2026-12-03'));
+    repo.recommendationsGate.complete(listOf([rel(n)]));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(HomeSkeleton), findsNothing);
+    expect(findText(n.title), findsOneWidget);
+    expect(find.byTooltip('저장'), findsNothing);
+    expect(find.byType(HomeBriefCapsule), findsNothing);
+
+    repo.savedGate.complete([]);
+    repo.profileGate.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeBriefCapsule), findsOneWidget);
+    expect(find.byTooltip('저장'), findsOneWidget);
+  });
 
   group('지금 할 일 1건 고르기 (§5.1)', () {
     List<String> order(List<(NoticeSummary, CaseState)> items, {List<DateTime>? savedAt}) {
