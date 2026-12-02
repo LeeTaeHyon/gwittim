@@ -240,3 +240,57 @@ def test_job_words_stay_within_one_item():
     assert "marketer" not in job_fields("담당 업무 / 광고 매체 서버 소프트웨어 개발")["related_roles"]
     f = job_fields("담당 업무 / PC기기 판매, 자동차 수리")
     assert "hw_engineer" not in f["related_roles"] and "electronics_hw" not in f["interest_tags"]
+
+
+# ---- Codex 재검토(a748911) 재현 입력 ----
+
+def test_table_header_row_maps_next_row_by_column():
+    """표의 머리 줄('모집 직종 / 복리후생') 다음 줄 값은 같은 순서의 머리를 따른다: 직무 열은 쓰고 혜택 열은 뺀다."""
+    f = job_fields("모집 직종 / 복리후생\n소프트웨어 개발 / 외국어 교육 제공")
+    assert "software" in f["interest_tags"] and "software_developer" in f["related_roles"]
+    assert "mjc.computer_engineering" in f["related_majors"] and "global_language" not in f["interest_tags"]
+
+
+def test_info_word_removed_only_as_span():
+    """안내 낱말(급여·지원금·시각)은 그 부분만 지우고 직무 항목은 남긴다."""
+    f = job_fields("담당 업무 / 회계 및 급여 관리")
+    assert "finance_accounting" in f["interest_tags"] and "accountant" in f["related_roles"]
+    assert "mjc.tax_accounting" in f["related_majors"]
+    f = job_fields("담당 업무 / 사회복지 프로그램 운영 및 지원금 관리")
+    assert "education_welfare" in f["interest_tags"] and "social_worker" in f["related_roles"]
+    f = job_fields("소프트웨어 개발 1명 09:00~18:00")
+    assert "software" in f["interest_tags"] and "software_developer" in f["related_roles"]
+
+
+def test_value_under_job_header_kept_without_hint_word():
+    """직무 머리 바로 뒤 값은 직무 낱말 목록에 없어도 직무로 쓴다('승무원', 'UX')."""
+    f = job_fields("모집 직종 / 승무원")
+    assert "service" in f["related_roles"] and "mjc.aviation_service" in f["related_majors"]
+    assert "designer" in job_fields("모집 직무 / UX")["related_roles"]
+
+
+def test_numbered_section_headers():
+    """앞 번호가 붙은 머리('3. 복리후생', '2. 담당 업무')도 구역 머리로 본다."""
+    assert job_fields("담당 업무 / 회계 장부 관리\n3. 복리후생\n외국어 교육 제공")["interest_tags"] == ["finance_accounting"]
+    f = job_fields("회사소개\n반도체 제조 기업입니다\n2. 담당 업무\n회계 장부 관리")
+    assert "finance_accounting" in f["interest_tags"] and "electronics_hw" not in f["interest_tags"]
+
+
+def test_activity_benefit_paragraph_excluded():
+    """인턴·활동 공고의 '활동 혜택' 단락(머리가 줄에 홀로)은 다음 머리까지 뺀다."""
+    f = fields_for("활동 내용 / 회계 장부 관리\n활동 혜택\n소프트웨어 교육 제공", source_config("linkareer_activity"),
+                   "[합성 샘플] 인턴 모집")
+    assert "finance_accounting" in f["interest_tags"]
+    assert "software" not in f["interest_tags"] and "software_developer" not in f["related_roles"]
+
+
+def test_ad_ops_software_developer_is_not_marketer():
+    assert job_fields("담당 업무 / 광고 운영 소프트웨어 개발")["related_roles"] == ["software_developer"]
+
+
+def test_device_and_maintenance_of_different_tasks_not_joined():
+    """'사무기기 판매 및 매장 시설 유지보수'처럼 '및'으로 다른 업무를 이으면 전자 직무로 묶지 않는다. 기기 곁 '판매·유지보수'는 묶는다."""
+    f = job_fields("담당 업무 / 사무기기 판매 및 매장 시설 유지보수")
+    assert "electronics_hw" not in f["interest_tags"] and "hw_engineer" not in f["related_roles"]
+    f = job_fields("고용형태 / 사무기기 및 IT기기 판매·유지보수 정규직")
+    assert "electronics_hw" in f["interest_tags"] and "hw_engineer" in f["related_roles"]

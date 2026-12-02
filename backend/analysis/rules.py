@@ -74,36 +74,49 @@ BOARD_BOILERPLATE = re.compile(
     r"|이력서\s*및\s*자기\s*소개서\s*작성|채용\s*담당자에게\s*연락|^\[이미지\s*설명\]",
     re.I,
 )
-# 칸 하나가 통째로 구역 머리인 경우(칸 맨 앞의 짧은 표지. 문장 속 '근무하는'은 아님)
-# - 여러 줄 단락이 따라오는 회사 소개·복리후생·복지 머리: 다음 머리(직무 머리 또는 아래 안내 머리)까지 뺀다
-# - 급여·근무 조건·전형·접수·혜택 같은 안내 머리: 그 칸만 빼고, 빼던 단락도 끝낸다. 표를 글로 옮긴 본문은 머리 바로 뒤 칸이
-#   다른 열의 값('근무시간 / 기술영업 엔지니어')일 수 있고, 인턴·활동 공고는 '혜택' 뒤에 활동 내용이 이어져서 뒤 칸을 함께 빼지 않는다
-SKIP_BLOCK_HEAD = re.compile(
-    r"^\W*(?:회사\s*소개|기업\s*소개|기관\s*소개|회사\s*개요|기업\s*개요|회사\s*현황|복리\s*후생|복지(?:\s*(?:제도|혜택))?)\W*$"
+# 구역 머리: 칸 하나가 통째로 머리일 때만(앞 번호 '3.'·'2)'와 뒤 괄호 '(필수사항)'는 허용, 문장 속 '근무하는'은 아님)
+_HEAD = r"^\W*(?:\d\d?\s*[.)]\s*)?(?:{})(?:\s*\([^)]*\))?\W*$"
+# 회사 소개·복리후생·혜택: 내용이 여러 줄 단락으로 따라오는 머리
+BLOCK_HEAD = re.compile(_HEAD.format(
+    r"회사\s*소개|기업\s*소개|기관\s*소개|회사\s*개요|기업\s*개요|회사\s*현황|복리\s*후생|복지(?:\s*(?:제도|혜택))?|(?:활동\s*)?혜택|처우"
+))
+# 급여·근무 조건·전형·접수 같은 안내 머리
+INFO_HEAD = re.compile(_HEAD.format(
+    r"급여|연봉|근무\s*(?:조건|환경|시간|지|형태|요일)|근로\s*조건|전형\s*(?:절차|방법)?|채용\s*(?:절차|진행\s*과정|진행)|제출\s*서류"
+    r"|접수\s*(?:방법|기간)|문의|유의\s*사항|모집\s*인원|고용\s*형태"
+))
+_JOB_HEAD_WORDS = (
+    r"담당\s*업무|주요\s*업무|업무\s*내용|수행\s*업무|직무\s*내용|모집\s*(?:직종|부문|분야|직무)|채용\s*(?:분야|부문|직무)"
+    r"|활동\s*(?:내용|분야)|교육\s*내용|프로그램\s*내용|커리큘럼|\d+\s*(?:~\s*\d+\s*)?주\s*차|자격\s*요건|지원\s*자격|응시\s*자격|우대\s*사항|우대|전공"
 )
-INFO_HEAD = re.compile(
-    r"^\W*(?:급여|근무\s*(?:조건|환경|시간|지|형태)|전형\s*(?:절차|방법)?|채용\s*(?:절차|진행\s*과정|진행)|제출\s*서류|접수\s*방법|문의|유의\s*사항"
-    r"|(?:활동\s*)?혜택|처우)\W*$"
+JOB_HEAD = re.compile(_HEAD.format(_JOB_HEAD_WORDS))
+# 직무 머리로 시작하고 같은 칸에 값이 이어지는 경우('담당업무 회계 장부 관리')
+JOB_START = re.compile(r"^\W*(?:\d\d?\s*[.)]\s*)?(?:" + _JOB_HEAD_WORDS + r")")
+# 그 밖의 짧은 구역 머리('공모 부문', '활동 기간', '참가 자격', '모집 개요'): 빼던 단락을 끝내기만 한다
+# (채용으로 분류된 공모전·활동 공고는 직무 머리 없이 이런 머리로 구역이 나뉜다)
+OTHER_HEAD = re.compile(
+    r"^\W*(?:\d\d?\s*[.)]\s*)?[가-힣A-Za-z ]{0,8}(?:부문|분야|개요|내용|자격|대상|기간|일정|방법|안내|특전|시상|활동|참가|응모|과정)\W*$"
 )
-JOB_HEAD = re.compile(
-    r"^\W*(?:담당\s*업무|주요\s*업무|업무\s*내용|직무\s*내용|모집\s*(?:직종|부문|분야|직무)|자격\s*요건|지원\s*자격|응시\s*자격|우대\s*사항|우대|전공)"
-)
-# 채용·인턴 꼬리표 글에서 뺄 쉼표 항목 (rule-0.19). 직무 이름과 겹치지 않게 안내 문맥으로만 쓴다
-# (사회복지사·사내 소프트웨어·회계 서류·민원 접수·전화 상담은 직무다). 지원 조건용 INFO_LINE과 다르다.
-JOB_SKIP_PIECE = re.compile(
-    r"복리\s*후생|(?<!사회)(?<!사회 )복지(?!사|관|시설|학)|휴가|휴직|수당|퇴직금|상여|인센티브|학자금|경조|명절|식대|통근|건강\s*검진|지원금"
+# 혜택 항목: 쉼표 항목째 뺀다(직무 머리 아래 값에는 쓰지 않음). 직무 이름과 겹치지 않게 문맥으로만(사회복지사·사내 소프트웨어는 직무)
+BENEFIT_ITEM = re.compile(
+    r"복리\s*후생|(?<!사회)(?<!사회 )복지(?!사|관|시설|학)|휴가|휴직|수당|퇴직금|상여|인센티브|학자금|경조|명절|식대|통근|건강\s*검진|단체\s*보험"
     r"|(?:연차|보상|포상|복지|유연\s*근무|재택\s*근무|선택\s*근무|자율\s*출퇴근|안식)\s*제도|연차|출산\s*(?:휴가|지원|축하)|육아\s*(?:휴직|수당|지원)"
-    r"|사내\s*(?:복지|카페|식당|동호회|대출|어린이집|행사)|주차\s*(?:지원|가능|공간|비)|(?:교육|연수|자기\s*계발|도서|어학)\s*(?:비\s*)?지원(?!\s*업무)"
-    r"|급여|연봉|월급|임금|근무\s*(?:시간|지|지역|형태|조건|요일|예정)|근로\s*시간|휴일|\(?주\s*\d\s*일\)?|주소|\d{1,2}\s*:\s*\d{2}|\d[\d,]{3,}\s*원"
-    r"|[가-힣]+(?:특별시|광역시|시|도)\s+[가-힣]+(?:구|군|시)\s|[가-힣]+(?:로|길)\s*\d"
+    r"|사내\s*(?:복지|카페|식당|동호회|대출|어린이집|행사)|주차\s*(?:지원|가능|공간|비)|(?:교육|연수|자기\s*계발|도서|어학)\s*(?:비\s*)?(?:지원|제공)(?!\s*업무)"
+)
+# 안내 낱말: 항목째 버리지 않고 그 부분만 지운다('회계 및 급여 관리'는 회계, '소프트웨어 개발 1명 09:00~18:00'은 개발로 남음)
+INFO_SPAN = re.compile(
+    r"급여|연봉|월급|임금|근무\s*(?:시간|지|지역|형태|조건|요일|예정)|근로\s*시간|휴일|\(?주\s*\d\s*일\)?|주소"
+    r"|\d\d?\s*:\s*\d\d(?:\s*[~\-]\s*\d\d?\s*:\s*\d\d)?|\d[\d,]{3,}\s*(?:만\s*)?원|\d+\s*명"
+    r"|[가-힣]+(?:특별시|광역시|시|도)\s+[가-힣]+(?:구|군|시)|[가-힣]+(?:로|길)\s*\d+"
     # '담당자'는 연락처 문맥만('홍보 담당자 모집' 같은 직무 구절은 남긴다)
-    r"|연락\s*처|연락\s*바|이메일|e-?mail|전화\s*(?:번호|문의)|☎|\d{2,4}-\d{3,4}-\d{4}|@|(?:채용|인사)\s*담당자|담당자\s*(?:이메일|연락처|전화|메일|성명)"
+    r"|연락\s*처|연락\s*바[가-힣]*|이메일|e-?mail|전화\s*(?:번호|문의)|☎|\d{2,4}-\d{3,4}-\d{4}|\S+@\S+|(?:채용|인사)\s*담당자|담당자\s*(?:이메일|연락처|전화|메일|성명)"
     r"|제출\s*서류|서류\s*(?:전형|심사|제출|접수|합격|평가)|전형|면접|합격\s*(?:자|발표)|최종\s*합격|(?:채용|전형)\s*절차"
     r"|접수\s*(?:방법|기간|마감|처)|원서\s*접수|(?:온라인|이메일|방문)\s*접수|원서|채용\s*(?:진행|제목)|지원\s*방법|접수\s*마감|마감\s*일|마감\s*:"
-    r"|\d{4}\s*[.\-]\s*\d|\d{2}\.\d{1,2}\.\d{1,2}"
-    r"|이력서|자기\s*소개서|자소서|양식|유의\s*사항|허위|문의|공지\s*사항|필독|이미지\s*설명|모집\s*인원|회사\s*명|고용\s*형태"
+    r"|\d{4}\s*[.\-]\s*\d\d?(?:\s*[.\-]\s*\d\d?)?|\d\d\.\d\d?\.\d\d?"
+    r"|이력서|자기\s*소개서|자소서|양식|유의\s*사항|허위|문의|공지\s*사항|필독|이미지\s*설명|모집\s*인원|회사\s*명|고용\s*형태|지원금",
+    re.I,
 )
-# 직무 구절로 볼 낱말: 이 낱말이 없는 구절은 직무 근거가 아니다
+# 직무 구절로 볼 낱말: 머리 없는 값은 이 낱말이 있을 때만 직무 근거로 쓴다
 JOB_HINT = re.compile(
     r"엔지니어|개발|설계|연구|영업|마케팅|마케터|홍보|광고|브랜드|디자|기획|운영|관리|생산|제조|품질|정비|시공|상담|판매|제안|서비스|기술|업무|직무|직종|부문|분야"
     r"|전공|학과|계열|자격|경력|신입|유지\s*보수|설치|수리|분석|교육|강사|교사|간호|회계|세무|사무|공학|전자|전기|기계|반도체|소프트웨어|데이터|\bAI\b|\bIT\b|\bPC\b|토목|건설|보안|콘텐츠|영상|인턴|실습"
@@ -113,41 +126,93 @@ JOB_HINT = re.compile(
 _PIECE_SPLIT = r"\s+/\s*|\s*/\s+|\t|\s[-•○□◦▶·]\s|(?<!\d)\s*:\s*(?!\d)"
 
 
+def _head_kind(piece: str) -> str | None:
+    if BLOCK_HEAD.search(piece):
+        return "block"
+    if INFO_HEAD.search(piece):
+        return "info"
+    if JOB_HEAD.search(piece):
+        return "job"
+    if OTHER_HEAD.search(piece):
+        return "other"
+    return None
+
+
+def _job_value(piece: str, forced: bool) -> str | None:
+    """값 칸 하나를 정리한다. forced(직무 머리 아래 값)면 직무 낱말이 없어도 쓰고 혜택 항목도 빼지 않는다."""
+    items = []
+    for item in re.split(r",\s*", piece):
+        if not forced and BENEFIT_ITEM.search(item):
+            continue
+        item = INFO_SPAN.sub(" ", item).strip(" -·•:~→()[]")
+        if item:
+            items.append(item)
+    kept = ", ".join(items)
+    return kept if kept and (forced or JOB_HINT.search(kept)) else None
+
+
 def job_phrases(lines: list[str]) -> list[str]:
     """채용·인턴 본문에서 직무를 나타내는 구절만 남긴다 (rule-0.19). 표를 글로 옮긴 본문은 칸 순서가 섞여 있어
-    줄이 아니라 칸과 쉼표 항목으로 나눠 판단한다. 회사 소개·복리후생 머리(칸 맨 앞의 짧은 표지)부터 다음 머리까지와
-    게시판 안내·안내 항목은 뺀다. 머리가 문장 속에 있을 때('100명이 근무하는 기업')는 구역 표지로 보지 않는다."""
+    줄이 아니라 칸과 쉼표 항목으로 나눠 판단한다.
+
+    - 머리만 있는 줄이 칸 여럿이면 표의 머리 줄로 보고, 다음 줄 값을 같은 순서의 머리에 맞춘다(직무 열은 쓰고 혜택·안내 열은 뺀다)
+    - 머리가 줄에 홀로 있으면 단락 머리: 회사 소개·복리후생·혜택·안내 단락은 다음 머리까지 빼고, 직무 단락은 값을 직무로 쓴다
+    - 한 줄에 머리와 값이 섞이면 값은 앞 머리를 따른다. 단 안내 머리 뒤 값은 빼지 않는다(표를 글로 옮기며 다른 열 값이 붙을 수 있음,
+      '근무시간 / 기술영업 엔지니어'). 안내 낱말은 그 부분만 지운다
+    - 머리가 없는 값은 직무 낱말이 있을 때만 쓴다
+    """
     out: list[str] = []
-    skipping = False
+    state: str | None = None  # 단락 상태: "block"(빼는 단락) | "job"(직무 단락) | None
+    columns: list[str] | None = None
     for line in lines:
-        for piece in re.split(_PIECE_SPLIT, line):
-            piece = piece.strip()
-            if not piece or BOARD_BOILERPLATE.search(piece):
+        pieces = [p.strip() for p in re.split(_PIECE_SPLIT, line)]
+        pieces = [p for p in pieces if p and not BOARD_BOILERPLATE.search(p)]
+        if not pieces:
+            continue
+        kinds = [_head_kind(p) for p in pieces]
+        if all(kinds):
+            if len(pieces) == 1:
+                state = {"job": "job", "other": None}.get(kinds[0], "block")
+                columns = None
+            else:
+                columns = kinds
+            continue
+        row_columns, columns = columns, None
+        inline: str | None = None
+        for i, (piece, kind) in enumerate(zip(pieces, kinds)):
+            if kind:
+                inline = kind
+                state = "block" if kind == "block" else None
                 continue
-            if SKIP_BLOCK_HEAD.search(piece):
-                skipping = True
+            if row_columns is not None and i < len(row_columns):
+                context = row_columns[i]
+            elif inline:
+                context = inline
+            elif JOB_START.search(piece):
+                state, context = None, "job"
+            else:
+                context = state
+            if context == "block" or (context == "info" and row_columns is not None):
                 continue
-            if INFO_HEAD.search(piece):
-                skipping = False
-                continue
-            if JOB_HEAD.search(piece):
-                skipping = False
-            if skipping:
-                continue
-            items = [i for i in re.split(r",\s*", piece) if i and not JOB_SKIP_PIECE.search(i)]
-            kept = ", ".join(items)
-            if kept and JOB_HINT.search(kept):
+            kept = _job_value(piece, forced=context == "job")
+            if kept:
                 out.append(kept)
     return out
 
 
-# 채용·인턴 공고에서 더 보는 직무 낱말 (rule-0.19, D-078). 한 쉼표 항목 안에서만 함께 본다
-# 전자·하드웨어: 사무·IT·전자 기기의 설치·유지보수·수리·AS·기술 서비스, 필드·장비 엔지니어, 전기·전자 설비. 맨 '서비스 엔지니어'·'유지보수'는 아님.
+# 채용·인턴 공고에서 더 보는 직무 낱말 (rule-0.19, D-078)
+# 전자·하드웨어: 사무·IT·전자 기기의 설치·유지보수·수리·AS·기술 서비스(기기 바로 곁, '및'·쉼표로 다른 업무를 잇지 않을 때),
+# 필드·장비 엔지니어, 전기·전자 설비. 맨 '서비스 엔지니어'·'유지보수'는 아님.
 _DEVICE = r"(?:PC|IT|전자|사무)\s*[·ㆍ/및 ]*\s*(?:IT|전자|사무)?\s*기기"
 _DEVICE_SERVICE = r"설치|유지\s*보수|수리|\bAS\b|A/S|기술\s*서비스"
-JOB_HW = rf"{_DEVICE}[^\n,]{{0,30}}(?:{_DEVICE_SERVICE})|(?:{_DEVICE_SERVICE})[^\n,]{{0,30}}{_DEVICE}|필드\s*엔지니어|장비\s*엔지니어|전기\s*[·ㆍ/]?\s*전자\s*설비"
-# 직무 marketer: 마케팅 업무가 적힌 경우만. 영업·세일즈·광고 영업·광고 매체만으로는 붙이지 않는다.
-JOB_MARKETER = r"마케터|마케팅|홍보\s*(?:기획|업무|담당|운영|매니저|직|팀|활동|콘텐츠|대행|및|[·/])|광고\s*(?:기획|운영|대행|업무|담당)|브랜드\s*(?:마케팅|기획|매니저|관리|운영)|콘텐츠\s*기획|서포터즈"
+_NEAR = r"(?:(?!및|,)[^\n]){0,6}"
+JOB_HW = rf"{_DEVICE}{_NEAR}(?:{_DEVICE_SERVICE})|(?:{_DEVICE_SERVICE}){_NEAR}{_DEVICE}|필드\s*엔지니어|장비\s*엔지니어|전기\s*[·ㆍ/]?\s*전자\s*설비"
+# 직무 marketer: 마케팅 업무가 적힌 경우만. 영업·세일즈·광고 영업·광고 매체만으로는 붙이지 않고, 같은 항목이 개발·엔지니어 일이면
+# ('광고 운영 소프트웨어 개발') 마케터가 아니다.
+JOB_MARKETER = (
+    r"(?:마케터|마케팅|홍보\s*(?:기획|업무|담당|운영|매니저|직|팀|활동|콘텐츠|대행|및|[·/])|광고\s*(?:기획|운영|대행|업무|담당)"
+    r"|브랜드\s*(?:마케팅|기획|매니저|관리|운영)|콘텐츠\s*기획|서포터즈)(?![^\n,]*(?:개발|엔지니어|서버|시스템))"
+)
 
 CATEGORY_RULES = [
     ("volunteer", r"(?:자원\s*)?봉사자\s*(?:모집|지원)|봉사단\s*모집"),  # '놀이대회 자원봉사자 모집'은 대회가 아니다
