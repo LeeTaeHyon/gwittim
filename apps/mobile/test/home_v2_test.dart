@@ -338,6 +338,27 @@ void main() {
       expect(detailedReason(r(['role_match', 'interest_match']), notice, profile, names), '관심 분야 AI·데이터');
       expect(detailedReason(r(['interest_match']), notice, const UserProfile(interestIds: ['other']), names), isNull);
       expect(detailedReason(null, notice, profile, names), isNull);
+      // parts: 한 번 찾아 이름만(공고 탭 카드 첫 줄, A.1)·머리말 붙은 문구 둘 다. 전공은 둘 다 '… 전공'
+      expect(detailedReasonParts(r(['interest_match']), notice, profile, names)?.name, 'AI·데이터');
+      final roleNotice = Notice(
+        summary: n,
+        sourceId: null,
+        description: null,
+        applicationStart: null,
+        activityPeriod: null,
+        eligibility: notice.eligibility,
+        lastVerifiedAt: null,
+        relatedRoles: const ['r1'],
+        relatedMajors: const ['ee'],
+      );
+      expect(detailedReason(r(['role_match']), roleNotice, profile, names), '희망 직무 전자·전기 엔지니어');
+      expect(
+        detailedReasonParts(r(['role_match']), roleNotice, profile, names),
+        (name: '전자·전기 엔지니어', spoken: '희망 직무 전자·전기 엔지니어'),
+      );
+      expect(detailedReason(r(['major_match']), roleNotice, profile, names), '전자공학과 전공');
+      expect(detailedReasonParts(r(['major_match']), roleNotice, profile, names)?.name, '전자공학과 전공');
+      expect(detailedReasonParts(r(['interest_match']), notice, const UserProfile(interestIds: ['other']), names)?.name, isNull);
     });
   });
 
@@ -464,6 +485,48 @@ void main() {
       );
       expect(find.byType(HomeThumbRow), findsOneWidget);
       expect(find.descendant(of: find.byType(HomeThumbRow), matching: find.byType(PosterFill)), findsOneWidget);
+    });
+
+    // 12/2(A.2): 관련 이유가 있어도 줄 꼬리는 분류 이름. '관심 분야'·'관심·직무' 같은 이유는 화면 읽기에만
+    testWidgets('색 썸네일 줄 꼬리는 늘 분류 이름', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final n = summaryOf('f', deadline: dateOnly('2026-12-30'), title: '새 공고');
+      await pump(tester, HomeRepo(recommendations: [rel(n, reasons: ['interest_match', 'role_match'])]));
+      final row = find.byType(HomeThumbRow);
+      expect(row, findsOneWidget);
+      final texts = [
+        for (final t in tester.widgetList<Text>(find.descendant(of: row, matching: find.byType(Text))))
+          (t.data ?? t.textSpan!.toPlainText(includeSemanticsLabels: false)).replaceAll('⁠', '').replaceAll(' ', ' '),
+      ];
+      expect(texts, contains('12월 30일 · 공모전'));
+      expect(texts.where((t) => t.contains('관심') || t.contains('직무')), isEmpty);
+      // 화면 읽기: 보이는 분류도 읽고, 추천 이유는 그대로
+      expect(find.bySemanticsLabel(RegExp(r'^새 공고, 12월 30일, 공모전, 관심·직무 관련')), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('그 외 챙기는 공고 줄은 화면 읽기도 다음 할 일(분류 아님)', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final all = [for (var i = 0; i < 2; i++) summaryOf('s$i', deadline: dateOnly('2026-12-${10 + i}'), title: '공고 $i')];
+      await pump(tester, HomeRepo(saved: [for (final n in all) savedOf(n)]), cases: {
+        for (final n in all) n.noticeId: caseOf(n.noticeId, CaseState.saved),
+      });
+      await tester.tap(findTextContaining('그 외 챙기는 공고 1건'));
+      await tester.pumpAndSettle();
+      final row = find.byType(HomeThumbRow);
+      expect(row, findsOneWidget);
+      final meta = tester
+          .widgetList<Text>(find.descendant(of: row, matching: find.byType(Text)))
+          .map((t) => (t.data ?? t.textSpan!.toPlainText(includeSemanticsLabels: false)).replaceAll('⁠', '').replaceAll(' ', ' '))
+          .firstWhere((t) => t.contains(' · '));
+      String bare(String s) => s.replaceAll(RegExp(r'[\s ⁠]'), ''); // keepAll의 줄바꿈 막는 글자 빼고 비교
+      final next = bare(meta.split('·').last);
+      expect(next, isNotEmpty);
+      final label = tester.getSemantics(row).label;
+      expect(label, startsWith('공고 1, '));
+      expect(bare(label), endsWith(',$next'));
+      expect(label, isNot(contains('공모전')));
+      semantics.dispose();
     });
   });
 }

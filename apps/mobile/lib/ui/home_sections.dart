@@ -345,6 +345,16 @@ String? detailedReason(
   Notice notice,
   UserProfile? profile,
   Map<String, Map<String, String>> names,
+) => detailedReasonParts(r, notice, profile, names)?.spoken;
+
+/// [detailedReason]과 같은 이유를 한 번 찾아 두 꼴로 돌려준다(12/2, A.1).
+/// name: 머리말 없이 이름만('AI·데이터', 공고 탭 카드 첫 줄), spoken: '관심 분야 AI·데이터'(커버 카드·화면 읽기).
+/// 전공은 둘 다 '전자공학과 전공'.
+({String name, String spoken})? detailedReasonParts(
+  Recommendation? r,
+  Notice notice,
+  UserProfile? profile,
+  Map<String, Map<String, String>> names,
 ) {
   if (r == null || profile == null) return null;
   for (final code in _reasonOrder) {
@@ -353,16 +363,16 @@ String? detailedReason(
       case 'interest_match':
         final hit = notice.interestTags.where(profile.interestIds.contains).firstOrNull;
         final name = hit == null ? null : names['interests']?[hit];
-        if (name != null) return '관심 분야 $name';
+        if (name != null) return (name: name, spoken: '관심 분야 $name');
       case 'role_match':
         final hit = notice.relatedRoles.where(profile.targetRoleIds.contains).firstOrNull;
         final name = hit == null ? null : names['roles']?[hit];
-        if (name != null) return '희망 직무 $name';
+        if (name != null) return (name: name, spoken: '희망 직무 $name');
       case 'major_match':
         final id = profile.majorId;
         if (id != null && notice.relatedMajors.contains(id)) {
           final name = names['majors']?[id];
-          if (name != null) return '$name 전공';
+          if (name != null) return (name: '$name 전공', spoken: '$name 전공');
         }
     }
   }

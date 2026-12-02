@@ -977,7 +977,7 @@ class HomeThumbCard extends StatelessWidget {
 }
 
 /// 색 썸네일 줄. 누르면 리포트가 열린다.
-/// [caseMeta]면 메타가 '남은 날 · 다음 할 일'(그 외 챙기는 공고 펼침).
+/// 메타는 '남은 날 · 분류 이름', [caseMeta]면 '남은 날 · 다음 할 일'(그 외 챙기는 공고 펼침).
 class HomeThumbRow extends StatefulWidget {
   const HomeThumbRow({
     super.key,
@@ -1056,13 +1056,15 @@ class _HomeThumbRowState extends State<HomeThumbRow> {
       when = 'D-$left';
     }
     final reason = homeReason(row.recommendation, personalized: personalized);
-    final tail = caseMeta ? (row.view?.next?.text ?? '') : (reason.isNotEmpty ? reason : category);
+    // 꼬리는 지원 건이면 다음 할 일, 아니면 늘 분류 이름(12/2, A.2: '관심·직무·전공' 줄임말은 뜻이 바로 안 읽히고
+    // 구역 제목이 이미 '맞춤 공고'). 추천 이유는 화면 읽기에만 남긴다. 화면 읽기는 보이는 꼬리(분류·다음 할 일)도 읽는다
+    final tail = caseMeta ? (row.view?.next?.text ?? '') : category;
     final status = personalized ? row.recommendation?.eligibilityStatus : null;
     final spoken = [
       n.title,
       when,
+      if (tail.isNotEmpty) tail,
       if (!caseMeta && reason.isNotEmpty) '$reason 관련',
-      if (caseMeta && tail.isNotEmpty) tail,
       if (status != null) eligibilityLook(c, status).label,
     ].join(', ');
     return Semantics(
