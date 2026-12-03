@@ -43,7 +43,7 @@ class HomeData {
   final MajorPickState picks;
 }
 
-/// 홈 (D-009, D-050): 귀띔 말풍선(달라진 것의 건수) → 이번 주 마감 → 새 공고 → 마감이 먼 맞춤 공고 → 저장한 공고 마감 변경.
+/// 홈 (D-009, D-050): 귀띔 말풍선(달라진 것의 건수) → 이번 주 마감 → 새 공고 → 그 밖의 맞춤 공고 → 저장한 공고 마감 변경.
 /// 마감순 한 목록이고 같은 공고는 홈에서 한 번만 나온다. 줄을 고르는 계산은 [buildHomeSections].
 /// 추천 순서는 서버가 정한 그대로 쓰고, 전체 목록은 공고 탭에 있다 (2026-10-25 팀장 결정 Q1 B·Q3).
 class HomeScreen extends StatefulWidget {
@@ -72,7 +72,7 @@ class HomeScreen extends StatefulWidget {
   /// 서버에 프로필이 없을 때 처음 한 번 부른다 (로그인 모드의 첫 안내). 끝나면 홈을 다시 받는다.
   final Future<void> Function()? onSetupProfile;
 
-  /// '마감이 먼 맞춤 공고' 전체 보기 (공고 탭)
+  /// '그 밖의 맞춤 공고' 전체 보기 (공고 탭)
   final VoidCallback? onShowAll;
 
   /// '저장함에서 모두 보기' (저장함 탭)
@@ -624,7 +624,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         [
           pad(
             SectionTitle(
-              '마감이 먼 맞춤 공고',
+              '그 밖의 맞춤 공고',
               trailing: widget.onShowAll == null ? null : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
             ),
           ),

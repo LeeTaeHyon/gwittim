@@ -270,7 +270,7 @@ void main() {
 
     List<String> ids(List<HomeRow> rows) => [for (final r in rows) r.id];
 
-    test('저장한 공고는 지금 할 일로 가고, 이번 주·새 맞춤·마감이 먼 구역에는 나오지 않는다(홈에 한 번만)', () {
+    test('저장한 공고는 지금 할 일로 가고, 이번 주·새 맞춤·그 밖의 맞춤 구역에는 나오지 않는다(홈에 한 번만)', () {
       final h = build(
         [
           entry('겹침', deadline: '2026-10-19', reasons: interest, published: '2026-10-16'),
@@ -365,7 +365,7 @@ void main() {
       expect(many.nudge.fresh, 5); // 새 소식 숫자는 전체 수
     });
 
-    test('마감이 먼 맞춤 공고에는 7일 안 후보(화면 밖 포함)와 관련 이유 없는 공고가 없다', () {
+    test('그 밖의 맞춤 공고에는 7일 안 후보(화면 밖 포함)와 관련 이유 없는 공고가 없다', () {
       final h = build([
         for (var i = 1; i <= 12; i++) entry('임박$i', deadline: '2026-10-${17 + (i % 7)}', reasons: interest),
         entry('관련 없음', deadline: '2026-12-01'),
@@ -377,7 +377,7 @@ void main() {
       expect(ids(h.later), ['먼 것', '마감일 없음']);
     });
 
-    test('관련 공고가 없으면 마감이 먼 맞춤 공고를 채우지 않는다', () {
+    test('관련 공고가 없으면 그 밖의 맞춤 공고를 채우지 않는다', () {
       final h = build([entry('관련 없음', deadline: '2026-12-01'), entry('또', deadline: '2026-12-02')]);
       expect(h.later, isEmpty);
       expect(h.fresh, isEmpty);
@@ -394,7 +394,7 @@ void main() {
       expect(h.next, isNull);
     });
 
-    test('최신 모드: 새 맞춤·마감이 먼 구역 없이 목록 전체가 후보, 오늘 마감 숫자는 가로 목록과 지금 할 일을 센다', () {
+    test('최신 모드: 새 맞춤·그 밖의 맞춤 구역 없이 목록 전체가 후보, 오늘 마감 숫자는 가로 목록과 지금 할 일을 센다', () {
       final h = build(
         [
           for (var i = 0; i < 5; i++) entry('최신$i', deadline: '2026-10-${17 + i}', published: '2026-10-17'),

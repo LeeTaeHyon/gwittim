@@ -4,7 +4,7 @@ import 'briefing_data.dart';
 import 'case_view.dart';
 import 'format.dart';
 
-// 홈 구성 (D-067): 지금 할 일 → 이번 주 맞춤 기회(커버 카드) → 새 맞춤 공고 → 마감이 먼 맞춤 공고.
+// 홈 구성 (D-067): 지금 할 일 → 이번 주 맞춤 기회(커버 카드) → 새 맞춤 공고 → 그 밖의 맞춤 공고.
 // 같은 공고는 홈에 한 번만 나온다(위 구역이 먼저 가져간다). 화면과 떼어 둔 계산이다.
 // 점수는 쓰지 않고 서버가 준 추천 순서만 쓴다.
 
@@ -16,7 +16,7 @@ const homeWeekMax = 10;
 /// 새 맞춤 공고 줄 수
 const homeFreshRows = 3;
 
-/// 마감이 먼 맞춤 공고 줄 수
+/// 그 밖의 맞춤 공고 줄 수
 const homeLaterRows = 3;
 
 /// '그 외 챙기는 공고' 펼침 최대 줄 수
@@ -143,7 +143,7 @@ class HomeSections {
   /// 새 맞춤 공고 구역 줄
   final List<HomeRow> fresh;
 
-  /// 마감이 먼 맞춤 공고 구역 줄
+  /// 그 밖의 맞춤 공고 구역 줄
   final List<HomeRow> later;
 
   /// 오늘의 소식 네 목록 (홈 한 줄·브리핑 공용)
@@ -164,7 +164,7 @@ class HomeSections {
   /// 지금 할 일 카드에 오르는 1건
   HomeRow? get nowFirst => now.firstOrNull;
 
-  /// 홈에 나온 공고 ID (지금 할 일 전체, 가로 목록, 다음 마감, 새 맞춤 공고, 마감이 먼 맞춤 공고)
+  /// 홈에 나온 공고 ID (지금 할 일 전체, 가로 목록, 다음 마감, 새 맞춤 공고, 그 밖의 맞춤 공고)
   List<String> get rowIds => [
     for (final r in [...now, ...weekShown, ?next, ...fresh, ...later]) r.id,
   ];
