@@ -217,7 +217,7 @@ String? cleanEvidence(String? evidence) {
 }
 
 /// 결론 카드의 조건 값 (B1). 판정은 서버 값 그대로 쓰고, 개수는 체크리스트 줄에서 센다.
-/// 무엇을 확인할지는 바로 아래 이유 한 줄([verdictReasonLine])이 보인다(ui-round2 E.3, 1차 사용성 A의 원문 앞 14자를 대신함).
+/// 무엇을 확인할지는 바로 아래 이유 한 줄([verdictReasonLine])이 보인다(D-083, 1차 사용성 A의 원문 앞 14자를 대신함).
 /// 반환: (값, 판정). 판정은 'met'·'needs_check'·'not_met'.
 (String, String) verdictCondition(String status, List<CheckRow> rows) {
   switch (status) {
@@ -232,7 +232,7 @@ String? cleanEvidence(String? evidence) {
   }
 }
 
-/// 결론 카드 조건 줄 바로 아래 이유 한 줄 (ui-round2 E.3). 확인 필요면 첫 확인 줄, 미충족이면 첫 미충족 줄의
+/// 결론 카드 조건 줄 바로 아래 이유 한 줄 (D-083). 확인 필요면 첫 확인 줄, 미충족이면 첫 미충족 줄의
 /// 이름(항목 이름표, 없으면 줄 이름)과 원문 근거. 예: '직접 확인 · 국가기술자격증 취득을 희망하는 분'.
 /// 같은 상태 줄이 더 있으면 꼬리 ' 외 N개'. 충족·판정 없음·해당 줄 없음이면 null. 우대 사항(안내) 줄은 쓰지 않는다.
 /// 반환: (본문, 꼬리). 본문은 화면에서 두 줄을 넘으면 '…'로 줄이고 꼬리는 늘 보인다.
@@ -871,14 +871,14 @@ class _ReportScreenState extends State<ReportScreen> {
                               ),
                           ],
                         ),
-                        // 마감 날짜·남은 날은 첫 화면에서 이 줄 하나에만 (ui-round2 E.2)
+                        // 마감 날짜·남은 날은 첫 화면에서 이 줄 하나에만 (D-083)
                         _StatusLine(
                           line: reportStatusLine(
                             n,
                             today,
                             eventDay: sharedEventDay(notice),
                             pastEvent: isPastSharedEvent(notice),
-                            // 안내 글은 마감이 없는 게 당연하므로 '마감일 없음'을 두지 않는다 (D-068)
+                            // 안내 글은 마감이 없는 게 당연하므로 '상태 미확인'·'마감일 미상'을 두지 않는다 (D-068)
                             hideMissing: info,
                           ),
                         ),
@@ -920,7 +920,7 @@ class _ReportScreenState extends State<ReportScreen> {
               SliverPadding(
                 padding: const EdgeInsets.only(bottom: 24),
                 sliver: SliverList.list(
-                  // 순서(ui-round2 E.1, D-055 순서를 바꿈): 요약 → 추천 이유 → 지원 조건 → 상세 분석 → 일정 → 포스터·원문 확인 안내·관련 공지
+                  // 순서(D-083, D-055 순서를 바꿈): 요약 → 추천 이유 → 지원 조건 → 상세 분석 → 일정 → 포스터·원문 확인 안내·관련 공지
                   children: [
                     if (notice.description != null)
                       _SummaryBubble(
@@ -1040,7 +1040,7 @@ class _ReportScreenState extends State<ReportScreen> {
 /// 머리 상태 줄을 찾는 키 (테스트용)
 const reportStatusLineKey = ValueKey('report-status-line');
 
-/// 머리 상태 줄 (ui-round2 E.2): '모집 중 · 12월 10일 마감(D-8)'. 7일 안이면 남은 날 부분만 `urgent` 700.
+/// 머리 상태 줄 (D-083): '모집 중 · 12월 10일 마감(D-8)'. 7일 안이면 남은 날 부분만 `urgent` 700.
 /// 화면 읽기는 이 줄에서 마감을 한 번 읽는다.
 class _StatusLine extends StatelessWidget {
   const _StatusLine({required this.line});
@@ -1092,7 +1092,7 @@ const reportVerdictNameKey = ValueKey('report-verdict-name');
 /// 결론 카드 조건 줄 아래 이유 한 줄을 찾는 키 (테스트용)
 const reportVerdictReasonKey = ValueKey('report-verdict-reason');
 
-/// 결론 카드 (home-report-clarity-spec B1, ui-round2 E.1): 머리 상태 줄 아래에 조건(+ 이유 한 줄) → (혜택) → 추천.
+/// 결론 카드 (home-report-clarity-spec B1, D-083): 머리 상태 줄 아래에 조건(+ 이유 한 줄) → (혜택) → 추천.
 /// 조건 판정은 서버 값 그대로이고, 개수는 체크리스트와 같은 줄에서 센다. 마감은 머리 상태 줄이 맡아 여기에는 없다.
 /// 모집이 끝났거나(closed) 삭제된(removed) 공고는 카드가 없다(상태는 머리 상태 줄).
 class _Verdict extends StatelessWidget {
@@ -1461,7 +1461,7 @@ class _CaseCard extends StatelessWidget {
       border: Border.all(color: c.line),
     );
     final head = Text('내 지원', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.sub));
-    // 마감 날짜·남은 날은 머리 상태 줄 하나에만 둔다(ui-round2 E.2). 카드는 상태와 다음 행동만
+    // 마감 날짜·남은 날은 머리 상태 줄 하나에만 둔다(D-083). 카드는 상태와 다음 행동만
 
     // 끝난 건(신청함·안 함·마감 지남·모집 끝남·삭제됨): 한 줄로 낮게. 되돌릴 수 있으면 오른쪽에 되돌리기
     final step = caseSteps.indexOf(kase.state);
@@ -1658,7 +1658,7 @@ class _StaleBox extends StatelessWidget {
 class _ChangeBanner extends StatelessWidget {
   const _ChangeBanner({required this.entry, required this.headShowsNow});
 
-  /// 머리 상태 줄이 지금 마감 일시를 보이는가. 그러면 배너는 이전 마감만, 아니면(모집 끝남·삭제·마감일 없음) 예전처럼 '이전 → 지금'
+  /// 머리 상태 줄이 지금 마감 일시를 보이는가. 그러면 배너는 이전 마감만, 아니면(모집 끝남·삭제·마감일 미상) 예전처럼 '이전 → 지금'
   final bool headShowsNow;
 
   final SavedEntry entry;
@@ -1684,7 +1684,7 @@ class _ChangeBanner extends StatelessWidget {
                   '저장한 뒤 ${deadlineChangeText(entry)}',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.body),
                 ),
-                // 지금 마감을 바로 위 머리 상태 줄이 보이면 여기서는 이전 마감만 (ui-round2 E.2: 마감은 한 번)
+                // 지금 마감을 바로 위 머리 상태 줄이 보이면 여기서는 이전 마감만 (D-083: 마감은 한 번)
                 Text(
                   headShowsNow
                       ? '이전 마감 ${before == null ? '미상' : shortDate(before)}'
@@ -1791,7 +1791,7 @@ class _ChecklistState extends State<_Checklist> {
   }
 
   /// 확인할 줄(미충족·확인 필요)이 있고 충족 줄이 2개 이상이면 충족 줄들을 '충족 N개' 한 줄로 접는다 (B2).
-  /// 묶음 제목(ui-round2 E.1): 확인할 조건(미충족·확인 필요) → 충족한 조건 → 우대 사항·안내. 묶음이 둘 이상일 때만 단다.
+  /// 묶음 제목(D-083): 확인할 조건(미충족·확인 필요) → 충족한 조건 → 우대 사항·안내. 묶음이 둘 이상일 때만 단다.
   List<Widget> _lines(List<CheckRow> rows, int mets) {
     final lines = _rowLines(rows, mets);
     final groups = {for (final r in rows) checkGroupOf(r.state)};
@@ -2215,7 +2215,7 @@ class _Schedule extends StatelessWidget {
             '${shortDate(deadline)} · 신청 마감',
             dot: (left ?? 99) <= urgentDays ? _Dot.urgent : _Dot.main,
             bold: true,
-            // 남은 날은 머리 상태 줄에만 둔다(ui-round2 E.2). 시각 미상 안내는 여기
+            // 남은 날은 머리 상태 줄에만 둔다(D-083). 시각 미상 안내는 여기
             lines: [if (!deadline.hasTime) '공고에 마감 시각 없음', if (n.deadlineNote != null) n.deadlineNote!],
           ),
         ),

@@ -53,7 +53,7 @@ void main() {
     expect(find.text('내 지원'), findsNothing);
   });
 
-  // ui-round2 E.2: 마감 날짜·남은 날은 저장 전후 모두 머리 상태 줄 한 곳. 일정 구역은 요일이 붙은 날짜('12월 1일(화)')만 두고
+  // D-083: 마감 날짜·남은 날은 저장 전후 모두 머리 상태 줄 한 곳. 일정 구역은 요일이 붙은 날짜('12월 1일(화)')만 두고
   // 남은 날은 두지 않는다. 화면 읽기도 남은 날을 한 번만 읽는다
   group('마감은 화면 전체에서 한 번 (저장 전후)', () {
     final allTexts = find.byType(Text, skipOffstage: false);
@@ -69,7 +69,7 @@ void main() {
     for (final (name, deadline, line, md) in [
       ('시각 있음', seoul('2026-12-01', '10:00'), '모집 중 · 12월 1일 10:00 마감(D-7)', '12월 1일'),
       ('날짜만', dateOnly('2026-12-01'), '모집 중 · 12월 1일 마감(D-7)', '12월 1일'),
-      ('마감일 없음', null, '모집 중 · 마감일 없음', null),
+      ('마감일 미상', null, '모집 중 · 마감일 미상', null),
     ]) {
       testWidgets(name, (tester) async {
         final semantics = tester.ensureSemantics();

@@ -97,7 +97,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final button = find.bySemanticsLabel('포스터 크게 보기');
-      // 포스터는 일정 아래(ui-round2 E.5)라 첫 화면 밖이다. 목록이 그릴 때까지 내려간다
+      // 포스터는 일정 아래(D-083)라 첫 화면 밖이다. 목록이 그릴 때까지 내려간다
       await tester.scrollUntilVisible(button, 200, scrollable: _vertical.first);
       await tester.ensureVisible(button);
       final position = tester.state<ScrollableState>(_vertical.first).position;
@@ -157,7 +157,7 @@ void main() {
       home: ReportScreen(repository: repo, noticeId: 'n', openUrl: (_) async => true),
     ));
     await tester.pump();
-    // 포스터는 일정 아래(ui-round2 E.5)라 첫 화면 밖이다. 내려가 불러오는 자리를 본다
+    // 포스터는 일정 아래(D-083)라 첫 화면 밖이다. 내려가 불러오는 자리를 본다
     await tester.scrollUntilVisible(find.bySemanticsLabel('불러오는 중'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.bySemanticsLabel('불러오는 중'), findsWidgets);
     // 체크리스트는 포스터 위(결론 카드 아래)에 있다

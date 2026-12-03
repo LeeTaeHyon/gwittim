@@ -51,11 +51,11 @@ void main() {
     expect(findText('지난 행사'), findsWidgets);
   });
 
-  testWidgets('공용 공고는 그대로: 활동 시작·끝, 마감일 없음', (tester) async {
+  testWidgets('공용 공고는 그대로: 활동 시작·끝, 마감일 미상', (tester) async {
     await pumpReport(tester, _shared(start: _day('2026-12-14'), end: _day('2026-12-15'), source: 'mjc_www_notice'));
     expect(findText('활동 시작'), findsOneWidget);
     expect(findText('활동 끝'), findsOneWidget);
-    expect(statusLine(tester), '모집 중 · 마감일 없음');
+    expect(statusLine(tester), '모집 중 · 마감일 미상');
   });
 
   testWidgets('넘긴 공고의 기간 행사는 시작·끝으로 보인다', (tester) async {

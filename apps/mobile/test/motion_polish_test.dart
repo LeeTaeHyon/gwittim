@@ -186,7 +186,7 @@ void main() {
       tester.view.physicalSize = const Size(800, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      // 장면 시간표(카드 0~, 칩 2400~, 미리보기 4900~7300)를 analysisSceneSpeed배 빠르게 재생한다 (ui-round2 E.6)
+      // 장면 시간표(카드 0~, 칩 2400~, 미리보기 4900~7300)를 analysisSceneSpeed배 빠르게 재생한다 (D-083)
       expect(analysisSceneSpeed, 2);
       expect(analysisBeamMs, 600);
       final sceneEnd = analysisScenePlayMs;

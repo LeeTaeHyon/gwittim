@@ -38,12 +38,13 @@ String verdictDeadlineText(NoticeSummary n, DateTime today) {
   return days > 0 ? '$base · D-$days' : '$base · 마감 지남';
 }
 
-/// 공고 상세 머리 상태 줄 (ui-round2 E.2). 상세 첫 화면에서 마감 날짜·남은 날은 이 줄에만 보인다.
+/// 공고 상세 머리 상태 줄 (D-083). 상세 첫 화면에서 마감 날짜·남은 날은 이 줄에만 보인다.
 /// '모집 중 · 12월 10일 마감(D-8)', 시각이 확인됐으면 '12월 10일 17:00 마감(D-8)', 오늘이면 '(오늘)'.
-/// 날짜(서울 시간대로 확인된 시각이면 그 시각, 다른 시간대 시각은 그날 끝)가 지났으면 '11월 20일 마감(지남)', 날짜가 없으면 넘긴 공고의 행사일 → 원문 설명 → '마감일 없음'
-/// ([hideMissing]이면 상태만). 모집이 끝났거나 삭제된 공고는 상태 이름만.
-/// 모집 상태가 확인되지 않은 공고(`unknown`, 대개 마감일이 없는 학교 공지)는 '모집 중'으로 단정하지 않고 앞말 없이
-/// '마감일 없음'·'12월 10일 마감(D-8)'만 둔다. 보일 글이 없으면 빈 글(줄을 그리지 않음).
+/// 날짜(서울 시간대로 확인된 시각이면 그 시각, 다른 시간대 시각은 그날 끝)가 지났으면 '11월 20일 마감(지남)', 날짜가 없으면 넘긴 공고의 행사일 → 원문 설명 → '마감일 미상'
+/// (null은 미상이므로 '마감일 없음'으로 단정하지 않음). 모집이 끝났거나 삭제된 공고는 상태 이름만.
+/// 모집 상태가 확인되지 않은 공고(`unknown`, 대개 마감일이 없는 학교 공지)는 '모집 중'으로 단정하지 않고
+/// '상태 미확인 · 마감일 미상'·'상태 미확인 · 12월 10일 마감(D-8)'처럼 미확인임을 그대로 보인다.
+/// [hideMissing](넘긴 안내 글, D-068)이면 미확인 상태·미상 마감 말은 빼고, 보일 글이 없으면 빈 글(줄을 그리지 않음).
 /// [left]는 괄호 안 남은 날('D-8'·'오늘'), [urgent]는 7일 안(남은 날 부분만 강조).
 ({String text, String? left, bool urgent}) reportStatusLine(
   NoticeSummary n,
@@ -55,11 +56,11 @@ String verdictDeadlineText(NoticeSummary n, DateTime today) {
   if (n.lifecycleStatus == 'closed' || n.lifecycleStatus == 'removed') {
     return (text: pastEvent ? '지난 행사' : lifecycleLabel(n.lifecycleStatus), left: null, urgent: false);
   }
-  final state = n.lifecycleStatus == 'open' ? '모집 중' : null;
+  final state = n.lifecycleStatus == 'open' ? '모집 중' : (hideMissing ? null : lifecycleLabel(n.lifecycleStatus));
   String join(String? rest) => [?state, ?rest].join(' · ');
   final d = n.applicationDeadline;
   if (d == null) {
-    final rest = eventDay != null ? eventDayText(eventDay) : n.deadlineNote ?? (hideMissing ? null : '마감일 없음');
+    final rest = eventDay != null ? eventDayText(eventDay) : n.deadlineNote ?? (hideMissing ? null : '마감일 미상');
     return (text: join(rest), left: null, urgent: false);
   }
   // 날짜 차이는 달력 날짜끼리(UTC 자정) 센다. 기기 시간대의 서머타임으로 자정 사이가 23시간이어도 하루로 센다

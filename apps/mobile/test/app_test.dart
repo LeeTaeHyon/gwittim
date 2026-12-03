@@ -584,7 +584,7 @@ void main() {
     final stale = findTextContaining('마지막으로 확인');
     expect(stale, findsOneWidget);
     expect(tester.widget<Text>(stale).style!.color, GwColors.light.body);
-    // 원문 확인 안내(_StaleBox)는 일정·포스터 뒤, 관련 공지 앞으로 내려갔다 (ui-round2 E.5)
+    // 원문 확인 안내(_StaleBox)는 일정·포스터 뒤, 관련 공지 앞으로 내려갔다 (D-083)
     expect(tester.getTopLeft(stale).dy, greaterThan(tester.getTopLeft(find.text('지원 전 체크리스트')).dy));
     expect(tester.getTopLeft(stale).dy, greaterThan(tester.getTopLeft(find.text('일정')).dy));
     // 마감 날짜·남은 날은 머리 상태 줄에만 (D-13), 일정에는 날짜와 '신청 마감'만

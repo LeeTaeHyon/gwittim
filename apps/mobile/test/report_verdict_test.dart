@@ -180,7 +180,7 @@ void main() {
     });
   });
 
-  test('이유 한 줄 원문 근거: 글머리표를 떼고 공백을 모은다 (ui-round2 E.3)', () {
+  test('이유 한 줄 원문 근거: 글머리표를 떼고 공백을 모은다 (D-083)', () {
     expect(cleanEvidence('자격증 소지자'), '자격증 소지자');
     expect(cleanEvidence('  - 방진복,\n 방진모 착용가능한 자'), '방진복, 방진모 착용가능한 자');
     expect(cleanEvidence('※ 토목·건축 분야(관련 학과 졸업자 또는 졸업 예정자)'), '토목·건축 분야(관련 학과 졸업자 또는 졸업 예정자)');
@@ -337,15 +337,18 @@ void main() {
         recommendation: rec('met', results: const [_majorMet], reasons: const ['interest_match']),
       );
       expect(verdict(tester), ['조건', '조건 충족', '추천', '관심 분야 관련']);
-      expect(statusLine(tester), '10월 30일 마감(D-13)'); // 상태 미확인은 '모집 중'으로 단정하지 않는다
+      expect(statusLine(tester), '상태 미확인 · 10월 30일 마감(D-13)'); // 상태 미확인은 '모집 중'으로 단정하지 않고 미확인으로 보인다
     });
 
-    testWidgets('마감 날짜가 없으면 원문 설명, 설명도 없으면 마감일 없음', (tester) async {
+    testWidgets('마감 날짜가 없으면 원문 설명, 설명도 없으면 마감일 미상(null은 미상)', (tester) async {
       await pumpReport(tester, reportNotice(note: '예산 소진 시까지', lifecycle: 'unknown'), recommendation: rec('met'));
       expect(verdict(tester), ['조건', '조건 충족']);
-      expect(statusLine(tester), '예산 소진 시까지');
+      expect(statusLine(tester), '상태 미확인 · 예산 소진 시까지');
       await pumpReport(tester, reportNotice(), recommendation: rec('met'));
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
+      await pumpReport(tester, reportNotice(lifecycle: 'unknown'), recommendation: rec('met'));
+      expect(statusLine(tester), '상태 미확인 · 마감일 미상'); // 모르는 것을 '마감일 없음'으로 단정하지 않는다
+      expect(find.textContaining('마감일 없음'), findsNothing);
     });
 
     testWidgets('closed는 마감, removed는 삭제된 공고 한 줄만, 결론 카드는 없다', (tester) async {

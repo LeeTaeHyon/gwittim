@@ -477,7 +477,7 @@ void main() {
       await pumpReport(tester, repo);
       await tester.pumpAndSettle();
       expect(verdict(tester), isEmpty); // 판정 없음: 결론 카드 없이 머리 상태 줄만
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       expect(_skeleton, findsNothing);
       expect(findText('다시 시도'), findsNothing);
       expect(find.text('지원 전 체크리스트'), findsOneWidget);
@@ -545,7 +545,7 @@ void main() {
       expect(repo.eligCalls, 2); // 처음 + 다시 한 번
       expect(repo.noticeCalls, 2);
       expect(verdict(tester), isEmpty); // 판정 없음: 결론 카드 없이 머리 상태 줄만
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       expect(find.text('확인 필요'), findsNothing);
       expect(findText('다시 시도'), findsNothing);
       await tester.pump(const Duration(seconds: 20));
@@ -618,7 +618,7 @@ void main() {
       await tester.pump(const Duration(seconds: 7));
       expect(_skeleton, findsNothing);
       expect(verdict(tester), isEmpty); // 판정 없음: 결론 카드 없이 머리 상태 줄만
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       expect(findText('학교 공지에서 보기'), findsOneWidget);
       expect(findText('다시 시도'), findsNothing);
       expect(find.text('지원 전 체크리스트'), findsOneWidget);
@@ -635,7 +635,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(_skeleton, findsNothing);
       expect(verdict(tester), isEmpty); // 판정 없음: 결론 카드 없이 머리 상태 줄만
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       await tester.pumpAndSettle();
     });
 
@@ -649,7 +649,7 @@ void main() {
       await pumpReport(tester, repo);
       await tester.pumpAndSettle();
       expect(verdict(tester), isEmpty); // 판정 없음: 결론 카드 없이 머리 상태 줄만
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       expect(findText('다시 시도'), findsNothing);
     });
 
@@ -685,7 +685,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 1500)); // 8.1초: 판정 요청 시작 8초 지남
       expect(_skeleton, findsNothing);
       expect(verdict(tester), isEmpty); // 판정 없음: 결론 카드 없이 머리 상태 줄만
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       expect(find.text('지원 전 체크리스트'), findsOneWidget);
       final open = find.ancestor(of: findText('학교 공지에서 보기'), matching: find.byType(FilledButton));
       expect(tester.widget<FilledButton>(open).onPressed, isNotNull);
@@ -695,7 +695,7 @@ void main() {
       hang.complete(noticeV(2));
       await tester.pumpAndSettle();
       expect(verdict(tester), isEmpty); // 판정 없음: 결론 카드 없이 머리 상태 줄만
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       expect(tester.takeException(), isNull);
     });
 
@@ -759,7 +759,7 @@ void main() {
       expect(_skeleton, findsNothing);
       expect(find.text('[합성 샘플] 결론 카드 확인 공고'), findsWidgets);
       expect(verdict(tester), isEmpty); // 조건 줄 없음(결론 카드 자체가 없음)
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       expect(findText('프로필 미입력'), findsNothing);
       expect(find.text('지원 전 체크리스트'), findsOneWidget);
       final open = find.ancestor(of: findText('학교 공지에서 보기'), matching: find.byType(FilledButton));
@@ -769,7 +769,7 @@ void main() {
       expect(repo.eligCalls, 1);
       await tester.pumpAndSettle();
       expect(verdict(tester), isEmpty); // 판정 없음: 결론 카드 없이 머리 상태 줄만
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       expect(tester.takeException(), isNull);
     });
 
@@ -781,12 +781,12 @@ void main() {
       await tester.pump();
       expect(_skeleton, findsNothing);
       expect(verdict(tester), isEmpty); // 판정 없음: 결론 카드 없이 머리 상태 줄만
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       expect(find.text('지원 전 체크리스트'), findsOneWidget);
       late.complete(eligV(1)); // 한도 뒤 도착은 무시
       await tester.pumpAndSettle();
       expect(verdict(tester), isEmpty); // 판정 없음: 결론 카드 없이 머리 상태 줄만
-      expect(statusLine(tester), '모집 중 · 마감일 없음');
+      expect(statusLine(tester), '모집 중 · 마감일 미상');
       expect(repo.noticeCalls, 1);
       expect(tester.takeException(), isNull);
     });

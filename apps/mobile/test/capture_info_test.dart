@@ -87,8 +87,8 @@ void main() {
       expect(findText('지원 전 체크리스트'), findsNothing);
       expect(findText('조건 충족'), findsNothing);
       expect(findText('조건'), findsNothing);
-      expect(find.byKey(reportStatusLineKey), findsNothing); // 상태 미확인 안내 글은 단정할 상태·마감 말이 없어 줄이 없다
-      expect(findText('마감일 없음'), findsNothing);
+      expect(find.byKey(reportStatusLineKey), findsNothing); // 안내 글은 '상태 미확인'·'마감일 미상'을 두지 않아 줄이 없다
+      expect(findText('마감일 미상'), findsNothing);
       expect(_containing('마감일이 공고에 나와 있지 않습니다'), findsNothing);
       expect(find.byKey(reportVerdictKey), findsNothing); // 보일 줄이 없으면 결론 카드도 없다
       expect(findText('일정'), findsOneWidget); // 넘긴 날·오늘 일정은 그대로
@@ -116,7 +116,7 @@ void main() {
       expect(findText('안내 글'), findsNothing);
       expect(findText('지원 전 체크리스트'), findsOneWidget);
       expect(findText('조건 충족'), findsWidgets);
-      expect(statusLine(tester), '마감일 없음');
+      expect(statusLine(tester), '상태 미확인 · 마감일 미상');
       expect(_containing('마감일이 공고에 나와 있지 않습니다'), findsOneWidget);
     });
 
@@ -124,7 +124,7 @@ void main() {
       await _pumpShared(tester, _shared(kind: 'application'));
       expect(findText('안내 글'), findsNothing);
       expect(findText('지원 전 체크리스트'), findsOneWidget);
-      expect(statusLine(tester), '마감일 없음');
+      expect(statusLine(tester), '상태 미확인 · 마감일 미상');
     });
 
     testWidgets('저장 탭 목록 카드: 안내 글은 마감일 없음 대신 안내 글', (tester) async {
