@@ -225,7 +225,8 @@ void main() {
     }
 
     await toEnd(HomeScreen);
-    final homeLast = find.byType(CoverStrip).last;
+    // D-082: 저장 없는 샘플은 가로 목록 없이 첫 할 일 카드가 홈 맨 아래(이전: CoverStrip)
+    final homeLast = find.byType(FirstStepCard).last;
     expect(tester.getBottomLeft(homeLast).dy, lessThanOrEqualTo(barTop));
 
     await tester.tap(find.text('공고'));

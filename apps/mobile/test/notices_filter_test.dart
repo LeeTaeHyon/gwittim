@@ -1,8 +1,10 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/ui/notice_filters.dart';
 import 'package:gwittim/ui/notices_screen.dart';
+import 'package:gwittim/ui/theme.dart';
 
 import 'finders.dart';
 import 'notices_search_test.dart' show chip, pumpNotices;
@@ -201,6 +203,95 @@ void main() {
       await tester.pumpAndSettle();
       expect(findText('추천순'), findsOneWidget);
       expect(find.byType(NoticeCard), findsOneWidget);
+    });
+  });
+
+  // D-082: 검색·필터는 도구 칩(면 없이 테두리, 켜지면 cta 테두리 1.5), 전체·분류는 고르기 칩(면). 채워진 칩은 늘 하나
+  group('공고 탭 칩 (D-082)', () {
+    final c = GwColors.light;
+    final chipList = find.byWidgetPredicate((w) => w is ListView && w.scrollDirection == Axis.horizontal);
+
+    /// 칩 줄(가로 목록) 안의 칩 면(Material). 도구 칩과 고르기 칩 모두 둥근 사각형 모양이다.
+    Iterable<Material> chipMaterials(WidgetTester tester) => tester.widgetList<Material>(
+      find.descendant(
+        of: chipList,
+        matching: find.byWidgetPredicate((w) => w is Material && w.shape is RoundedRectangleBorder),
+      ),
+    );
+
+    Material materialOf(Finder inner) =>
+        find.ancestor(of: inner, matching: find.byType(Material)).evaluate().map((e) => e.widget as Material).first;
+
+    BorderSide sideOf(Material m) => (m.shape! as RoundedRectangleBorder).side;
+
+    Future<void> applyInDialog(WidgetTester tester, String label) async {
+      await tester.tap(chip('필터'));
+      await tester.pumpAndSettle();
+      final target = find.descendant(of: find.byType(NoticeFilterDialog), matching: findText(label));
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('적용'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('검색어가 없으면 검색 칩은 글자 없이 돋보기만, 화면 읽기 이름은 검색', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpNotices(tester, SampleNoticeRepository());
+      expect(findText('검색'), findsNothing); // 보이는 글자 없음
+      expect(find.byIcon(Icons.search_rounded), findsOneWidget);
+      expect(find.bySemanticsLabel('검색'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('도구 칩은 처음에 line 테두리 1(면 없음), 필터를 켜면 cta 테두리 1.5, 검색 칩은 그대로', (tester) async {
+      await pumpNotices(tester, SampleNoticeRepository());
+      var tool = materialOf(chip('필터'));
+      expect(tool.color, Colors.transparent);
+      expect(sideOf(tool).color, c.line);
+      expect(sideOf(tool).width, 1);
+      expect(sideOf(materialOf(find.byIcon(Icons.search_rounded))).color, c.line);
+
+      await applyInDialog(tester, '조건 충족');
+      tool = materialOf(chip('필터 1'));
+      expect(tool.color, Colors.transparent); // 켜져도 면은 채우지 않는다
+      expect(sideOf(tool).color, c.cta);
+      expect(sideOf(tool).width, 1.5);
+      expect(sideOf(materialOf(find.byIcon(Icons.search_rounded))).color, c.line);
+    });
+
+    testWidgets('정렬만 바꿔도 필터 칩이 켜진 테두리', (tester) async {
+      await pumpNotices(tester, SampleNoticeRepository());
+      await applyInDialog(tester, '마감 임박순');
+      final tool = materialOf(find.descendant(of: chipList, matching: findText('마감 임박순')));
+      expect(tool.color, Colors.transparent);
+      expect(sideOf(tool).color, c.cta);
+      expect(sideOf(tool).width, 1.5);
+    });
+
+    testWidgets('채워진(cta 면) 칩은 늘 하나: 처음엔 전체, 필터를 켜도 그대로, 분류를 고르면 그 분류', (tester) async {
+      await pumpNotices(tester, SampleNoticeRepository());
+      int filled() => chipMaterials(tester).where((m) => m.color == c.cta).length;
+      expect(filled(), 1);
+      expect(materialOf(chip('전체')).color, c.cta);
+
+      await applyInDialog(tester, '조건 충족');
+      expect(filled(), 1);
+      expect(materialOf(chip('전체')).color, c.cta);
+
+      final labels = tester
+          .widgetList<Text>(find.descendant(of: chipList, matching: find.byType(Text)))
+          .map((t) => t.data)
+          .whereType<String>()
+          .where((t) => t != '전체' && !t.startsWith('필터'))
+          .toList();
+      expect(labels, isNotEmpty);
+      await tester.tap(chip(labels.first));
+      await tester.pumpAndSettle();
+      expect(filled(), 1);
+      expect(materialOf(chip(labels.first)).color, c.cta);
+      expect(materialOf(chip('전체')).color, c.chip);
     });
   });
 }

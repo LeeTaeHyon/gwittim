@@ -1725,7 +1725,7 @@ class _Legend extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = TextStyle(fontSize: 12.5, color: context.gw.muted);
+    final style = TextStyle(fontSize: 12, color: context.gw.muted);
     Widget entry(Widget mark, String label) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [mark, const SizedBox(width: 6), Text(label, style: style)],

@@ -122,7 +122,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
               child: Text(
                 keepAll('추천 순서는 관심사·희망 직무·전공·졸업생 진로·마감 시기로 정합니다. 합격 가능성과는 관계없습니다.'),
-                style: TextStyle(fontSize: 12.5, height: 1.6, color: c.muted),
+                style: TextStyle(fontSize: 13, height: 1.6, color: c.muted),
               ),
             ),
           ],

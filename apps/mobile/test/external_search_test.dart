@@ -469,7 +469,7 @@ void main() {
     final repo = _Repo();
     await tester.runAsync(repo.preload);
     await pumpNotices(tester, repo);
-    await tester.tap(find.text('검색'));
+    await tester.tap(find.bySemanticsLabel('검색'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '없는검색어없는검색어');
     await tester.pump(const Duration(seconds: 1));

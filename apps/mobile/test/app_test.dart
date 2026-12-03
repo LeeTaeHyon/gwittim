@@ -553,16 +553,18 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 샘플(10/17)은 7일 안 마감이 없어 8~14일 안 가장 가까운 1건이 '다음 마감'이다 (D-050)
-    expect(find.text('다음 마감'), findsOneWidget);
-    expect(find.text('앞으로 2주'), findsOneWidget);
+    // 샘플(10/17)은 7일 안 마감이 없어 8~14일 안 가장 가까운 1건이 다음 마감이다 (D-050).
+    // 저장한 공고가 없는 맞춤 모드라 그 1건은 첫 할 일 카드로 올라가고 '다음 마감' 가로 목록은 없다 (D-082)
+    expect(find.text('첫 할 일'), findsOneWidget);
+    expect(find.text('다음 마감'), findsNothing);
+    expect(find.text('앞으로 2주'), findsNothing);
     expect(find.descendant(of: find.byType(HomeScreen), matching: find.byType(NoticeCard)), findsNothing);
     expect(find.textContaining('합격 가능성'), findsNothing); // 홈 끝 문구는 뺐다 (브리핑·리포트에만)
     expect(findText(projectTitle), findsOneWidget); // 같은 공고는 홈에서 한 번만
-    expect(findText('D-13'), findsOneWidget); // 커버 카드 마감 알약
-    expect(find.text('관심 분야 소프트웨어 개발'), findsOneWidget); // 상세 조회로 바뀐 추천 이유(처음 문구는 관심·직무·전공)
-    expect(find.text('새 맞춤 공고'), findsNothing); // 가로 목록에 이미 나온 공고는 새 맞춤 공고 구역에 없다
-    expect(find.text('그 밖의 맞춤 공고'), findsNothing); // 관련 공고가 이 하나뿐이다
+    expect(findTextContaining('D-13'), findsOneWidget); // 첫 할 일 카드 남은 날 배지 (D-082: 커버 카드 알약 대신)
+    expect(findTextContaining('관심 분야 소프트웨어 개발'), findsOneWidget); // 상세 조회로 바뀐 추천 이유(처음 문구는 관심·직무·전공). D-082: 첫 할 일 카드 조건 줄 안에 이어 붙는다
+    // 새 맞춤 공고·마감이 먼 맞춤 공고를 합친 구역(D-082): 가로 목록에 이미 나온 공고는 다시 없고, 관련 공고가 이 하나뿐이다
+    expect(find.text('그 밖의 맞춤 공고'), findsNothing);
     // 브리핑 한 줄: 오늘 마감 · 새 소식 숫자 (D-067)
     expect(findText('오늘 마감 없음 · 새 소식 1건'), findsOneWidget);
     expect(find.text('브리핑 다시 보기'), findsNothing);
@@ -912,7 +914,7 @@ void main() {
     expect(findTextContaining('합격 가능성과는 관계없습니다'), findsOneWidget);
     await tester.tap(find.text('확인'));
     await tester.pumpAndSettle();
-    expect(find.text('다음 마감'), findsOneWidget);
+    expect(find.text('첫 할 일'), findsOneWidget); // D-082: 저장 없는 샘플의 다음 마감 1건은 첫 할 일 카드로 올라온다(홈이 그려졌다는 표지)
     expect(findText('오늘 마감 없음 · 새 소식 1건'), findsOneWidget); // 닫은 뒤에도 한 줄에서 다시 열 수 있다
 
     await tester.pumpWidget(const SizedBox());
@@ -955,13 +957,14 @@ void main() {
       GwittimApp(repository: repo, openUrl: (_) async => true, today: today, briefingStore: noBriefing),
     );
     await tester.pumpAndSettle();
-    expect(find.text('다음 마감'), findsOneWidget);
+    // D-082: 저장 없는 샘플의 다음 마감 1건은 '다음 마감' 구역이 아니라 첫 할 일 카드로 올라온다. 표지만 바꿈
+    expect(find.text('첫 할 일'), findsOneWidget);
 
     repo.offline = true;
-    await tester.fling(find.text('다음 마감'), const Offset(0, 400), 1000);
+    await tester.fling(find.text('첫 할 일'), const Offset(0, 400), 1000);
     await tester.pumpAndSettle();
     expect(findText('새로 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.'), findsOneWidget);
-    expect(find.text('다음 마감'), findsOneWidget); // 보이던 내용은 그대로
+    expect(find.text('첫 할 일'), findsOneWidget); // 보이던 내용은 그대로
   });
 
   testWidgets('오류 시 상세 없이 안내와 재시도', (tester) async {
@@ -1050,7 +1053,7 @@ void main() {
     expect(thumb, findsNothing);
   });
 
-  testWidgets('알림톡 공고 카드는 말풍선 모양과 말풍선 아이콘, 게시판 공고는 일반 카드', (tester) async {
+  testWidgets('알림톡 공고 줄은 첫 줄에 말풍선 아이콘, 게시판 공고는 아이콘 없음', (tester) async {
     final board = entry('게시판 공고', deadline: '2026-10-30');
     final kakao = RecommendationEntry(
       recommendation: board.recommendation,
@@ -1078,10 +1081,11 @@ void main() {
         ),
       ),
     );
-    GwCard card(String title) => tester.widget(find.ancestor(of: findText(title), matching: find.byType(GwCard)));
-    expect(card('게시판 공고').bubble, isFalse);
-    expect(card('알림톡 공고').bubble, isTrue);
-    expect(find.byType(GwIcon), findsOneWidget);
+    // 공고 탭은 상자 없는 구분선 목록이라(D-082) 말풍선 카드 모양 대신 아이콘으로만 가른다
+    expect(find.byType(GwCard), findsNothing);
+    NoticeCard card(String title) => tester.widget(find.ancestor(of: findText(title), matching: find.byType(NoticeCard)));
+    expect(find.descendant(of: find.byWidget(card('게시판 공고')), matching: find.byType(GwIcon)), findsNothing);
+    expect(find.descendant(of: find.byWidget(card('알림톡 공고')), matching: find.byType(GwIcon)), findsOneWidget);
     expect(tester.widget<GwIcon>(find.byType(GwIcon)).semanticLabel, '카카오톡 알림톡');
   });
 }

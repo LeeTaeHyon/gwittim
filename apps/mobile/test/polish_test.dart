@@ -107,7 +107,7 @@ void main() {
       repo.gate.complete();
       await tester.pumpAndSettle();
       expect(find.byType(HomeSkeleton), findsNothing);
-      expect(find.text('다음 마감'), findsOneWidget);
+      expect(find.text('첫 할 일'), findsOneWidget); // D-082: 저장 없는 샘플의 다음 마감 1건은 첫 할 일 카드로 올라온다(홈이 그려졌다는 표지)
     });
 
     testWidgets('애니메이션 줄이기 설정이면 깜빡이지 않는다', (tester) async {
