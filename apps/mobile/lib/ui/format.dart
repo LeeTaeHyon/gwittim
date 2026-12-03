@@ -67,8 +67,8 @@ String verdictDeadlineText(NoticeSummary n, DateTime today) {
       .difference(DateTime.utc(today.year, today.month, today.day))
       .inDays;
   final base = '${d.day.month}월 ${d.day.day}일${d.hasTime ? ' ${d.time}' : ''} 마감';
-  // 지남은 '내 지원' 카드의 '마감 지남'과 같은 기준: 시각·시간대가 확인된 마감은 그 순간(기기 시간대와 무관),
-  // 날짜만 확인된 마감은 그날이 끝날 때. 기기 달력으로는 하루 지났어도 마감 순간 전이면 '(오늘)'
+  // 지남은 '내 지원' 카드의 '마감 지남'과 같은 기준: 서울 시간대로 시각이 확인된 마감은 그 순간(기기 시간대와 무관),
+  // 날짜만 확인됐거나 다른 시간대 시각이면 그날이 끝날 때(deadlineInstant가 Asia/Seoul만 다룸). 기기 달력으로는 하루 지났어도 마감 순간 전이면 '(오늘)'
   if (deadlinePassed(d, today)) return (text: '$base(지남)', left: null, urgent: false);
   final left = days <= 0 ? '오늘' : 'D-$days';
   return (text: join('$base($left)'), left: left, urgent: days <= urgentDays);
