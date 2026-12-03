@@ -281,7 +281,7 @@ class Recommendation {
     noticeVersion: m['notice_version'] as int?,
     score: (m['score'] as num?)?.toDouble(),
     eligibilityStatus: m['eligibility_status'] as String,
-    // 공고 1건 판정 응답(get_notice_eligibility)에는 reason_codes가 없다
+    // 공고 1건 판정 응답(get_notice_eligibility)에는 reason_codes가 있을 수도 없을 수도 있다(옛 서버는 없음)
     reasonCodes: [for (final r in (m['reason_codes'] as List?) ?? const []) r as String],
     conditionResults: [
       for (final c in (m['condition_results'] as List?) ?? const [])

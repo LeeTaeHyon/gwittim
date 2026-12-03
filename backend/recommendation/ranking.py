@@ -64,6 +64,32 @@ def matches(notice: dict, query: str | None = None, category: str | None = None)
     return not q or q in _compact(notice["title"]) or q in _compact(notice["summary"])
 
 
+def _score_and_reasons(notice: dict, profile: dict, status: str, today: date) -> tuple[float | None, list[str]]:
+    """추천 점수와 이유 코드. 맞춤 모드가 아니거나 점수가 없으면 개인 이유 없이 판정 이유만.
+    not_met이면 판정 이유 코드도 넣지 않는다(목록은 not_met을 빼므로 해당 코드가 없다)."""
+    reason_codes: list[str] = []
+    item_score = None
+    if has_personal_input(profile):
+        values = factors(notice, profile, today)
+        item_score = score(values)
+        if item_score is not None:
+            reason_codes += [code for name, code in _FACTOR_REASONS.items() if values[name] == 1.0]
+            if (values["major_prior"] or 0) >= MAJOR_PRIOR_REASON_MIN:
+                reason_codes.append("major_prior_match")
+            if values["timing"] == 1.0:
+                reason_codes.append("deadline_timing")
+    if status == "met":
+        reason_codes.append("eligibility_met")
+    elif status == "needs_check":
+        reason_codes.append("eligibility_needs_check")
+    return item_score, reason_codes
+
+
+def reason_codes_for(notice: dict, profile: dict, status: str, today: date) -> list[str]:
+    """추천 목록 항목과 같은 이유 코드(1건 판정 응답에도 쓴다, 추천 제외 규칙은 보지 않음)."""
+    return _score_and_reasons(notice, profile, status, today)[1]
+
+
 def recommend(
     notices: list[dict],
     profile: dict,
@@ -101,18 +127,7 @@ def recommend(
         if status == "not_met":
             continue
 
-        reason_codes = []
-        item_score = None
-        if mode == "personalized":
-            values = factors(notice, profile, today)
-            item_score = score(values)
-            if item_score is not None:
-                reason_codes += [code for name, code in _FACTOR_REASONS.items() if values[name] == 1.0]
-                if (values["major_prior"] or 0) >= MAJOR_PRIOR_REASON_MIN:
-                    reason_codes.append("major_prior_match")
-                if values["timing"] == 1.0:
-                    reason_codes.append("deadline_timing")
-        reason_codes.append("eligibility_met" if status == "met" else "eligibility_needs_check")
+        item_score, reason_codes = _score_and_reasons(notice, profile, status, today)
 
         items.append(
             {

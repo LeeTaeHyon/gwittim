@@ -1,7 +1,7 @@
 {
   "_expect": {
-    "keyword": "additionalProperties",
-    "path": ""
+    "keyword": "enum",
+    "path": "reason_codes/0"
   },
   "data": {
     "notice_id": "n_synthetic_0001",
@@ -30,7 +30,7 @@
     "generated_at": "2026-10-17T03:05:00Z",
     "ranking_version": "rank-0.8",
     "reason_codes": [
-      "eligibility_needs_check"
+      "eligibility_not_met"
     ]
   }
 }
