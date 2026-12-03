@@ -37,7 +37,8 @@ class Detail:
     posted_date: str | None
     attachments: list[str] = field(default_factory=list)
     body_text: str = ""
-    poster_url: str | None = None
+    poster_url: str | None = None  # 허용된 편집기 그림 첫 장. 공통 그림 거르기는 adapter가 한다 (common_images)
+    poster_candidates: list[str] = field(default_factory=list)  # 허용된 편집기 그림 전부, 본문 순서
     body_image_count: int = 0
     body_image_text_count: int = 0  # alt가 ALT_READ_CHARS 이상인 이미지 수
 
@@ -104,7 +105,7 @@ class DetailParser(HTMLParser):
     def __init__(self, page_url: str) -> None:
         super().__init__(convert_charrefs=True)
         self.page_url = page_url
-        self.poster: str | None = None
+        self.posters: list[str] = []
         self.has_body = False
         self.title_parts: list[str] = []
         self.fields: dict[str, str] = {}
@@ -134,8 +135,9 @@ class DetailParser(HTMLParser):
                 self.body_parts.append("\t")
             elif tag == "img":
                 self.images += 1
-                if self.poster is None:
-                    self.poster = poster_url(a.get("src") or "", self.page_url)
+                url = poster_url(a.get("src") or "", self.page_url)
+                if url and url not in self.posters:
+                    self.posters.append(url)
                 alt = _clean(a.get("alt") or "")
                 if len(alt) >= ALT_MIN_CHARS:
                     self.alts.append(alt)
@@ -236,7 +238,8 @@ def parse_detail(html: str, page_url: str = "") -> Detail:
         posted_date=date if date and _DATE.match(date) else None,
         attachments=p.attachments,
         body_text=body,
-        poster_url=p.poster,
+        poster_url=p.posters[0] if p.posters else None,
+        poster_candidates=p.posters,
         body_image_count=p.images,
         body_image_text_count=sum(len(alt) >= ALT_READ_CHARS for alt in p.alts),
     )

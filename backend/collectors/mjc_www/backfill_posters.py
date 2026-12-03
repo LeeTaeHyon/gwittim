@@ -7,12 +7,17 @@ import re
 import time
 from pathlib import Path
 
-from .adapter import BOARDS, http_fetch, view_url
+from .adapter import BOARDS, USER_AGENT, http_fetch, view_url
+from .common_images import image_digest, pick_poster
 from .parser import parse_detail
 
 
-def refresh(notices, *, fetch=http_fetch, delay=1.0, db=None):
-    """실패하거나 읽는 동안 게시본이 바뀐 공고는 보존한다. 분석기를 사용하지 않는다."""
+def refresh(notices, *, fetch=http_fetch, delay=1.0, db=None, digest=None):
+    """실패하거나 읽는 동안 게시본이 바뀐 공고는 보존한다. 분석기를 사용하지 않는다. 공통 안내 그림은 수집기와 같이 뺀다."""
+    if digest is None:
+        def digest(url, sizes):
+            time.sleep(delay)
+            return image_digest(url, sizes, user_agent=USER_AGENT)
     updated = checked = failed = 0
     for key, notice in notices.items():
         board = BOARDS.get(notice["source_id"])
@@ -34,7 +39,8 @@ def refresh(notices, *, fetch=http_fetch, delay=1.0, db=None):
                 if (current.get("source_url") != notice["source_url"]
                         or current.get("publication_status") != "published"):
                     continue
-            poster = parse_detail(fetch(url), url).poster_url
+            poster = pick_poster(board.source_id, parse_detail(fetch(url), url).poster_candidates, digest,
+                                 strict=True)  # 판별 실패면 기존 값 보존
             if db is not None and current.get("poster_url") != poster:
                 ref.update({"poster_url": poster or firestore.DELETE_FIELD},
                            option=db.write_option(last_update_time=snap.update_time))

@@ -17,6 +17,7 @@ from pathlib import PurePosixPath
 from backend.collectors.common import content_hash
 from backend.sources import source_config
 
+from .common_images import Digest, common_images, image_digest, pick_poster
 from .parser import parse_detail, parse_list
 
 BASE_URL = "https://www.mjc.ac.kr"
@@ -112,8 +113,12 @@ def collect(
     fetch: Fetcher = http_fetch,
     delay: float = 1.0,
     collected_at: str | None = None,
+    digest: Digest | None = None,
 ) -> tuple[list[dict], list[str]]:
-    """(RawNotice 목록, 오류 목록). 한 공고의 실패가 나머지를 막지 않는다. 요청 사이에 delay초 쉰다."""
+    """(RawNotice 목록, 오류 목록). 한 공고의 실패가 나머지를 막지 않는다. 요청 사이에 delay초 쉰다.
+
+    공통 안내 그림이 등록된 게시판만 포스터 후보 그림을 받아 판별한다(common_images). 판별 실패는 숨기지 않는다.
+    """
     raws, errors, seen = [], [], set()
     first = True
 
@@ -123,6 +128,14 @@ def collect(
             time.sleep(delay)
         first = False
         return fetch(url)
+
+    if digest is None:
+        def digest(url: str, sizes: frozenset[int]) -> str | None:
+            if delay:
+                time.sleep(delay)
+            return image_digest(url, sizes, user_agent=USER_AGENT)
+
+    check_posters = bool(common_images(board.source_id)) and source_config(board.source_id).poster
 
     for page in range(1, pages + 1):
         try:
@@ -142,6 +155,8 @@ def collect(
             except Exception as e:
                 errors.append(f"{row.data_idx}: {type(e).__name__}")
                 continue
+            if check_posters and detail.poster_candidates:
+                detail.poster_url = pick_poster(board.source_id, detail.poster_candidates, digest)
             raws.append(to_raw_notice(board, row.data_idx, url, row, detail, collected_at or _now()))
     return raws, errors
 
