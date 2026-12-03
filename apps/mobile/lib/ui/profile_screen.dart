@@ -1164,7 +1164,7 @@ class _ReminderRow extends StatelessWidget {
                       keepAll(
                         denied
                             ? '기기 설정에서 귀띔 알림을 허용해야 알림이 옵니다.'
-                            : '저장하거나 넘긴 공고의 신청 시작·마감 전에 이 기기에서 알립니다. 서버로 보내지 않습니다.',
+                            : '저장하거나 넘긴 공고의 신청 시작·마감 전에 이 기기에서 알립니다. 알림 예약은 이 기기에만 저장됩니다.',
                       ),
                       style: TextStyle(fontSize: 13, height: 1.5, color: denied ? c.urgent : c.muted),
                     ),
@@ -1228,7 +1228,7 @@ class _ReminderTimings extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            keepAll('오전 9시에 알립니다. 10시 전 마감이면 마감 당일 알림은 전날 저녁 8시입니다. 준비 중이고 할 일이 남은 공고는 7일·3일 전에도 알립니다.'),
+            keepAll('모두 오전 9시에 알립니다. 오전 10시 전에 마감하는 공고는 마감 당일 알림이 전날 저녁 8시에 옵니다. 준비 중인 공고는 할 일이 남아 있으면 7일·3일 전에도 알립니다.'),
             style: TextStyle(fontSize: 13, height: 1.5, color: c.muted),
           ),
         ],
