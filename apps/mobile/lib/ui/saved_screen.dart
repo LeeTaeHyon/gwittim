@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/application_case.dart';
 import '../data/cached_repository.dart';
 import '../data/models.dart';
+import '../data/reminders.dart';
 import '../data/repository.dart';
 import '../data/shared_notices.dart';
 import '../share/share_services.dart';
@@ -274,8 +275,10 @@ class SavedScreenState extends State<SavedScreen> {
     final api = sharedApiOf(widget.repository);
     if (api == null) return;
     final messenger = ScaffoldMessenger.of(context);
+    final reminders = ReminderScope.read(context);
     try {
       await api.deleteShared(item.id);
+      reminders?.refresh(); // 지운 공고의 마감 알림을 거둔다(D-084)
       if (mounted) setState(() => _shared = [..._shared]..removeWhere((e) => e.id == item.id));
       _say(messenger, '넘긴 공고가 삭제되었습니다.');
     } catch (err) {

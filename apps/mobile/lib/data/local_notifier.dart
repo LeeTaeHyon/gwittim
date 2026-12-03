@@ -91,21 +91,32 @@ class LocalNotifier implements ReminderNotifier {
     return true;
   }
 
+  static const _details = NotificationDetails(
+    android: AndroidNotificationDetails(
+      _channelId,
+      '마감 알림',
+      channelDescription: '저장한 공고의 신청 시작·마감 전에 알립니다.',
+      importance: Importance.defaultImportance,
+      priority: Priority.defaultPriority,
+    ),
+    iOS: DarwinNotificationDetails(),
+  );
+
+  /// 예약 확인 알림(D-084). id 0을 써서 예약 알림(1부터)과 겹치지 않고, 다음 확인 알림이 덮어쓴다.
+  @override
+  Future<void> showNow({required String title, required String body, required String payload}) async {
+    await init();
+    if (!_ready) return;
+    await _plugin.show(id: 0, title: title, body: body, notificationDetails: _details, payload: payload);
+  }
+
   @override
   Future<void> replaceAll(List<PlannedReminder> plan) async {
     await init();
     if (!_ready) return;
-    await _plugin.cancelAll();
-    const details = NotificationDetails(
-      android: AndroidNotificationDetails(
-        _channelId,
-        '마감 알림',
-        channelDescription: '저장한 공고의 신청 시작·마감 전에 알립니다.',
-        importance: Importance.defaultImportance,
-        priority: Priority.defaultPriority,
-      ),
-      iOS: DarwinNotificationDetails(),
-    );
+    // 예약만 지운다(이미 뜬 알림·예약 확인 알림은 알림창에 남긴다)
+    await _plugin.cancelAllPendingNotifications();
+    const details = _details;
     for (final (i, p) in plan.indexed) {
       await _plugin.zonedSchedule(
         id: i + 1,

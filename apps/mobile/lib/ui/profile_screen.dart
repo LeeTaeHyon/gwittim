@@ -376,6 +376,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Divider(height: 1, color: c.line),
                   ),
                   _ReminderRow(service: reminders),
+                  if (reminders.enabled) _ReminderTimings(service: reminders),
                 ],
                 if (widget.onSignOut != null && GuestScope.of(context)) ...[
                   Padding(
@@ -1163,7 +1164,7 @@ class _ReminderRow extends StatelessWidget {
                       keepAll(
                         denied
                             ? '기기 설정에서 귀띔 알림을 허용해야 알림이 옵니다.'
-                            : '저장한 공고의 신청 시작·마감 전에 이 기기에서 알립니다. 서버로 보내지 않습니다.',
+                            : '저장하거나 넘긴 공고의 신청 시작·마감 전에 이 기기에서 알립니다. 서버로 보내지 않습니다.',
                       ),
                       style: TextStyle(fontSize: 13, height: 1.5, color: denied ? c.urgent : c.muted),
                     ),
@@ -1184,6 +1185,53 @@ class _ReminderRow extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 설정 > 마감 알림 > 알림 받을 때 (D-084). 날짜 단위로 여러 개 고른다. 마지막 하나는 끄지 못한다.
+class _ReminderTimings extends StatelessWidget {
+  const _ReminderTimings({required this.service});
+
+  final ReminderService service;
+
+  void _toggle(ReminderKind kind) {
+    final now = service.timings;
+    if (now.contains(kind)) {
+      if (now.length == 1) return; // 알림을 아예 받지 않으려면 위 스위치를 끈다
+      service.setTimings({...now}..remove(kind));
+    } else {
+      service.setTimings({...now, kind});
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    final timings = service.timings;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '알림 받을 때',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub),
+          ),
+          const SizedBox(height: 4),
+          AnswerChipWrap(
+            children: [
+              for (final (kind, label) in reminderChoices)
+                AnswerChip(label: label, selected: timings.contains(kind), onTap: () => _toggle(kind)),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            keepAll('오전 9시에 알립니다. 10시 전 마감이면 마감 당일 알림은 전날 저녁 8시입니다. 준비 중이고 할 일이 남은 공고는 7일·3일 전에도 알립니다.'),
+            style: TextStyle(fontSize: 13, height: 1.5, color: c.muted),
+          ),
+        ],
       ),
     );
   }
