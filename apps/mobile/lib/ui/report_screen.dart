@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../data/application_case.dart';
 import '../data/cached_repository.dart' show forgetCachedNotice;
@@ -789,7 +791,8 @@ class _ReportScreenState extends State<ReportScreen> {
     final cases = ApplicationCaseScope.maybeOf(context);
     final kase = cases?[widget.noticeId];
     if (cases != null && kase != null) _recordSeen(cases, kase, n);
-    final seenChange = kase != null && _seenAtOpen == deadlineKey(n.applicationDeadline);
+    // 화면을 열 때 읽은 '본 마감'은 저장을 취소해 지원 건이 사라져도 그대로 쓴다(숨겼던 변경 배너가 다시 나와 내용이 밀리지 않게)
+    final seenChange = _seenRecorded && _seenAtOpen == deadlineKey(n.applicationDeadline);
     final changed = _savedEntry != null && _savedEntry!.deadlineChanged && !seenChange ? _savedEntry : null;
     final c = context.gw;
     final checks = checklistRows(notice, rec, _profileValue);
@@ -798,115 +801,130 @@ class _ReportScreenState extends State<ReportScreen> {
     return Column(
       children: [
         Expanded(
-          child: ListView(
-            padding: const EdgeInsets.only(bottom: 24),
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
+          child: CustomScrollView(
+            slivers: [
+              SliverList.list(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Pill(_categories[n.category] ?? n.category, tone: PillTone.neutral),
-                        if (info) const Pill('안내 글', tone: PillTone.neutral),
-                        _statusPill(n, today, pastEvent: isPastSharedEvent(notice)),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      keepTitle(n.title),
-                      style: TextStyle(fontSize: 24, height: 1.42, fontWeight: FontWeight.w700, color: c.ink),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          sourceNames[notice.sourceId] ?? '학교 공지',
-                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            Pill(_categories[n.category] ?? n.category, tone: PillTone.neutral),
+                            if (info) const Pill('안내 글', tone: PillTone.neutral),
+                            _statusPill(n, today, pastEvent: isPastSharedEvent(notice)),
+                          ],
                         ),
-                        if (n.published != null)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.calendar_today_rounded, size: 14, color: c.muted),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${shortDate(n.published!)} ${widget.shared != null ? '넘김' : n.sourceUrl == null ? '발송' : '게시'}',
-                                style: TextStyle(fontSize: 14, color: c.muted),
+                        const SizedBox(height: 12),
+                        Text(
+                          keepTitle(n.title),
+                          style: TextStyle(fontSize: 24, height: 1.42, fontWeight: FontWeight.w700, color: c.ink),
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              sourceNames[notice.sourceId] ?? '학교 공지',
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub),
+                            ),
+                            if (n.published != null)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.calendar_today_rounded, size: 14, color: c.muted),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '${shortDate(n.published!)} ${widget.shared != null ? '넘김' : n.sourceUrl == null ? '발송' : '게시'}',
+                                    style: TextStyle(fontSize: 14, color: c.muted),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
+                          ],
+                        ),
                       ],
                     ),
+                  ),
+                  _Verdict(
+                    notice: n,
+                    recommendation: rec,
+                    rows: checks,
+                    today: today,
+                    eventDay: sharedEventDay(notice),
+                    pastEvent: isPastSharedEvent(notice),
+                    info: info,
+                    benefits: widget.shared?.benefits ?? const [],
+                    conditionPending: _eligPending,
+                  ),
+                ],
+              ),
+              // 저장·저장 취소로 카드가 생기거나 사라져도 보던 줄이 밀리지 않게, 카드 자리는 늘 두고
+              // 보이는 영역 위에서 높이가 바뀌면 같은 프레임에 스크롤 위치를 그만큼 옮긴다
+              _ScrollAnchoredBox(
+                child: cases != null && kase != null
+                    ? _CaseCard(
+                        view: caseView(n, kase, now: today),
+                        todoLeft: todoLeftText(cases, widget.noticeId, caseView(n, kase, now: today)),
+                        kase: kase,
+                        onStart: () => _caseAction(cases.startPreparing),
+                        onApplied: () => _caseAction(cases.markApplied, done: '신청 완료로 표시했습니다.'),
+                        onSkip: () => _caseAction(cases.markSkipped, done: '이번엔 안 함으로 표시했습니다.'),
+                        onUndo: () => _caseAction(cases.undo),
+                        onOpen: _open,
+                      )
+                    : null,
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.only(bottom: 24),
+                sliver: SliverList.list(
+                  children: [
+                    if (notice.description != null)
+                      _SummaryBubble(
+                        text: notice.description!,
+                        sourceId: notice.sourceId,
+                        wasPlayed: () => _summaryPlayed,
+                        onPlayed: () => _summaryPlayed = true,
+                      ),
+                    // D-006: 원문 확인이 24시간을 넘으면 요약 바로 아래에 알린다. 원문은 아래 '학교 공지에서 보기'(교외 공고는 '원문에서 보기')로 연다.
+                    // 알림톡은 보낸 뒤 바뀌지 않으므로 원문 재확인 안내를 하지 않는다 (D-019)
+                    if (n.sourceUrl != null)
+                      if (staleNotice(notice.lastVerifiedAt, DateTime.now().toUtc()) case final stale?) _StaleBox(text: stale),
+                    if (changed != null) _ChangeBanner(entry: changed),
+                    if (notice.posterUrl case final url?) NoticePoster(key: ValueKey(url), url: url),
+                    if (!info)
+                      if (_eligPending)
+                        const _ChecklistPlaceholder()
+                      else
+                        _Checklist(
+                          rows: checks,
+                          status: rec?.eligibilityStatus,
+                          notice: notice,
+                        ),
+                    if (widget.shared == null)
+                    AnalysisAction(
+                      loaded: _agentLoaded,
+                      credits: _credits,
+                      analysis: _analysis,
+                      receivedAt: _credits?.analysisReceivedAt(widget.noticeId),
+                      onStart: () => _startAnalysis(notice),
+                      onOpenResult: () => _openAnalysis(notice, _analysis!),
+                      onOpenCredits: _openCredits,
+                      wasPlayed: () => _actionPlayed,
+                      onPlayed: () => _actionPlayed = true,
+                    ),
+                    _Schedule(notice: notice, today: today, info: info),
+                    // 목록에서 왔든 1건 판정에서 왔든 이유 코드가 있으면 같은 문장(옛 서버 판정 응답은 코드가 없어 구역 없음)
+                    if (rec != null && widget.shared == null && _hasPersonalReason(rec)) _Reasons(recommendation: rec),
+                    if (notice.relatedNotices.isNotEmpty) _Related(notices: notice.relatedNotices, onOpen: _openRelated),
                   ],
                 ),
               ),
-              _Verdict(
-                notice: n,
-                recommendation: rec,
-                rows: checks,
-                today: today,
-                eventDay: sharedEventDay(notice),
-                pastEvent: isPastSharedEvent(notice),
-                info: info,
-                benefits: widget.shared?.benefits ?? const [],
-                conditionPending: _eligPending,
-              ),
-              if (cases != null && kase != null)
-                _CaseCard(
-                  view: caseView(n, kase, now: today),
-                  todoLeft: todoLeftText(cases, widget.noticeId, caseView(n, kase, now: today)),
-                  kase: kase,
-                  onStart: () => _caseAction(cases.startPreparing),
-                  onApplied: () => _caseAction(cases.markApplied, done: '신청 완료로 표시했습니다.'),
-                  onSkip: () => _caseAction(cases.markSkipped, done: '이번엔 안 함으로 표시했습니다.'),
-                  onUndo: () => _caseAction(cases.undo),
-                  onOpen: _open,
-                ),
-              if (notice.description != null)
-                _SummaryBubble(
-                  text: notice.description!,
-                  sourceId: notice.sourceId,
-                  wasPlayed: () => _summaryPlayed,
-                  onPlayed: () => _summaryPlayed = true,
-                ),
-              // D-006: 원문 확인이 24시간을 넘으면 요약 바로 아래에 알린다. 원문은 아래 '학교 공지에서 보기'(교외 공고는 '원문에서 보기')로 연다.
-              // 알림톡은 보낸 뒤 바뀌지 않으므로 원문 재확인 안내를 하지 않는다 (D-019)
-              if (n.sourceUrl != null)
-                if (staleNotice(notice.lastVerifiedAt, DateTime.now().toUtc()) case final stale?) _StaleBox(text: stale),
-              if (changed != null) _ChangeBanner(entry: changed),
-              if (notice.posterUrl case final url?) NoticePoster(key: ValueKey(url), url: url),
-              if (!info)
-                if (_eligPending)
-                  const _ChecklistPlaceholder()
-                else
-                  _Checklist(
-                    rows: checks,
-                    status: rec?.eligibilityStatus,
-                    notice: notice,
-                  ),
-              if (widget.shared == null)
-              AnalysisAction(
-                loaded: _agentLoaded,
-                credits: _credits,
-                analysis: _analysis,
-                receivedAt: _credits?.analysisReceivedAt(widget.noticeId),
-                onStart: () => _startAnalysis(notice),
-                onOpenResult: () => _openAnalysis(notice, _analysis!),
-                onOpenCredits: _openCredits,
-                wasPlayed: () => _actionPlayed,
-                onPlayed: () => _actionPlayed = true,
-              ),
-              _Schedule(notice: notice, today: today, info: info),
-              // 목록에서 왔든 1건 판정에서 왔든 이유 코드가 있으면 같은 문장(옛 서버 판정 응답은 코드가 없어 구역 없음)
-              if (rec != null && widget.shared == null && _hasPersonalReason(rec)) _Reasons(recommendation: rec),
-              if (notice.relatedNotices.isNotEmpty) _Related(notices: notice.relatedNotices, onOpen: _openRelated),
             ],
           ),
         ),
@@ -1209,6 +1227,41 @@ class _Verdict extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// 한 칸짜리 슬리버. 칸의 위쪽이 보이는 영역보다 위에 있을 때 높이가 바뀌면(생김·사라짐 포함) 같은 프레임에
+/// 스크롤 위치를 바뀐 만큼 옮겨, 화면에 보이던 아래 내용이 움직이지 않게 한다. 칸이 화면 안에서 시작하면(맨 위 근처)
+/// 그 자리에서 늘고 줄어든다. 움직임 효과가 없어 애니메이션 줄이기 설정과 무관하다.
+class _ScrollAnchoredBox extends SingleChildRenderObjectWidget {
+  const _ScrollAnchoredBox({super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderScrollAnchoredBox();
+}
+
+class _RenderScrollAnchoredBox extends RenderSliverToBoxAdapter {
+  double? _extent;
+
+  @override
+  void performLayout() {
+    final box = child;
+    var extent = 0.0;
+    if (box != null) {
+      box.layout(constraints.asBoxConstraints(), parentUsesSize: true);
+      extent = box.size.height;
+    }
+    final before = _extent;
+    _extent = extent;
+    if (before != null && constraints.scrollOffset > 0) {
+      // 스크롤 0보다 위로는 옮기지 않는다
+      final correction = math.max(extent - before, -(constraints.precedingScrollExtent + constraints.scrollOffset));
+      if (correction.abs() > 0.01) {
+        geometry = SliverGeometry(scrollOffsetCorrection: correction);
+        return;
+      }
+    }
+    super.performLayout();
   }
 }
 
