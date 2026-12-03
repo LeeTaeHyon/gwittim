@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show appBuildName;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/main.dart';
@@ -10,7 +11,8 @@ import 'package:gwittim/ui/briefing_data.dart';
 import 'package:gwittim/ui/profile_screen.dart';
 
 void main() {
-  test('보이는 버전은 pubspec.yaml의 version과 같다', () {
+  test('보이는 버전은 빌드 버전이다: --build-name 없이 돌리면 pubspec.yaml의 version', () {
+    expect(appVersion, appBuildName);
     final pubspec = File('pubspec.yaml').readAsStringSync();
     final version = RegExp(r'^version:\s*([^\s+]+)', multiLine: true).firstMatch(pubspec)!.group(1);
     expect(appVersion, version);
