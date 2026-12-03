@@ -19,6 +19,7 @@ import 'ui/briefing_data.dart';
 import 'ui/calendar_screen.dart';
 import 'ui/common.dart';
 import 'ui/components.dart';
+import 'ui/first_tips.dart';
 import 'ui/guest_scope.dart';
 import 'ui/home_screen.dart';
 import 'ui/icons.dart';
@@ -56,6 +57,8 @@ Future<void> main() async {
   final notifier = LocalNotifier();
   await notifier.init();
   final reminders = ReminderService(notifier: notifier);
+  // 기능 첫 1회 말풍선(D-085). 본 기록을 먼저 읽어 첫 화면부터 맞게 그린다
+  _tips = await FirstTips.load(PrefsFirstTipStore());
   if (_apiBase.isEmpty) {
     _run(
       GwittimApp(
@@ -115,8 +118,10 @@ Future<void> main() async {
 
 /// 시작 인트로를 씌워 실행한다 (D-011).
 /// [source]가 있으면 dev 서버가 아닌 자료로 도는 실행이라 왼쪽 위에 띠로 표시한다.
+late final FirstTips _tips;
+
 void _run(Widget app, {String? source}) {
-  final child = Intro(child: app);
+  final child = Intro(child: FirstTipScope(notifier: _tips, child: app));
   runApp(source == null ? child : DataSourceBanner(label: source, child: child));
 }
 

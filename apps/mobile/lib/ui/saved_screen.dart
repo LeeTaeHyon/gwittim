@@ -11,6 +11,7 @@ import 'briefing_data.dart';
 import 'case_view.dart';
 import 'common.dart';
 import 'components.dart';
+import 'first_tips.dart';
 import 'format.dart';
 import 'icons.dart';
 import 'report_screen.dart';
@@ -429,7 +430,17 @@ class SavedScreenState extends State<SavedScreen> {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 32),
-                child: SharedNoticesSection(items: shared, onOpen: _openShared, onDelete: _deleteShared),
+                child: Column(
+                  children: [
+                    // '카톡에서 넘긴 공고' 묶음을 가리키는 첫 1회 말풍선(D-085)
+                    FirstTip(
+                      id: FirstTipId.savedShared,
+                      pointsUp: false,
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                    ),
+                    SharedNoticesSection(items: shared, onOpen: _openShared, onDelete: _deleteShared),
+                  ],
+                ),
               ),
             ),
         ],
