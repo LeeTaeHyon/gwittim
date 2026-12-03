@@ -182,10 +182,14 @@ void main() {
     double chipOpacity(WidgetTester tester, String name) =>
         product(tester, find.descendant(of: chips, matching: findText(name)));
 
-    testWidgets('2·12 화면 밖이면 재생하지 않고, 60% 들어오면 약 8초에 걸쳐 차례로(칩 → 리포트 미리보기 → 빛 띠), 빛 띠는 7초마다', (tester) async {
+    testWidgets('2·12 화면 밖이면 재생하지 않고, 60% 들어오면 약 3.7초(2배속, analysisScenePlayMs)에 걸쳐 차례로(칩 → 리포트 미리보기 → 빛 띠), 빛 띠는 7초마다', (tester) async {
       tester.view.physicalSize = const Size(800, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
+      // 장면 시간표(카드 0~, 칩 2400~, 미리보기 4900~7300)를 analysisSceneSpeed배 빠르게 재생한다 (ui-round2 E.6)
+      expect(analysisSceneSpeed, 2);
+      expect(analysisBeamMs, 600);
+      final sceneEnd = analysisScenePlayMs;
       var played = false;
       await tester.pumpWidget(
         _app(
@@ -207,45 +211,45 @@ void main() {
         now = t;
       }
 
-      // 보인 뒤 2초: 카드와 제목은 나왔고 칩은 아직 나오지 않음
-      await until(2000);
+      // 보인 뒤 1초: 카드와 제목은 나왔고 칩은 아직 나오지 않음
+      await until(1000);
       expect(played, isTrue);
       expect(chipOpacity(tester, '나와 이 공고'), 0);
       expect(chipOpacity(tester, '필요한 역량'), 0);
-      // 3초: 첫 칩만. 0.6초 간격으로 4.7초에 4개가 모두 나옴
-      await until(3000);
+      // 1.5초: 첫 칩만. 0.3초 간격으로 2.35초에 4개가 모두 나옴
+      await until(1500);
       expect(chipOpacity(tester, '나와 이 공고'), 1);
       expect(chipOpacity(tester, '필요한 역량'), 0);
-      await until(4700);
+      await until(2350);
       for (final name in analysisReportSections) {
         expect(chipOpacity(tester, name), 1, reason: name);
       }
-      // 리포트 미리보기는 마지막 칩 뒤 0.4초(4.9초)부터
+      // 리포트 미리보기는 마지막 칩 뒤 0.2초(2.45초)부터
       expect(product(tester, preview), 0);
       expect(beam, findsNothing);
-      await until(5600);
+      await until(2800);
       expect(product(tester, preview), 1);
       expect(find.descendant(of: preview, matching: find.byIcon(Icons.check_rounded)), findsNothing);
       // 미리보기에는 칸 이름과 안내 말고 글자가 없다
       final texts = tester.widgetList<Text>(find.descendant(of: preview, matching: find.byType(Text))).map((t) => t.data).toSet();
       expect(texts, {'받게 될 리포트 모양', ...analysisReportSections});
-      // 할 일 네모에 체크가 0.3초 간격으로 찍힘(6.8초, 7.1초)
-      await until(7400);
+      // 할 일 네모에 체크가 0.15초 간격으로 찍힘(3.4초, 3.55초)
+      await until(sceneEnd + 50);
       expect(find.descendant(of: preview, matching: find.byIcon(Icons.check_rounded)), findsNWidgets(2));
-      // 시간표(미리보기 2.5초)가 끝나면 두 체크 모두 진하기 1
-      await until(7500);
+      // 장면이 끝나면 두 체크 모두 진하기 1
+      await until(sceneEnd + 100);
       for (final icon in find.descendant(of: preview, matching: find.byIcon(Icons.check_rounded)).evaluate()) {
         expect(product(tester, find.byElementPredicate((e) => e == icon)), 1);
       }
-      expect(beam, findsNothing); // 미리보기가 끝나고 0.3초 뒤(7.8초)부터
-      await until(8000);
+      expect(beam, findsNothing); // 장면이 끝나고 0.15초 뒤(3.8초)부터
+      await until(sceneEnd + 150 + 300);
       expect(beam, findsOneWidget);
-      await until(9300);
+      await until(sceneEnd + 150 + analysisBeamMs + 300);
       expect(beam, findsNothing);
-      // 보이는 동안 7초마다 한 번 더(14.8초)
-      await until(15200);
+      // 보이는 동안 7초마다 한 번 더
+      await until(sceneEnd + 150 + 7000 + 300);
       expect(beam, findsOneWidget);
-      await until(16500);
+      await until(sceneEnd + 150 + 7000 + analysisBeamMs + 300);
       expect(beam, findsNothing);
       // 화면 밖으로 나가면 멈추고, 다시 들어와도 처음 장면은 되풀이하지 않는다
       await tester.drag(find.byType(ListView), const Offset(0, 1500));

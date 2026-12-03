@@ -10,6 +10,7 @@ import 'package:gwittim/ui/theme.dart';
 
 import 'case_fakes.dart';
 import 'finders.dart';
+import 'report_verdict_test.dart' show statusLine;
 
 final today = DateTime(2026, 11, 24, 12);
 
@@ -52,6 +53,72 @@ void main() {
     expect(find.text('내 지원'), findsNothing);
   });
 
+  // ui-round2 E.2: 마감 날짜·남은 날은 저장 전후 모두 머리 상태 줄 한 곳. 일정 구역은 요일이 붙은 날짜('12월 1일(화)')만 두고
+  // 남은 날은 두지 않는다. 화면 읽기도 남은 날을 한 번만 읽는다
+  group('마감은 화면 전체에서 한 번 (저장 전후)', () {
+    final allTexts = find.byType(Text, skipOffstage: false);
+    List<String> texts(WidgetTester tester) => [
+      for (final e in allTexts.evaluate())
+        ((e.widget as Text).data ?? (e.widget as Text).textSpan?.toPlainText() ?? '').replaceAll('⁠', ''),
+    ];
+    // 요일 괄호가 붙지 않은 'M월 D일'(일정·변경 배너의 '12월 1일(화)'는 뺀다)
+    int dateCount(WidgetTester tester, String md) =>
+        texts(tester).where((t) => RegExp('$md(?!\\()').hasMatch(t)).length;
+    int leftCount(WidgetTester tester) => texts(tester).where((t) => RegExp(r'D-\d|오늘 마감').hasMatch(t)).length;
+
+    for (final (name, deadline, line, md) in [
+      ('시각 있음', seoul('2026-12-01', '10:00'), '모집 중 · 12월 1일 10:00 마감(D-7)', '12월 1일'),
+      ('날짜만', dateOnly('2026-12-01'), '모집 중 · 12월 1일 마감(D-7)', '12월 1일'),
+      ('마감일 없음', null, '모집 중 · 마감일 없음', null),
+    ]) {
+      testWidgets(name, (tester) async {
+        final semantics = tester.ensureSemantics();
+        final s = summaryOf('a', deadline: deadline);
+        final repo = FakeCaseRepository(notices: {'a': noticeOf(s)});
+        final store = await pumpReport(tester, repo: repo);
+        for (final saved in [false, true]) {
+          final when = saved ? '저장 뒤' : '저장 전';
+          expect(statusLine(tester), line, reason: when);
+          expect(leftCount(tester), deadline == null ? 0 : 1, reason: '$when 남은 날 글 수');
+          if (md != null) expect(dateCount(tester, md), 1, reason: '$when 날짜 글 수');
+          expect(find.bySemanticsLabel(RegExp(r'D-\d')), deadline == null ? findsNothing : findsOneWidget, reason: when);
+          if (!saved) {
+            await tester.tap(find.byTooltip('저장'));
+            await tester.pumpAndSettle();
+            ScaffoldMessenger.of(tester.element(find.byType(ReportScreen))).removeCurrentSnackBar();
+            await tester.pumpAndSettle();
+            expect(store['a']?.state, CaseState.saved);
+            expect(find.text('내 지원'), findsOneWidget);
+          }
+        }
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('마감 변경: 변경 배너는 머리 상태 줄 바로 아래, 남은 날은 상태 줄에만', (tester) async {
+      final changedEntry = savedOf(a, sameSnapshot: false, snapshot: dateOnly('2026-11-28'));
+      await pumpReport(tester, repo: FakeCaseRepository(saved: [changedEntry]), cases: {'a': caseOf('a', CaseState.saved)});
+      expect(statusLine(tester), '모집 중 · 12월 1일 10:00 마감(D-7)');
+      expect(leftCount(tester), 1);
+      expect(dateCount(tester, '12월 1일'), 1);
+      // 배너는 이전 마감만(지금 마감은 머리 상태 줄): 요일 붙은 날짜를 세어도 지금 마감은 한 번 (Codex 검토)
+      expect(find.text('이전 마감 11월 28일(토)'), findsOneWidget);
+      expect(texts(tester).where((t) => t.contains('12월 1일') && !t.contains('신청 마감')).length, 1, reason: '일정 구역 밖에서는 머리 상태 줄 한 번');
+      expect(texts(tester).where((t) => t.contains('→')), isEmpty);
+      final banner = tester.getTopLeft(find.textContaining('저장한 뒤')).dy;
+      expect(banner, greaterThan(tester.getBottomLeft(find.byKey(reportStatusLineKey)).dy));
+      expect(banner, lessThan(tester.getTopLeft(find.text('내 지원')).dy));
+    });
+
+    testWidgets('모집이 끝나 머리 상태 줄이 마감만 보이면 변경 배너는 이전 → 지금을 그대로 (Codex 검토)', (tester) async {
+      final closed = summaryOf('a', deadline: seoul('2026-12-01', '10:00'), lifecycle: 'closed');
+      final changedEntry = savedOf(closed, sameSnapshot: false, snapshot: dateOnly('2026-11-28'));
+      await pumpReport(tester, repo: FakeCaseRepository(saved: [changedEntry]), cases: {'a': caseOf('a', CaseState.saved)});
+      expect(statusLine(tester), '마감');
+      expect(find.text('11월 28일(토) → 12월 1일(화) 10:00'), findsOneWidget);
+    });
+  });
+
   testWidgets('저장 → 준비 시작 → 원문 열기·신청함 → 되돌리기', (tester) async {
     final opened = <Uri>[];
     final store = await pumpReport(
@@ -62,7 +129,8 @@ void main() {
     );
     expect(find.text('내 지원'), findsOneWidget);
     expect(find.text('저장'), findsWidgets);
-    expect(findText('D-7 · 12월 1일 10:00 마감'), findsOneWidget);
+    expect(statusLine(tester), '모집 중 · 12월 1일 10:00 마감(D-7)'); // 마감·남은 날은 머리 상태 줄에만
+    expect(findText('D-7 · 12월 1일 10:00 마감'), findsNothing); // 내 지원 카드에는 남은 날 글이 없음
     expect(findText('원문에서 신청 방법 확인'), findsOneWidget);
     expect(findText('12월 1일 10:00 마감'), findsNothing); // 머리 줄과 겹치던 마감 줄은 없음
     // 진행 단계: 세 단계 이름이 모두 보이고 지금은 '저장'

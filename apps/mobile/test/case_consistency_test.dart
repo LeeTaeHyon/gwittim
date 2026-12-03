@@ -149,7 +149,7 @@ void main() {
     }
   });
 
-  testWidgets('리포트 카드와 상세 분석 머리: 모든 지원 건이 문구 함수와 같음', (tester) async {
+  testWidgets('리포트 카드(상태·다음 할 일)와 상세 분석 머리: 모든 지원 건이 문구 함수와 같음', (tester) async {
     tall(tester);
     for (final c in all) {
       final s = await store([c]);
@@ -182,7 +182,8 @@ void main() {
           _plain(w.data ?? w.textSpan?.toPlainText() ?? ''),
       ];
       expect(texts, contains(v.stateLabel), reason: c.title);
-      expect(texts, contains(v.remaining), reason: c.title);
+      // 남은 날은 머리 상태 줄이 맡아 카드에는 없음(E.4). 상태 이름과 같은 글('마감 지남')은 상태로 보인 것
+      if (v.remaining != v.stateLabel) expect(texts, isNot(contains(v.remaining)), reason: c.title);
       if (v.next != null) {
         expect(texts, contains(v.next!.text), reason: c.title);
       } else {

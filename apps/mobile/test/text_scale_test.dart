@@ -97,6 +97,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       final button = find.bySemanticsLabel('포스터 크게 보기');
+      // 포스터는 일정 아래(ui-round2 E.5)라 첫 화면 밖이다. 목록이 그릴 때까지 내려간다
+      await tester.scrollUntilVisible(button, 200, scrollable: _vertical.first);
       await tester.ensureVisible(button);
       final position = tester.state<ScrollableState>(_vertical.first).position;
       final offset = position.pixels;
@@ -155,16 +157,18 @@ void main() {
       home: ReportScreen(repository: repo, noticeId: 'n', openUrl: (_) async => true),
     ));
     await tester.pump();
+    // 포스터는 일정 아래(ui-round2 E.5)라 첫 화면 밖이다. 내려가 불러오는 자리를 본다
+    await tester.scrollUntilVisible(find.bySemanticsLabel('불러오는 중'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.bySemanticsLabel('불러오는 중'), findsWidgets);
-    // 결론 카드가 맨 위에 생겨 체크리스트는 첫 화면 아래에 있다
-    await tester.scrollUntilVisible(find.text('지원 전 체크리스트'), 200, scrollable: find.byType(Scrollable).first);
+    // 체크리스트는 포스터 위(결론 카드 아래)에 있다
+    await tester.scrollUntilVisible(find.text('지원 전 체크리스트'), -200, scrollable: find.byType(Scrollable).first);
     expect(find.text('지원 전 체크리스트'), findsOneWidget);
     expect(find.text('포스터 크게 보기'), findsNothing);
     frame.completeError(StateError('decoding failed'));
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('불러오는 중'), findsNothing);
     expect(find.text('포스터 크게 보기'), findsNothing);
-    // 포스터 자리가 줄어 체크리스트가 위로 밀려났을 수 있다(아래 상세 분석 카드가 있어 스크롤이 줄지 않음)
+    // 포스터 자리가 사라져도 체크리스트는 그대로 있다
     await tester.scrollUntilVisible(find.text('지원 전 체크리스트'), -200, scrollable: find.byType(Scrollable).first);
     expect(find.text('지원 전 체크리스트'), findsOneWidget);
     expect(tester.takeException(), isNull);

@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart' show StringCharacters;
 
+import '../data/application_case.dart' show deadlinePassed;
 import '../data/models.dart';
+import 'briefing_data.dart' show urgentDays;
 
 const _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
 
@@ -34,6 +36,42 @@ String verdictDeadlineText(NoticeSummary n, DateTime today) {
   if (days == 0) return '오늘$time 마감';
   final base = '${d.day.month}월 ${d.day.day}일$time 마감';
   return days > 0 ? '$base · D-$days' : '$base · 마감 지남';
+}
+
+/// 공고 상세 머리 상태 줄 (ui-round2 E.2). 상세 첫 화면에서 마감 날짜·남은 날은 이 줄에만 보인다.
+/// '모집 중 · 12월 10일 마감(D-8)', 시각이 확인됐으면 '12월 10일 17:00 마감(D-8)', 오늘이면 '(오늘)'.
+/// 날짜(확인된 시각이면 그 시각)가 지났으면 '11월 20일 마감(지남)', 날짜가 없으면 넘긴 공고의 행사일 → 원문 설명 → '마감일 없음'
+/// ([hideMissing]이면 상태만). 모집이 끝났거나 삭제된 공고는 상태 이름만.
+/// 모집 상태가 확인되지 않은 공고(`unknown`, 대개 마감일이 없는 학교 공지)는 '모집 중'으로 단정하지 않고 앞말 없이
+/// '마감일 없음'·'12월 10일 마감(D-8)'만 둔다. 보일 글이 없으면 빈 글(줄을 그리지 않음).
+/// [left]는 괄호 안 남은 날('D-8'·'오늘'), [urgent]는 7일 안(남은 날 부분만 강조).
+({String text, String? left, bool urgent}) reportStatusLine(
+  NoticeSummary n,
+  DateTime today, {
+  DateInfo? eventDay,
+  bool pastEvent = false,
+  bool hideMissing = false,
+}) {
+  if (n.lifecycleStatus == 'closed' || n.lifecycleStatus == 'removed') {
+    return (text: pastEvent ? '지난 행사' : lifecycleLabel(n.lifecycleStatus), left: null, urgent: false);
+  }
+  final state = n.lifecycleStatus == 'open' ? '모집 중' : null;
+  String join(String? rest) => [?state, ?rest].join(' · ');
+  final d = n.applicationDeadline;
+  if (d == null) {
+    final rest = eventDay != null ? eventDayText(eventDay) : n.deadlineNote ?? (hideMissing ? null : '마감일 없음');
+    return (text: join(rest), left: null, urgent: false);
+  }
+  // 날짜 차이는 달력 날짜끼리(UTC 자정) 센다. 기기 시간대의 서머타임으로 자정 사이가 23시간이어도 하루로 센다
+  final days = DateTime.utc(d.day.year, d.day.month, d.day.day)
+      .difference(DateTime.utc(today.year, today.month, today.day))
+      .inDays;
+  final base = '${d.day.month}월 ${d.day.day}일${d.hasTime ? ' ${d.time}' : ''} 마감';
+  // 지남은 '내 지원' 카드의 '마감 지남'과 같은 기준: 시각·시간대가 확인된 마감은 그 순간(기기 시간대와 무관),
+  // 날짜만 확인된 마감은 그날이 끝날 때. 기기 달력으로는 하루 지났어도 마감 순간 전이면 '(오늘)'
+  if (deadlinePassed(d, today)) return (text: '$base(지남)', left: null, urgent: false);
+  final left = days <= 0 ? '오늘' : 'D-$days';
+  return (text: join('$base($left)'), left: left, urgent: days <= urgentDays);
 }
 
 /// 카카오톡에서 넘긴 공고(user_share)의 행사일. 신청 마감이 없을 때 마감 자리에 보인다. 공용 공고는 null.
