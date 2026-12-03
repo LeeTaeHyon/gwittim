@@ -149,14 +149,6 @@ class HomeSkeleton extends StatelessWidget {
       physics: const NeverScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       children: [
-        const Row(
-          children: [
-            SkeletonBox(width: 45, height: 28, radius: 10),
-            SizedBox(width: 8),
-            SkeletonBox(width: 80, height: 14),
-          ],
-        ),
-        const SizedBox(height: 16),
         const SkeletonBox(width: 110, height: 20),
         const SizedBox(height: 12),
         _rows(5),

@@ -12,6 +12,7 @@ import 'package:gwittim/ui/briefing_data.dart';
 import 'package:gwittim/ui/home_screen.dart';
 import 'package:gwittim/ui/home_sections.dart';
 import 'package:gwittim/ui/home_widgets.dart';
+import 'package:gwittim/ui/skeleton.dart';
 import 'package:gwittim/ui/theme.dart';
 
 import 'case_fakes.dart';
@@ -47,6 +48,33 @@ class HomeRepo extends FakeCaseRepository {
     _ => const [],
   };
 }
+
+class SlowHomeRepo extends HomeRepo {
+  final recommendationsGate = Completer<RecommendationList>();
+  final savedGate = Completer<List<SavedEntry>>();
+  final profileGate = Completer<UserProfile?>();
+  var savedAsked = false;
+  var profileAsked = false;
+
+  @override
+  Future<RecommendationList> listRecommendations() => recommendationsGate.future;
+
+  @override
+  Future<List<SavedEntry>> listSaved() {
+    savedAsked = true;
+    return savedGate.future;
+  }
+
+  @override
+  Future<UserProfile?> getProfile() {
+    profileAsked = true;
+    return profileGate.future;
+  }
+}
+
+/// 머리줄 버튼이 눌리는지(불러오는 동안은 보이되 막힘)
+bool headerEnabled(WidgetTester tester, String tooltip) =>
+    tester.widget<IconButton>(find.ancestor(of: find.byTooltip(tooltip), matching: find.byType(IconButton))).onPressed != null;
 
 Notice detailOf(NoticeSummary s, {List<String> interests = const [], String? poster, String? sourceId}) => Notice(
   summary: s,
@@ -108,6 +136,56 @@ Future<ApplicationCaseStore> pump(
 void main() {
   RecommendationList listOf(List<RecommendationEntry> items, {bool personalized = true}) =>
       RecommendationList(mode: personalized ? 'personalized' : 'latest', items: items, generatedAt: today);
+
+  testWidgets('서버 대기 중 머리줄을 쓰고 저장 목록·프로필이 늦어도 추천을 먼저 읽는다', (tester) async {
+    final repo = SlowHomeRepo();
+    await pump(tester, repo, settle: false);
+    expect(find.byTooltip('내 정보'), findsOneWidget);
+    expect(find.byType(HomeSkeleton), findsOneWidget);
+    // 추천을 받기 전에 저장 목록·프로필도 이미 물었다(병렬)
+    expect(repo.savedAsked, isTrue);
+    expect(repo.profileAsked, isTrue);
+    // 불러오는 동안 연 화면 때문에 첫 프로필 안내·브리핑을 건너뛰지 않게 머리줄 버튼은 막혀 있다
+    expect(headerEnabled(tester, '내 정보'), isFalse);
+
+    final n = summaryOf('early', title: '먼저 도착한 공고', deadline: dateOnly('2026-12-03'));
+    repo.recommendationsGate.complete(listOf([rel(n)]));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(HomeSkeleton), findsNothing);
+    expect(findText(n.title), findsOneWidget);
+    expect(find.byTooltip('저장'), findsNothing);
+    expect(find.text('저장하고 챙기기'), findsNothing); // 저장 목록을 받기 전에는 첫 할 일 카드를 띄우지 않는다
+    expect(find.byType(HomeBriefCapsule), findsNothing);
+    expect(headerEnabled(tester, '내 정보'), isFalse);
+
+    repo.savedGate.complete([]);
+    repo.profileGate.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeBriefCapsule), findsOneWidget);
+    expect(headerEnabled(tester, '내 정보'), isTrue);
+    // D-082: 저장 건이 없으면 이 공고는 커버 카드(책갈피 '저장') 대신 첫 할 일 카드로 올라간다
+    expect(find.byTooltip('저장'), findsNothing);
+    expect(find.text('저장하고 챙기기'), findsOneWidget);
+  });
+
+  testWidgets('미리보기 목록은 끝난 지원 건과 마감이 지난 공고를 보이지 않는다', (tester) async {
+    final repo = SlowHomeRepo();
+    final past = summaryOf('past', title: '마감 지난 공고', deadline: dateOnly('2026-11-28'));
+    final done = summaryOf('done', title: '신청한 공고', deadline: dateOnly('2026-12-04'));
+    final open = summaryOf('open', title: '남은 공고', deadline: dateOnly('2026-12-05'));
+    await pump(tester, repo, settle: false, cases: {'done': caseOf('done', CaseState.applied)});
+    repo.recommendationsGate.complete(listOf([rel(past), rel(done), rel(open)]));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(HomeSkeleton), findsNothing);
+    expect(findText(open.title), findsOneWidget);
+    expect(findText(past.title), findsNothing);
+    expect(findText(done.title), findsNothing);
+    repo.savedGate.complete([]);
+    repo.profileGate.complete(null);
+    await tester.pumpAndSettle();
+  });
 
   group('지금 할 일 1건 고르기 (§5.1)', () {
     List<String> order(List<(NoticeSummary, CaseState)> items, {List<DateTime>? savedAt}) {

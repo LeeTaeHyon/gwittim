@@ -225,34 +225,58 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<HomeData> _load() async {
+  /// [reload] 순번. 끝났을 때 이 값과 다르면 더 나중에 시작한 다시 받기가 있다(먼저 끝난 옛 목록·'프로필 없음'·
+  /// 다시 묻기(_reaskAfterLoad)를 쓰지 않게, D-082)
+  int _loadId = 0;
+  (RecommendationList, Map<String, String>)? _preview;
+
+  Future<HomeData> _load(int id) async {
     final repo = widget.repository;
-    final list = await repo.listRecommendations();
-    final categories = await repo.categoryNames();
+    late RecommendationList list;
+    late Map<String, String> categories;
     List<SavedEntry> saved = const [];
     var savedOk = true;
     UserProfile? profile;
+    var profileMissing = false; // 순번이 맞는 [reload]만 [_profileMissing]에 옮긴다
     var majors = const <String, String>{};
-    try {
-      saved = await repo.listSaved();
-    } catch (_) {
-      // 저장 목록을 못 읽어도 추천은 보여준다.
-      savedOk = false;
-    }
-    var profileMissing = false; // 순번이 맞는 [reload]만 [_profileMissing]에 옮긴다(늦게 끝난 옛 요청이 쓰지 않게)
-    try {
-      profile = await repo.getProfile();
-      profileMissing = profile == null;
-      majors = {for (final m in await repo.dictionary('majors')) m.id: m.name};
-    } catch (_) {
-      // 프로필 줄만 빠진다.
-    }
     var picks = const MajorPickState();
-    try {
-      picks = await widget.briefingStore.majorPicks();
-    } catch (_) {
-      // 기기 저장소를 못 쓰면 답하지 않은 상태로 본다.
+
+    Future<void> recommendations() async {
+      list = await repo.listRecommendations();
+      categories = await repo.categoryNames();
+      if (mounted && id == _loadId && _data == null) {
+        setState(() => _preview = (list, categories));
+      }
     }
+
+    Future<void> loadSaved() async {
+      try {
+        saved = await repo.listSaved();
+      } catch (_) {
+        // 저장 목록을 못 읽어도 추천은 보여준다. 저장 건이 없다고 단정하지 않는다(첫 할 일 카드 안 띄움)
+        savedOk = false;
+      }
+    }
+
+    Future<void> loadProfile() async {
+      try {
+        profile = await repo.getProfile();
+        profileMissing = profile == null;
+        majors = {for (final m in await repo.dictionary('majors')) m.id: m.name};
+      } catch (_) {
+        // 읽기 실패로 프로필 설정을 띄우지 않는다.
+      }
+    }
+
+    Future<void> loadPicks() async {
+      try {
+        picks = await widget.briefingStore.majorPicks();
+      } catch (_) {
+        // 기기 저장소를 못 쓰면 답하지 않은 상태로 본다.
+      }
+    }
+
+    await Future.wait([recommendations(), loadSaved(), loadProfile(), loadPicks()], eagerError: true);
     return HomeData(
       list: list,
       categories: categories,
@@ -279,18 +303,12 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// 다음 [reload]가 끝난 뒤 다시 물을 공고 키
   var _reaskAfterLoad = const <String>{};
 
-  /// [reload] 순번. 끝났을 때 이 값과 다르면 더 나중에 시작한 다시 받기가 있다
-  var _loadSeq = 0;
-
   /// 프로필 저장·공고 저장 후 다시 받는다. 이미 보이는 내용은 받는 동안 그대로 둔다.
   Future<void> reload() async {
-    // 다시 받기가 겹치면(탭 복귀·저장 뒤 다시 받기와 당겨서 새로 고침) 가장 나중에 시작한 것만 반영한다.
-    // 먼저 끝난 옛 목록이 다시 묻기(_reaskAfterLoad)를 써 버리지 않게(D-082)
-    final seq = ++_loadSeq;
+    final id = ++_loadId;
     try {
-      final data = await _load();
-      if (!mounted || seq != _loadSeq) return;
-      _profileMissing = data.profileMissing;
+      final data = await _load(id);
+      if (!mounted || id != _loadId) return;
       // 새로 고침했거나 프로필(관심 분야·희망 직무·학과)이 바뀌었으면, 물었던 공고(받는 동안 물은 것 포함)를 새 목록·
       // 프로필로 다시 묻는다(카드는 같은 공고·버전이면 스스로 다시 묻지 않음). 그 전에 시작한 조회 결과는 세대 번호로
       // 통째로 버린다(이유·포스터·출처, D-082). 프로필이 바뀌면 이전 프로필로 만든 이유는 바로 지운다
@@ -306,6 +324,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       setState(() {
         _data = data;
+        _preview = null;
+        _profileMissing = data.profileMissing;
         _error = null;
       });
       // 같은 공고가 새 목록에서 판이 바뀌었을 수 있으므로 공고 id로 맞춘다
@@ -316,10 +336,11 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (refreshed) forgetCachedNotice(widget.repository, e.notice.noticeId);
         _needReason(HomeRow(notice: e.notice, recommendation: e.recommendation));
       }
+      if (ModalRoute.of(context)?.isCurrent == false) return;
       if (_maybeSetupProfile()) return;
       _maybeShowBriefing(data);
     } catch (e) {
-      if (!mounted || seq != _loadSeq) return;
+      if (!mounted || id != _loadId) return;
       if (_data != null) {
         showRefreshFailed(context, e); // 보이던 내용은 그대로 둔다
       } else {
@@ -440,7 +461,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
       ),
     );
-    reload();
+    if (mounted) reload();
   }
 
   Future<void> _paste() async {
@@ -591,7 +612,57 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           },
         );
       }
-      return const HomeSkeleton();
+      final preview = _preview;
+      // 최종 홈과 어긋나지 않게 끝난 지원 건(기기 기록)과 마감이 지난 공고는 미리보기에서도 뺀다
+      final cases = _caseMap(ApplicationCaseScope.maybeOf(context)) ?? const <String, ApplicationCase>{};
+      final rows = preview == null
+          ? const <RecommendationEntry>[]
+          : deadlineCandidates(preview.$1)
+                .where((e) {
+                  final d = e.notice.applicationDeadline?.day;
+                  if (d != null && d.isBefore(DateUtils.dateOnly(_today))) return false;
+                  final kase = cases[e.notice.noticeId];
+                  return kase == null || !isEnded(effectiveState(kase, e.notice, _today));
+                })
+                .take(homeWeekMax)
+                .toList();
+      return Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: _Header(
+              profile: null,
+              majors: const {},
+              onOpenProfile: widget.onOpenProfile,
+              onShare: _canShare ? _openShareSheet : null,
+              // 불러오는 동안 연 시트·화면 때문에 첫 프로필 안내·브리핑을 건너뛰지 않게 버튼 자리만 보이고 막아 둔다
+              loading: true,
+            ),
+          ),
+          if (preview == null || rows.isEmpty)
+            const Expanded(child: HomeSkeleton())
+          else
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  SectionTitle(preview.$1.personalized ? '추천 공고' : '최신 공고'),
+                  const SizedBox(height: 10),
+                  HomeThumbCard(children: [
+                    for (final entry in rows)
+                      HomeThumbRow(
+                        row: HomeRow(notice: entry.notice, recommendation: entry.recommendation),
+                        categories: preview.$2,
+                        today: _today,
+                        personalized: preview.$1.personalized,
+                        onTap: () => _openNotice(entry.notice, entry.recommendation),
+                      ),
+                  ]),
+                ],
+              ),
+            ),
+        ],
+      );
     }
     return RefreshIndicator(onRefresh: refresh, child: _body(data));
   }
@@ -837,7 +908,13 @@ class _ShowAll extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.profile, required this.majors, this.onOpenProfile, this.onShare});
+  const _Header({
+    required this.profile,
+    required this.majors,
+    this.onOpenProfile,
+    this.onShare,
+    this.loading = false,
+  });
 
   final UserProfile? profile;
   final Map<String, String> majors;
@@ -845,6 +922,9 @@ class _Header extends StatelessWidget {
 
   /// 카톡 공고 넘기기 진입(바텀시트). 없으면 버튼도 없다.
   final VoidCallback? onShare;
+
+  /// 첫 불러오기 중이면 버튼을 보이되 누를 수 없다. 끝난 뒤 첫 프로필 안내·브리핑을 띄우는 자리라서
+  final bool loading;
 
   static const _whoStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
 
@@ -875,13 +955,13 @@ class _Header extends StatelessWidget {
               IconButton(
                 key: const ValueKey('home-share'),
                 tooltip: '카톡 공고 넘기기',
-                onPressed: onShare,
+                onPressed: loading ? null : onShare,
                 icon: Icon(Icons.ios_share_rounded, size: 22, color: c.sub),
               ),
             if (onOpenProfile != null)
               IconButton(
                 tooltip: '내 정보',
-                onPressed: onOpenProfile,
+                onPressed: loading ? null : onOpenProfile,
                 icon: GwIcon(GwGlyph.profile, color: c.ink),
               ),
           ],
