@@ -12,6 +12,7 @@ import 'briefing_data.dart';
 import 'briefing_screen.dart';
 import 'common.dart';
 import 'components.dart';
+import 'first_tips.dart';
 import 'format.dart';
 import 'home_sections.dart';
 import 'home_widgets.dart';
@@ -487,7 +488,13 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   /// 머리줄 '넘기기': 클립보드와 상관없이 늘 열 수 있는 진입(바텀시트, 저장함과 같은 것).
-  Future<void> _openShareSheet() => showShareEntrySheet(context, onPickImage: _pickImage, onPaste: _paste);
+  Future<void> _openShareSheet() {
+    FirstTipScope.read(context)?.markSeen(FirstTipId.homeShare); // 아이콘을 직접 눌렀으면 말풍선은 다시 띄우지 않는다
+    return showShareEntrySheet(context, onPickImage: _pickImage, onPaste: _paste);
+  }
+
+  /// 홈 처음 안내 카드를 닫은 뒤에만 넘기기 아이콘 말풍선이 뜬다(D-085). 그 전에는 지금 할 일 말풍선이 기다리지 않는다
+  List<String> get _afterShareTip => _canShare && _guideDismissed == true ? const [FirstTipId.homeShare] : const [];
 
   // ── 커버 카드 추천 이유 (§6.2) ──
   // 처음에는 homeReason, 홈이 그려진 뒤 공고 상세를 받아 실제로 맞은 프로필 정보로 바꾼다.
@@ -757,6 +764,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onShowSaved: widget.onShowSaved,
             ),
           ),
+          pad(FirstTip(id: FirstTipId.homeNow, after: _afterShareTip, padding: const EdgeInsets.only(top: 4))),
         ],
       if (firstStep != null)
         [
@@ -853,6 +861,15 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             majors: data.majors,
             onOpenProfile: widget.onOpenProfile,
             onShare: _canShare ? _openShareSheet : null,
+          ),
+        ),
+        // 넘기기 아이콘을 가리키는 첫 1회 말풍선(D-085). 아이콘은 머리줄 끝에서 둘째(내 정보가 없으면 끝)
+        pad(
+          FirstTip(
+            id: FirstTipId.homeShare,
+            enabled: _canShare && _guideDismissed == true,
+            arrowEnd: widget.onOpenProfile != null ? 72 : 24,
+            padding: const EdgeInsets.only(top: 2),
           ),
         ),
         const SizedBox(height: 16),

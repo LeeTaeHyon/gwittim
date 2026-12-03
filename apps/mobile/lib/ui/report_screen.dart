@@ -15,6 +15,7 @@ import 'case_view.dart';
 import 'common.dart';
 import 'components.dart';
 import 'credits_screen.dart';
+import 'first_tips.dart';
 import 'format.dart';
 import 'guest_scope.dart';
 import 'home_sections.dart' show homeReason;
@@ -899,6 +900,12 @@ class _ReportScreenState extends State<ReportScreen> {
                     benefits: widget.shared?.benefits ?? const [],
                     conditionPending: _eligPending,
                   ),
+                  // 결론 카드를 가리키는 첫 1회 말풍선(D-085). 조건 줄이 있을 때만
+                  FirstTip(
+                    id: FirstTipId.reportVerdict,
+                    enabled: !info && n.lifecycleStatus != 'closed' && n.lifecycleStatus != 'removed',
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                  ),
                 ],
               ),
               // 저장·저장 취소로 카드가 생기거나 사라져도 보던 줄이 밀리지 않게, 카드 자리는 늘 두고
@@ -952,6 +959,15 @@ class _ReportScreenState extends State<ReportScreen> {
                       wasPlayed: () => _actionPlayed,
                       onPlayed: () => _actionPlayed = true,
                     ),
+                    // 상세 분석 카드를 가리키는 첫 1회 말풍선(D-085). 결론 카드 말풍선을 닫은 뒤, 아직 받지 않은 공고에서만
+                    if (widget.shared == null)
+                      FirstTip(
+                        id: FirstTipId.reportAnalysis,
+                        after: const [FirstTipId.reportVerdict],
+                        enabled: _agentLoaded && _analysis == null,
+                        arrowStart: 40,
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                      ),
                     _Schedule(notice: notice, today: today, info: info),
                     if (notice.posterUrl case final url?) NoticePoster(key: ValueKey(url), url: url),
                     // D-006: 원문 확인이 24시간을 넘으면 알린다. 원문은 아래 '학교 공지에서 보기'(교외 공고는 '원문에서 보기')로 연다.
