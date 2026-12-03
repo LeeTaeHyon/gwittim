@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gwittim/data/api_repository.dart';
+import 'package:gwittim/data/application_case.dart';
 import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
 
@@ -33,20 +34,29 @@ void main() {
     final profile = await r.getProfile();
     expect(profile!.majorId, 'mjc.computer_engineering');
 
+    // 샘플 공고 마감일은 고정이라 날이 지나면 추천에서 빠진다(D-074). 특정 공고 순서 대신 '마감이 지나지 않은 공고만 온다'를 본다
+    final now = DateTime.now();
     final list = await r.listRecommendations();
     expect(list.personalized, isTrue);
-    expect(list.items.first.notice.noticeId, 'n_synthetic_0004');
+    expect(list.items, isNotEmpty);
+    for (final item in list.items) {
+      final deadline = item.notice.applicationDeadline;
+      expect(deadline == null || !deadlinePassed(deadline, now), isTrue, reason: '${item.notice.noticeId} 마감 지남');
+    }
+    expect(list.items.map((e) => e.notice.noticeId), isNot(contains('n_synthetic_0004'))); // 2026-10-30 마감
 
-    final notice = await r.getNotice('n_synthetic_0004');
-    expect(notice!.eligibility.conditions, isNotEmpty);
+    // 공고 조회는 마감이 지나도 돌려준다. 조건 읽기는 조건 4개인 0004로 본다
+    final past = await r.getNotice('n_synthetic_0004');
+    expect(past!.eligibility.conditions, isNotEmpty);
     expect(await r.getNotice('n_synthetic_0005'), isNull); // review_pending
 
-    await r.saveNotice('n_synthetic_0004');
-    await r.saveNotice('n_synthetic_0004'); // 반복 안전
+    final open = list.items.first.notice.noticeId; // 마감이 지나지 않은 추천 1순위
+    await r.saveNotice(open);
+    await r.saveNotice(open); // 반복 안전
     final saved = await r.listSaved();
-    expect(saved.map((e) => e.notice.noticeId), ['n_synthetic_0004']);
+    expect(saved.map((e) => e.notice.noticeId), [open]);
     expect(saved.single.deadlineChanged, isFalse);
-    await r.deleteSaved('n_synthetic_0004');
+    await r.deleteSaved(open);
     expect(await r.listSaved(), isEmpty);
   }, skip: skip);
 
