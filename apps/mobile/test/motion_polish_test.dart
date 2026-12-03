@@ -511,7 +511,7 @@ void main() {
   group('14 달력 말풍선: 글·위치·다크 띠 색', () {
     // today, 마감일(11월). 맨 위 줄·중간 줄·마지막 줄(범례 쪽)
     for (final (todayDay, dueDay) in [(2, 5), (10, 12), (24, 30)]) {
-      testWidgets('14 긴 제목에서도 D-day가 끝까지 보이고, 말풍선은 마감 칸 위(맨 위 줄이면 아래), 띠 끝은 날짜 동그라미 끝 (오늘 $todayDay일, 마감 $dueDay일)', (tester) async {
+      testWidgets('14 긴 제목에서도 D-day가 끝까지 보이고, 말풍선은 마감 칸 위(맨 위 줄이거나 오늘 칸을 가리면 아래), 띠 끝은 날짜 동그라미 끝 (오늘 $todayDay일, 마감 $dueDay일)', (tester) async {
         tester.view.physicalSize = const Size(800, 1600);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
@@ -542,9 +542,10 @@ void main() {
         final cellRect = tester.getRect(find.byKey(ValueKey('day-11-$dueDay')));
         final todayRect = tester.getRect(find.byKey(ValueKey('day-11-$todayDay')));
         final bodyRect = tester.getRect(body);
-        if (todayDay == 2) {
-          // 마감 칸이 달력 맨 위 줄이면 칸 아래(꼬리 위로)
+        if (todayDay == 2 || todayDay == 24) {
+          // 마감 칸이 달력 맨 위 줄이거나, 위에 두면 바로 윗줄의 오늘 칸을 가리면 칸 아래(꼬리 위로)
           expect(bodyRect.top, greaterThanOrEqualTo(cellRect.bottom - 3));
+          expect(tester.getRect(bubble).overlaps(todayRect), isFalse);
         } else {
           // 기본은 마감 칸 위(꼬리 아래로)
           expect(bodyRect.bottom, lessThanOrEqualTo(cellRect.top + 8));
