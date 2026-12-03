@@ -131,18 +131,18 @@ void main() {
       expect(verdict(tester), ['마감', '10월 30일 마감 · D-13']);
     });
 
-    testWidgets('needs_check: 체크리스트 안내 문장과 같은 개수, 이름표 있는 항목 이름', (tester) async {
+    testWidgets('needs_check: 체크리스트 안내 문장과 같은 개수, 항목 이름(이름표 없으면 원문 앞부분)', (tester) async {
       await pumpReport(
         tester,
         reportNotice(deadline: _day('2026-10-30'), unresolved: ['자격증 소지자', '주말 근무 가능자']),
         recommendation: rec('needs_check', results: const [_majorMet, _grade], reasons: const ['major_match']),
       );
-      expect(verdict(tester), ['조건', '확인 필요 3개 · 학년', '마감', '10월 30일 마감 · D-13', '추천', '전공 관련']);
+      expect(verdict(tester), ['조건', '확인 필요 3개 · 학년, 자격증 소지자', '마감', '10월 30일 마감 · D-13', '추천', '전공 관련']);
       expect(findText('조건 1개 충족. 3개는 직접 확인해 주세요.'), findsOneWidget);
-      expect(verdictColor(tester, '확인 필요 3개 · 학년'), light.check);
+      expect(verdictColor(tester, '확인 필요 3개 · 학년, 자격증 소지자'), light.check);
       // 화면 읽기는 카드 하나로
       final handle = tester.ensureSemantics();
-      expect(tester.getSemantics(find.byKey(reportVerdictKey)).label, '조건 확인 필요 3개 학년, 10월 30일 마감 D-13, 전공 관련');
+      expect(tester.getSemantics(find.byKey(reportVerdictKey)).label, '조건 확인 필요 3개 학년, 자격증 소지자, 10월 30일 마감 D-13, 전공 관련');
       handle.dispose();
     });
 
@@ -168,6 +168,16 @@ void main() {
       expect(verdict(tester).take(2), ['조건', '조건 충족']);
       expect(findTextContaining('지원 자격을 모두 확인하지 못했습니다'), findsOneWidget);
     });
+  });
+
+  test('결론 줄 원문 앞부분: 글머리표·괄호 안 자름·끝 쉼표를 정리한다 (1차 사용성 시험 3회)', () {
+    expect(verdictEvidenceName('자격증 소지자'), '자격증 소지자');
+    expect(verdictEvidenceName('  - 방진복, 방진모 착용가능한 자'), '방진복, 방진모 착용가능한…');
+    expect(verdictEvidenceName('토목·건축 분야(관련 학과 졸업자 또는 졸업 예정자)'), '토목·건축 분야…');
+    expect(verdictEvidenceName('주말 근무 가능자, 야간 근무 가능자 및 장기 근무 가능자 우선 선발 예정이며 세부 사항은 면접 시 안내'), '주말 근무 가능자, 야간…');
+    expect(verdictEvidenceName('자격(무관)'), '자격(무관)');
+    expect(verdictEvidenceName(' - '), isNull);
+    expect(verdictEvidenceName(null), isNull);
   });
 
   group('결론 카드: 모집 상태와 마감', () {

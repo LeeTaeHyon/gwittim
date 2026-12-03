@@ -690,6 +690,8 @@ const _suggestedPicks = 3;
 class _ProfileEditScreenState extends State<ProfileEditScreen> {
   late String? _universityId = widget.profile?.universityId;
   late String? _majorId = widget.profile?.majorId;
+  /// 학교를 바꿔 학과 선택을 지웠을 때 학과 칸 아래 안내를 보인다
+  bool _majorCleared = false;
   late int? _grade = widget.profile?.grade;
   late String? _status = widget.profile?.enrollmentStatus;
   late Set<String> _interests = {...?widget.profile?.interestIds};
@@ -871,7 +873,10 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                 selected: _universityId,
                 allowNone: true,
                 onPicked: (id) {
-                  if (id != _universityId) _majorId = null;
+                  // 고른 학과가 새 학교 학과면 그대로 둔다. 아니면 지우고 학과 칸 아래에 알린다(1차 사용성 시험 3회)
+                  final keep = id == null || widget.majors.any((m) => m.id == _majorId && m.universityId == id);
+                  _majorCleared = _majorId != null && !keep;
+                  if (!keep) _majorId = null;
                   _universityId = id;
                 },
               ),
@@ -890,8 +895,16 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                   items: majors,
                   selected: _majorId,
                   allowNone: true,
-                  onPicked: (id) => _majorId = id,
+                  onPicked: (id) {
+                    _majorId = id;
+                    _majorCleared = false;
+                  },
                 ),
+              ),
+            if (!unlisted && _majorCleared)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('학교가 바뀌어 학과 선택을 지웠습니다. 학과를 다시 골라 주세요.', style: caption),
               ),
             const SizedBox(height: 18),
             const _FieldLabel('학년'),
@@ -963,12 +976,17 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
 
   /// 관심 분야 단계. 학과를 골랐으면 졸업생이 많이 가는 분야를 먼저 보여 준다 (D-020).
   /// 미리 고르지 않는다. 학생이 눌러야 프로필에 들어간다.
+  /// 추천 분야는 아래 목록에서 빼서 같은 칩이 두 번 나오지 않게 한다(1차 사용성 시험 3회).
   Widget _interestBody(String? majorName) {
     void onChanged(Set<String> s) => setState(() => _interests = s);
-    final all = _ChoiceChips(items: widget.interests, selected: _interests, onChanged: onChanged, onLimit: _showLimit);
     final ids = widget.majorInterests[_majorId] ?? const <String>[];
     final suggested = [for (final id in ids) ...widget.interests.where((i) => i.id == id)];
-    if (majorName == null || suggested.isEmpty) return all;
+    if (majorName == null || suggested.isEmpty) {
+      return _ChoiceChips(items: widget.interests, selected: _interests, onChanged: onChanged, onLimit: _showLimit);
+    }
+    final shown = {for (final i in suggested) i.id};
+    final rest = [for (final i in widget.interests) if (!shown.contains(i.id)) i];
+    final all = _ChoiceChips(items: rest, selected: _interests, onChanged: onChanged, onLimit: _showLimit);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -976,7 +994,7 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
         const SizedBox(height: 12),
         _ChoiceChips(items: suggested, selected: _interests, onChanged: onChanged, onLimit: _showLimit),
         const SizedBox(height: 28),
-        const _FieldLabel('전체 분야'),
+        const _FieldLabel('그 밖의 분야'),
         const SizedBox(height: 8),
         all,
       ],

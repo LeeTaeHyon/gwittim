@@ -210,12 +210,31 @@ List<CheckRow> sortCheckRows(List<CheckRow> rows) => [
     ...rows.where((r) => r.state == state),
 ];
 
+/// 결론 줄에 보이는 원문 문구 글자 수 (항목 이름이 없는 확인 필요 줄)
+const verdictEvidenceChars = 14;
+
+/// 결론 줄에 보일 원문 문구 앞부분. 앞 글머리표는 떼고, 자른 끝이 열린 괄호 안이면 괄호 앞에서 자르며,
+/// 끝의 공백·쉼표·가운뎃점은 지운 뒤 '…'를 붙인다. 보일 글자가 없으면 null.
+String? verdictEvidenceName(String? evidence) {
+  final e = (evidence ?? '').replaceAll(RegExp(r'\s+'), ' ').replaceFirst(RegExp(r'^[\s\-–·•※*○●▶▷□■◇◆>]+'), '').trim();
+  if (e.isEmpty) return null;
+  if (e.length <= verdictEvidenceChars) return e;
+  var cut = e.substring(0, verdictEvidenceChars);
+  final open = cut.lastIndexOf('(');
+  if (open >= 4 && !cut.substring(open).contains(')')) cut = cut.substring(0, open);
+  cut = cut.replaceFirst(RegExp(r'[\s,，·/:(\-]+$'), '');
+  return cut.isEmpty ? null : '$cut…';
+}
+
 /// 결론 카드의 조건 값 (B1). 판정은 서버 값 그대로 쓰고, 개수·항목 이름은 체크리스트 줄에서 센다.
 /// 반환: (값, 판정). 판정은 'met'·'needs_check'·'not_met'.
 (String, String) verdictCondition(String status, List<CheckRow> rows) {
+  // 항목 이름이 없는 '직접 확인' 줄은 원문 문구 앞부분으로 보인다. 첫 화면에서 무엇을 확인할지 알게 한다(1차 사용성 시험 3회)
+  String? nameOf(CheckRow r) => r.field ?? verdictEvidenceName(r.evidence);
+
   List<String> names(CheckState s) => <String>{
     for (final r in rows)
-      if (r.state == s && r.field != null) r.field!,
+      if (r.state == s) ?nameOf(r),
   }.take(2).toList();
   String withNames(String base, List<String> n) => n.isEmpty ? base : '$base · ${n.join(', ')}';
   switch (status) {

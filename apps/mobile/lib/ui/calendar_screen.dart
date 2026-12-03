@@ -918,6 +918,7 @@ class _MonthGrid extends StatelessWidget {
                       semantics: band!.bubbleSemantics,
                       cx: (bubbleIndex % 7 + 0.5) * colW,
                       row: bubbleIndex ~/ 7,
+                      todayIndex: today.year == month.year && today.month == month.month ? lead + today.day - 1 : null,
                       areaHeight: areaH,
                       maxWidth: width,
                       on: band!.bubbleOn,
@@ -1350,6 +1351,7 @@ class _BandBubble extends StatefulWidget {
     required this.semantics,
     required this.cx,
     required this.row,
+    required this.todayIndex,
     required this.areaHeight,
     required this.maxWidth,
     required this.on,
@@ -1364,6 +1366,11 @@ class _BandBubble extends StatefulWidget {
   /// 마감 칸 가운데 x
   final double cx;
   final int row;
+
+  /// 보이는 달에서 오늘 칸의 순번(첫 칸 0). 오늘이 이 달이 아니면 null.
+  final int? todayIndex;
+
+  /// 주(줄)들의 전체 높이. 말풍선을 달력 아래에 둘 때의 위치.
   final double areaHeight;
 
   final double maxWidth;
@@ -1434,7 +1441,8 @@ class _BandBubbleState extends State<_BandBubble> with SingleTickerProviderState
     final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
     final style = TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.limeInk);
     TextPainter measure(String text) => TextPainter(
-      text: TextSpan(text: text, style: style),
+      // 화면의 Text와 같은 높이가 되도록 기본 글자 스타일(줄 높이 포함)에 얹어 잰다
+      text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(style)),
       maxLines: 1,
       textDirection: TextDirection.ltr,
       textScaler: MediaQuery.textScalerOf(context),
@@ -1444,10 +1452,22 @@ class _BandBubbleState extends State<_BandBubble> with SingleTickerProviderState
     final bw = math.min(widget.maxWidth, titleP.width + suffixW + 28).toDouble();
     final dx = (widget.cx - bw / 2).clamp(0.0, widget.maxWidth - bw).toDouble();
     final tailX = (widget.cx - dx).clamp(14.0, math.max(14.0, bw - 14)).toDouble();
-    // 기본은 마감 칸 위(꼬리 아래로). 마감 칸이 달력 맨 위 줄일 때만 칸 아래(꼬리 위로)
+    // 기본은 마감 칸 위(꼬리 아래로). 맨 위 줄이거나 위에 두면 오늘이 든 주(줄 전체)를 가리면 칸 아래(꼬리 위로),
+    // 아래도 그 주를 가리면 달력 아래(주들 밖). 꼬리 끝은 칸 경계에 닿아 마감 칸을 덮지 않는다.
+    // 제목 길이(말풍선 폭)와 상관없이 같은 자리가 되도록 가로 위치는 보지 않고 줄만 본다.
     final bubbleH = titleP.height + 16 + 7;
     final rowTop = widget.row * _cellHeight;
-    final below = widget.row == 0;
+    final todayIndex = widget.todayIndex;
+    bool coversToday(double top) {
+      if (todayIndex == null) return false;
+      final weekTop = todayIndex ~/ 7 * _cellHeight;
+      return top < weekTop + _cellHeight && top + bubbleH > weekTop;
+    }
+
+    final aboveTop = rowTop - bubbleH;
+    final belowTop = rowTop + _cellHeight;
+    final below = widget.row == 0 || coversToday(aboveTop);
+    final top = !below ? aboveTop : (coversToday(belowTop) ? widget.areaHeight : belowTop);
     final alignment = Alignment(bw <= 0 ? 0 : tailX / bw * 2 - 1, below ? -1 : 1);
     final tail = CustomPaint(
       size: Size(bw, 7),
@@ -1475,7 +1495,7 @@ class _BandBubbleState extends State<_BandBubble> with SingleTickerProviderState
         final fade = still ? 0.0 : Curves.easeOut.transform(gwSpan(ms, _typingMs + _popMs + _holdMs, _fadeMs));
         return Positioned(
           left: dx,
-          top: below ? rowTop + _cellHeight - 2 : rowTop - bubbleH + 2,
+          top: top,
           child: Opacity(
             opacity: 1 - fade,
             child: GestureDetector(

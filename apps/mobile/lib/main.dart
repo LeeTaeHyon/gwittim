@@ -439,6 +439,7 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
         transition: i == _tab ? Duration.zero : const Duration(milliseconds: 320),
       );
     }
+    if (i == 0 && i != _tab) _homeKey.currentState?.reload(); // 다른 탭에서 저장한 공고가 '지금 할 일'에 바로 보이게(1차 사용성 시험 5회)
     if (i == 3) _savedKey.currentState?.reload();
     if (i == _tab) return;
     final animate = MediaQuery.maybeDisableAnimationsOf(context) != true;
