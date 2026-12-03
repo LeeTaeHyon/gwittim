@@ -584,10 +584,17 @@ void main() {
     final stale = findTextContaining('마지막으로 확인');
     expect(stale, findsOneWidget);
     expect(tester.widget<Text>(stale).style!.color, GwColors.light.body);
-    expect(tester.getTopLeft(stale).dy, lessThan(tester.getTopLeft(find.text('지원 전 체크리스트')).dy));
+    // 원문 확인 안내(_StaleBox)는 일정·포스터 뒤, 관련 공지 앞으로 내려갔다 (D-083)
+    expect(tester.getTopLeft(stale).dy, greaterThan(tester.getTopLeft(find.text('지원 전 체크리스트')).dy));
+    expect(tester.getTopLeft(stale).dy, greaterThan(tester.getTopLeft(find.text('일정')).dy));
+    // 마감 날짜·남은 날은 머리 상태 줄에만 (D-13), 일정에는 날짜와 '신청 마감'만
+    expect(
+      tester.widget<Semantics>(find.byKey(reportStatusLineKey)).properties.label,
+      '모집 중, 10월 30일 17:00 마감, D-13',
+    );
     await tester.scrollUntilVisible(find.text('추천 이유'), 200);
     await tester.scrollUntilVisible(find.text('10월 30일(금) 17:00 · 신청 마감'), 200);
-    expect(find.text('D-13'), findsOneWidget);
+    expect(find.text('D-13'), findsNothing);
 
     await tester.tap(find.text('학교 공지에서 보기'));
     await tester.pumpAndSettle();

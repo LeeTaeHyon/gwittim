@@ -1869,8 +1869,9 @@ class AnalysisAction extends StatefulWidget {
   State<AnalysisAction> createState() => _AnalysisActionState();
 }
 
-/// 카드 등장 시간표(ms, 로그인 소개 장면의 속도): 카드 올라옴 0~500 → '…' 500~1100 → 제목 톡 1100~1550 →
-/// 형광펜 1800~2500 → 칩 4개 2400부터 600 간격(300씩, 체크 찍힘) → 마지막 칩 뒤 400 쉬고 리포트 미리보기 2400 → 300 쉬고 빛 띠 1100.
+/// 카드 등장 시간표(ms, 장면 시간. 실제로는 [analysisSceneSpeed]배 빠르게 재생): 카드 올라옴 0~500 → '…' 500~1100 →
+/// 제목 톡 1100~1550 → 형광펜 1800~2500 → 칩 4개 2400부터 600 간격(300씩, 체크 찍힘) → 마지막 칩 뒤 400 쉬고
+/// 리포트 미리보기 2500 → 장면 끝(장면 시간 7400, 실제 3.7초) → 실제 150ms 쉬고 빛 띠 600ms.
 const _riseAt = 0.0;
 const _riseTime = 500.0;
 const _typingAt = 500.0;
@@ -1882,13 +1883,21 @@ const _chipAt = 2400.0;
 const _chipGap = 600.0;
 const _chipTime = 300.0;
 
-/// 칩이 다 나온 시각(마지막 칩 시작 + 300) 0.4초 뒤에 리포트 미리보기가 시작해 약 2.5초 동안 이어진다.
-/// 장면은 미리보기가 끝나는 때 끝나고, 0.3초 뒤 첫 빛 띠가 지나간다(합계 약 8.8초).
+/// 칩이 다 나온 시각(마지막 칩 시작 + 300) 0.4초 뒤에 리포트 미리보기가 시작해 약 2.5초 동안 이어진다(장면 시간).
+/// 장면은 미리보기가 끝나는 때 끝나고, 실제 0.15초 뒤 첫 빛 띠가 지나간다(합계 약 4.45초, 12/3 팀장: 약 8.8초는 느림).
 const _previewAt = _chipAt + 3 * _chipGap + _chipTime + 400; // 4900
 const _previewTime = 2500.0; // 할 일 두 번째 체크(2200 + 300)까지 끝나야 한다
-const _sceneEnd = _previewAt + _previewTime; // 7300
-const _beamDelay = 300;
-const _beamTime = 1100;
+const _sceneEnd = _previewAt + _previewTime; // 7400
+
+/// 장면 재생 배율. 위 시간표(장면 시간)를 이 배만큼 빠르게 재생한다. 순서·간격 비율은 그대로다
+const analysisSceneSpeed = 2.0;
+
+/// 실제 재생 시간(ms). 장면 시간 7400 → 3700
+final analysisScenePlayMs = (_sceneEnd / analysisSceneSpeed).round();
+const _beamDelay = 150;
+
+/// 빛 띠 한 번(ms). 배율과 따로 정한다(1100 → 600)
+const analysisBeamMs = 600;
 
 /// 빛 띠는 보이는 동안 7초마다 최대 3번 더
 const _beamEvery = Duration(seconds: 7);
@@ -1896,8 +1905,8 @@ const _beamRepeats = 3;
 
 class _AnalysisActionState extends State<AnalysisAction> with TickerProviderStateMixin {
   final _cardKey = GlobalKey();
-  late final _play = AnimationController(vsync: this, duration: Duration(milliseconds: _sceneEnd.round()));
-  late final _beam = AnimationController(vsync: this, duration: const Duration(milliseconds: _beamTime));
+  late final _play = AnimationController(vsync: this, duration: Duration(milliseconds: analysisScenePlayMs));
+  late final _beam = AnimationController(vsync: this, duration: const Duration(milliseconds: analysisBeamMs));
   late bool _played = widget.wasPlayed?.call() ?? false;
   bool _checkQueued = false;
   bool _visible = false;

@@ -210,43 +210,48 @@ List<CheckRow> sortCheckRows(List<CheckRow> rows) => [
     ...rows.where((r) => r.state == state),
 ];
 
-/// 결론 줄에 보이는 원문 문구 글자 수 (항목 이름이 없는 확인 필요 줄)
-const verdictEvidenceChars = 14;
-
-/// 결론 줄에 보일 원문 문구 앞부분. 앞 글머리표는 떼고, 자른 끝이 열린 괄호 안이면 괄호 앞에서 자르며,
-/// 끝의 공백·쉼표·가운뎃점은 지운 뒤 '…'를 붙인다. 보일 글자가 없으면 null.
-String? verdictEvidenceName(String? evidence) {
+/// 원문 근거 한 줄: 공백을 하나로 모으고 앞 글머리표를 뗀다. 남는 글자가 없으면 null.
+String? cleanEvidence(String? evidence) {
   final e = (evidence ?? '').replaceAll(RegExp(r'\s+'), ' ').replaceFirst(RegExp(r'^[\s\-–·•※*○●▶▷□■◇◆>]+'), '').trim();
-  if (e.isEmpty) return null;
-  if (e.length <= verdictEvidenceChars) return e;
-  var cut = e.substring(0, verdictEvidenceChars);
-  final open = cut.lastIndexOf('(');
-  if (open >= 4 && !cut.substring(open).contains(')')) cut = cut.substring(0, open);
-  cut = cut.replaceFirst(RegExp(r'[\s,，·/:(\-]+$'), '');
-  return cut.isEmpty ? null : '$cut…';
+  return e.isEmpty ? null : e;
 }
 
-/// 결론 카드의 조건 값 (B1). 판정은 서버 값 그대로 쓰고, 개수·항목 이름은 체크리스트 줄에서 센다.
+/// 결론 카드의 조건 값 (B1). 판정은 서버 값 그대로 쓰고, 개수는 체크리스트 줄에서 센다.
+/// 무엇을 확인할지는 바로 아래 이유 한 줄([verdictReasonLine])이 보인다(D-083, 1차 사용성 A의 원문 앞 14자를 대신함).
 /// 반환: (값, 판정). 판정은 'met'·'needs_check'·'not_met'.
 (String, String) verdictCondition(String status, List<CheckRow> rows) {
-  // 항목 이름이 없는 '직접 확인' 줄은 원문 문구 앞부분으로 보인다. 첫 화면에서 무엇을 확인할지 알게 한다(1차 사용성 시험 3회)
-  String? nameOf(CheckRow r) => r.field ?? verdictEvidenceName(r.evidence);
-
-  List<String> names(CheckState s) => <String>{
-    for (final r in rows)
-      if (r.state == s) ?nameOf(r),
-  }.take(2).toList();
-  String withNames(String base, List<String> n) => n.isEmpty ? base : '$base · ${n.join(', ')}';
   switch (status) {
     case 'met':
       return ('조건 충족', 'met');
     case 'not_met':
-      return (withNames('조건 미충족', names(CheckState.notMet)), 'not_met');
+      return ('조건 미충족', 'not_met');
     default:
       final count = rows.where((r) => r.state == CheckState.check).fold(0, (n, r) => n + r.count);
       if (count == 0) return ('지원 조건 확인 필요', 'needs_check');
-      return (withNames('확인 필요 $count개', names(CheckState.check)), 'needs_check');
+      return ('확인 필요 $count개', 'needs_check');
   }
+}
+
+/// 결론 카드 조건 줄 바로 아래 이유 한 줄 (D-083). 확인 필요면 첫 확인 줄, 미충족이면 첫 미충족 줄의
+/// 이름(항목 이름표, 없으면 줄 이름)과 원문 근거. 예: '직접 확인 · 국가기술자격증 취득을 희망하는 분'.
+/// 같은 상태 줄이 더 있으면 꼬리 ' 외 N개'. 충족·판정 없음·해당 줄 없음이면 null. 우대 사항(안내) 줄은 쓰지 않는다.
+/// 반환: (본문, 꼬리). 본문은 화면에서 두 줄을 넘으면 '…'로 줄이고 꼬리는 늘 보인다.
+(String, String)? verdictReasonLine(String status, List<CheckRow> rows) {
+  final state = switch (status) {
+    'not_met' => CheckState.notMet,
+    'needs_check' => CheckState.check,
+    _ => null,
+  };
+  if (state == null) return null;
+  final same = rows.where((r) => r.state == state).toList();
+  if (same.isEmpty) return null;
+  final first = same.first;
+  // 묶인 줄('직접 확인 4개')은 개수를 떼고 꼬리로 센다
+  final name = first.field ?? first.label.replaceFirst(RegExp(r' \d+개$'), '');
+  final detail = cleanEvidence(first.evidence) ?? (first.field != null ? first.label : null);
+  if (detail == null) return null;
+  final others = same.fold(0, (n, r) => n + r.count) - 1;
+  return ('$name · $detail', others > 0 ? ' 외 $others개' : '');
 }
 
 /// 추천 이유 문장 조각: (형광펜 낱말들, 2주 안 마감 여부)
@@ -835,7 +840,6 @@ class _ReportScreenState extends State<ReportScreen> {
                           children: [
                             Pill(_categories[n.category] ?? n.category, tone: PillTone.neutral),
                             if (info) const Pill('안내 글', tone: PillTone.neutral),
-                            _statusPill(n, today, pastEvent: isPastSharedEvent(notice)),
                           ],
                         ),
                         const SizedBox(height: 12),
@@ -867,16 +871,30 @@ class _ReportScreenState extends State<ReportScreen> {
                               ),
                           ],
                         ),
+                        // 마감 날짜·남은 날은 첫 화면에서 이 줄 하나에만 (D-083)
+                        _StatusLine(
+                          line: reportStatusLine(
+                            n,
+                            today,
+                            eventDay: sharedEventDay(notice),
+                            pastEvent: isPastSharedEvent(notice),
+                            // 안내 글은 마감이 없는 게 당연하므로 '상태 미확인'·'마감일 미상'을 두지 않는다 (D-068)
+                            hideMissing: info,
+                          ),
+                        ),
                       ],
                     ),
                   ),
+                  if (changed != null)
+                    _ChangeBanner(
+                      entry: changed,
+                      headShowsNow:
+                          n.applicationDeadline != null && n.lifecycleStatus != 'closed' && n.lifecycleStatus != 'removed',
+                    ),
                   _Verdict(
                     notice: n,
                     recommendation: rec,
                     rows: checks,
-                    today: today,
-                    eventDay: sharedEventDay(notice),
-                    pastEvent: isPastSharedEvent(notice),
                     info: info,
                     benefits: widget.shared?.benefits ?? const [],
                     conditionPending: _eligPending,
@@ -902,6 +920,7 @@ class _ReportScreenState extends State<ReportScreen> {
               SliverPadding(
                 padding: const EdgeInsets.only(bottom: 24),
                 sliver: SliverList.list(
+                  // 순서(D-083, D-055 순서를 바꿈): 요약 → 추천 이유 → 지원 조건 → 상세 분석 → 일정 → 포스터·원문 확인 안내·관련 공지
                   children: [
                     if (notice.description != null)
                       _SummaryBubble(
@@ -910,12 +929,8 @@ class _ReportScreenState extends State<ReportScreen> {
                         wasPlayed: () => _summaryPlayed,
                         onPlayed: () => _summaryPlayed = true,
                       ),
-                    // D-006: 원문 확인이 24시간을 넘으면 요약 바로 아래에 알린다. 원문은 아래 '학교 공지에서 보기'(교외 공고는 '원문에서 보기')로 연다.
-                    // 알림톡은 보낸 뒤 바뀌지 않으므로 원문 재확인 안내를 하지 않는다 (D-019)
-                    if (n.sourceUrl != null)
-                      if (staleNotice(notice.lastVerifiedAt, DateTime.now().toUtc()) case final stale?) _StaleBox(text: stale),
-                    if (changed != null) _ChangeBanner(entry: changed),
-                    if (notice.posterUrl case final url?) NoticePoster(key: ValueKey(url), url: url),
+                    // 목록에서 왔든 1건 판정에서 왔든 이유 코드가 있으면 같은 문장(옛 서버 판정 응답은 코드가 없어 구역 없음)
+                    if (rec != null && widget.shared == null && _hasPersonalReason(rec)) _Reasons(recommendation: rec),
                     if (!info)
                       if (_eligPending)
                         const _ChecklistPlaceholder()
@@ -938,8 +953,11 @@ class _ReportScreenState extends State<ReportScreen> {
                       onPlayed: () => _actionPlayed = true,
                     ),
                     _Schedule(notice: notice, today: today, info: info),
-                    // 목록에서 왔든 1건 판정에서 왔든 이유 코드가 있으면 같은 문장(옛 서버 판정 응답은 코드가 없어 구역 없음)
-                    if (rec != null && widget.shared == null && _hasPersonalReason(rec)) _Reasons(recommendation: rec),
+                    if (notice.posterUrl case final url?) NoticePoster(key: ValueKey(url), url: url),
+                    // D-006: 원문 확인이 24시간을 넘으면 알린다. 원문은 아래 '학교 공지에서 보기'(교외 공고는 '원문에서 보기')로 연다.
+                    // 알림톡은 보낸 뒤 바뀌지 않으므로 원문 재확인 안내를 하지 않는다 (D-019)
+                    if (n.sourceUrl != null)
+                      if (staleNotice(notice.lastVerifiedAt, DateTime.now().toUtc()) case final stale?) _StaleBox(text: stale),
                     if (notice.relatedNotices.isNotEmpty) _Related(notices: notice.relatedNotices, onOpen: _openRelated),
                   ],
                 ),
@@ -1017,15 +1035,51 @@ class _ReportScreenState extends State<ReportScreen> {
       ],
     );
   }
+}
 
-  Widget _statusPill(NoticeSummary n, DateTime today, {bool pastEvent = false}) {
-    if (n.lifecycleStatus != 'open') {
-      return Pill(pastEvent ? '지난 행사' : lifecycleLabel(n.lifecycleStatus), tone: PillTone.neutral);
-    }
-    final left = daysLeft(n, today);
-    if (left == null) return const Pill('모집 중');
-    final label = '모집 중 · ${left == 0 ? '오늘 마감' : 'D-$left'}';
-    return Pill(label, tone: left <= urgentDays ? PillTone.urgent : PillTone.chip);
+/// 머리 상태 줄을 찾는 키 (테스트용)
+const reportStatusLineKey = ValueKey('report-status-line');
+
+/// 머리 상태 줄 (D-083): '모집 중 · 12월 10일 마감(D-8)'. 7일 안이면 남은 날 부분만 `urgent` 700.
+/// 화면 읽기는 이 줄에서 마감을 한 번 읽는다.
+class _StatusLine extends StatelessWidget {
+  const _StatusLine({required this.line});
+
+  final ({String text, String? left, bool urgent}) line;
+
+  @override
+  Widget build(BuildContext context) {
+    // 모집 상태 미확인인 안내 글처럼 보일 글이 없으면 줄도 간격도 없다
+    if (line.text.isEmpty) return const SizedBox.shrink();
+    final c = context.gw;
+    final style = TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w500, color: c.body);
+    final left = line.left;
+    final split = left == null ? -1 : line.text.lastIndexOf('($left)');
+    final spoken = line.text.replaceAll(' · ', ', ').replaceAll('(', ', ').replaceAll(')', '');
+    return Semantics(
+      key: reportStatusLineKey,
+      container: true,
+      label: spoken,
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Text.rich(
+          TextSpan(
+            style: style,
+            children: split < 0
+                ? [TextSpan(text: line.text)]
+                : [
+                    TextSpan(text: line.text.substring(0, split + 1)),
+                    TextSpan(
+                      text: left,
+                      style: line.urgent ? TextStyle(fontWeight: FontWeight.w700, color: c.urgent) : null,
+                    ),
+                    const TextSpan(text: ')'),
+                  ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -1035,17 +1089,17 @@ const reportVerdictKey = ValueKey('report-verdict');
 /// 결론 카드 머리 'OO님 기준' 글을 찾는 키 (테스트용)
 const reportVerdictNameKey = ValueKey('report-verdict-name');
 
-/// 결론 카드 (home-report-clarity-spec B1): 제목·출처 바로 아래에 조건 → 마감 → 추천을 한 줄씩.
-/// 조건 판정은 서버 값 그대로이고, 개수·항목 이름은 체크리스트와 같은 줄에서 센다.
-/// 모집이 끝났거나(closed) 삭제된(removed) 공고는 마감 줄 하나에 상태만 보인다.
+/// 결론 카드 조건 줄 아래 이유 한 줄을 찾는 키 (테스트용)
+const reportVerdictReasonKey = ValueKey('report-verdict-reason');
+
+/// 결론 카드 (home-report-clarity-spec B1, D-083): 머리 상태 줄 아래에 조건(+ 이유 한 줄) → (혜택) → 추천.
+/// 조건 판정은 서버 값 그대로이고, 개수는 체크리스트와 같은 줄에서 센다. 마감은 머리 상태 줄이 맡아 여기에는 없다.
+/// 모집이 끝났거나(closed) 삭제된(removed) 공고는 카드가 없다(상태는 머리 상태 줄).
 class _Verdict extends StatelessWidget {
   const _Verdict({
     required this.notice,
     required this.recommendation,
     required this.rows,
-    required this.today,
-    this.eventDay,
-    this.pastEvent = false,
     this.info = false,
     this.benefits = const [],
     this.conditionPending = false,
@@ -1056,20 +1110,13 @@ class _Verdict extends StatelessWidget {
   /// 판정이 아직 오지 않아 '조건' 줄 자리를 자리표시로 둔다 (eligibility-anywhere-spec §4.4)
   final bool conditionPending;
 
-  /// 넘긴 공고의 혜택(D-068). 있으면 마감 줄 아래 '혜택' 줄에 한 줄씩. 공용 공고는 늘 빈 목록
+  /// 넘긴 공고의 혜택(D-068). 있으면 '혜택' 줄에 한 줄씩. 공용 공고는 늘 빈 목록
   final List<String> benefits;
 
-  /// 넘긴 안내 글(D-068): 조건 줄과 '마감일 미상'을 보이지 않는다. 행사일·지난 행사는 그대로
+  /// 넘긴 안내 글(D-068): 조건 줄을 보이지 않는다
   final bool info;
-
-  /// 넘긴 공고의 행사일. 신청 마감이 없을 때만 마감 칸에 보인다.
-  final DateInfo? eventDay;
-
-  /// 신청 마감 없이 행사일이 지난 넘긴 공고
-  final bool pastEvent;
   final Recommendation? recommendation;
   final List<CheckRow> rows;
-  final DateTime today;
 
   @override
   Widget build(BuildContext context) {
@@ -1077,10 +1124,8 @@ class _Verdict extends StatelessWidget {
     final n = notice;
     final rec = recommendation;
     final lines = <({IconData icon, String name, String value, Color color, String spoken, List<String> items})>[];
-    if (n.lifecycleStatus == 'closed' || n.lifecycleStatus == 'removed') {
-      final label = pastEvent ? '지난 행사' : lifecycleLabel(n.lifecycleStatus);
-      lines.add((icon: Icons.event_rounded, name: '마감', value: label, color: c.sub, spoken: '모집 상태 $label', items: const []));
-    } else {
+    (String, String)? reasonLine;
+    if (n.lifecycleStatus != 'closed' && n.lifecycleStatus != 'removed') {
       if (conditionPending && !info) {
         lines.add((
           icon: Icons.checklist_rounded,
@@ -1097,41 +1142,21 @@ class _Verdict extends StatelessWidget {
           'not_met' => c.urgent,
           _ => c.check,
         };
+        reasonLine = verdictReasonLine(rec.eligibilityStatus, rows);
         final spoken = value.startsWith('조건') || value.startsWith('지원 조건') ? value : '조건 $value';
         lines.add((
           icon: Icons.checklist_rounded,
           name: '조건',
           value: value,
           color: color,
-          spoken: spoken.replaceAll(' · ', ' '),
+          spoken: [
+            spoken,
+            if (reasonLine != null) '${reasonLine.$1}${reasonLine.$2}',
+          ].join(', ').replaceAll(' · ', ' '),
           items: const [],
         ));
       }
-      final event = n.applicationDeadline == null ? eventDay : null;
-      final deadline = event != null ? eventDayText(event) : verdictDeadlineText(n, today);
-      final d = n.applicationDeadline;
-      // 안내 글은 마감이 없는 게 당연하므로 '마감일 미상' 줄을 두지 않는다
-      final hideDeadline = info && d == null && event == null && n.deadlineNote == null;
-      final days = d?.day.difference(DateTime(today.year, today.month, today.day)).inDays;
-      final Color color;
-      if (days == null) {
-        color = n.deadlineNote == null && event == null ? c.sub : c.ink;
-      } else if (days < 0) {
-        color = c.sub;
-      } else {
-        color = days <= urgentDays ? c.urgent : c.ink;
-      }
-      if (!hideDeadline) {
-        lines.add((
-          icon: Icons.event_rounded,
-          name: '마감',
-          value: deadline,
-          color: color,
-          spoken: deadline.replaceAll(' · ', ' '),
-          items: const [],
-        ));
-      }
-      // 혜택 줄은 마감 설명과 따로 보인다. 혜택마다 한 줄, 글자가 커지면 줄바꿈(말줄임 없음)
+      // 혜택 줄. 혜택마다 한 줄, 글자가 커지면 줄바꿈(말줄임 없음)
       if (benefits.isNotEmpty) {
         lines.add((
           icon: Icons.card_giftcard_rounded,
@@ -1213,10 +1238,27 @@ class _Verdict extends StatelessWidget {
                   ),
                   Expanded(
                     child: conditionPending && l.name == '조건' && l.value.isEmpty
+                        // 조건 값 + 이유 한 줄 자리(판정이 와서 이유 줄이 생겨도 아래가 덜 밀리게)
                         ? GwSkeleton(
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              child: SkeletonBox(width: 160, height: firstLine),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  height: firstLine,
+                                  child: const Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: SkeletonBox(width: 120, height: 16),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                SizedBox(
+                                  height: scaler.scale(14) * 1.45,
+                                  child: const Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: SkeletonBox(width: 200, height: 14),
+                                  ),
+                                ),
+                              ],
                             ),
                           )
                         : l.items.isEmpty
@@ -1241,10 +1283,82 @@ class _Verdict extends StatelessWidget {
                   ),
                 ],
               ),
+              // 이유 한 줄은 카드 전체 폭(360 폭에서도 '취득을 희망하는 분'처럼 판단에 필요한 끝말이 남게)
+              if (l.name == '조건' && reasonLine != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: _TwoLineText(
+                    key: reportVerdictReasonKey,
+                    text: reasonLine.$1,
+                    tail: reasonLine.$2,
+                    style: TextStyle(fontSize: 14, height: 1.45, fontWeight: FontWeight.w500, color: c.body),
+                  ),
+                ),
             ],
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 이유 한 줄에서 먼저 접는 괄호: '등'으로 끝나는 예시 나열(예: '(기사, 산업기사, 기능사, 기술사 등)')만.
+/// 대상을 좁히는 괄호('(전자공학과, 전기공학과 재학생만)', '(졸업예정자는 제외)')는 '등'으로 끝나지 않아 접지 않는다
+final foldableParen = RegExp(r'\(([^()]*[,·/、][^()]*\s등)\)');
+
+/// 최대 두 줄 글. 넘치면 먼저 긴 괄호 안(예시 나열)을 '(…)'로 접고, 그래도 넘치면 [text] 끝을 '…'로 줄인다.
+/// [tail](' 외 2개')은 늘 끝에 보인다. 예: '국가기술자격증(기사, 산업기사, …) 취득을 희망하는 분' → '국가기술자격증(…) 취득을 희망하는 분'.
+class _TwoLineText extends StatelessWidget {
+  const _TwoLineText({super.key, required this.text, required this.tail, required this.style});
+
+  final String text;
+  final String tail;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    return LayoutBuilder(
+      builder: (context, box) {
+        bool fits(String s) {
+          final p = TextPainter(
+            text: TextSpan(text: s, style: DefaultTextStyle.of(context).style.merge(style)),
+            textDirection: direction,
+            textScaler: scaler,
+            maxLines: 2,
+          )..layout(maxWidth: box.maxWidth);
+          final ok = !p.didExceedMaxLines;
+          p.dispose();
+          return ok;
+        }
+
+        var shown = keepAll('$text$tail');
+        if (!box.maxWidth.isFinite || fits(shown)) return Text(shown, maxLines: 2, overflow: TextOverflow.clip, style: style);
+        // 쉼표 등으로 나열한 예시 괄호('기사, 산업기사, …')는 원문 끝말(대상·조건)보다 덜 중요해 먼저 접는다.
+        // 제외·한정처럼 지원 여부를 바꾸는 말이 든 괄호('휴학생 및 졸업예정자는 제외')는 접지 않는다
+        final folded = text.replaceAllMapped(foldableParen, (_) => '(…)');
+        shown = keepAll('$folded$tail');
+        if (fits(shown)) return Text(shown, maxLines: 2, overflow: TextOverflow.clip, style: style);
+        // 그래도 넘치면 낱말 묶음(keepAll) 없이 글자 단위로 줄을 바꿔 끝말을 남긴다(좁은 폭·큰 글자에서 긴 낱말이 한 줄을 다 먹지 않게)
+        shown = '$folded$tail';
+        if (!fits(shown)) {
+          // 두 줄에 들어가는 가장 긴 앞부분을 찾는다
+          final chars = folded.characters.toList();
+          var lo = 0;
+          var hi = chars.length;
+          while (lo < hi) {
+            final mid = (lo + hi + 1) ~/ 2;
+            if (fits('${chars.take(mid).join().trimRight()}…$tail')) {
+              lo = mid;
+            } else {
+              hi = mid - 1;
+            }
+          }
+          shown = '${chars.take(lo).join().trimRight()}…$tail';
+        }
+        return Text(shown, maxLines: 2, overflow: TextOverflow.clip, style: style);
+      },
     );
   }
 }
@@ -1347,7 +1461,7 @@ class _CaseCard extends StatelessWidget {
       border: Border.all(color: c.line),
     );
     final head = Text('내 지원', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.sub));
-    final remaining = Text(keepAll(view.remaining), style: TextStyle(fontSize: 13, color: c.sub));
+    // 마감 날짜·남은 날은 머리 상태 줄 하나에만 둔다(D-083). 카드는 상태와 다음 행동만
 
     // 끝난 건(신청함·안 함·마감 지남·모집 끝남·삭제됨): 한 줄로 낮게. 되돌릴 수 있으면 오른쪽에 되돌리기
     final step = caseSteps.indexOf(kase.state);
@@ -1364,7 +1478,7 @@ class _CaseCard extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
-                children: [head, Pill(view.stateLabel!, tone: PillTone.neutral), remaining],
+                children: [head, Pill(view.stateLabel!, tone: PillTone.neutral)],
               ),
             ),
             ...buttons,
@@ -1380,14 +1494,7 @@ class _CaseCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              head,
-              const SizedBox(width: 12),
-              Expanded(child: Align(alignment: Alignment.centerRight, child: remaining)),
-            ],
-          ),
+          head,
           const SizedBox(height: 12),
           CaseSteps(current: step),
           if (next != null) ...[
@@ -1549,7 +1656,10 @@ class _StaleBox extends StatelessWidget {
 }
 
 class _ChangeBanner extends StatelessWidget {
-  const _ChangeBanner({required this.entry});
+  const _ChangeBanner({required this.entry, required this.headShowsNow});
+
+  /// 머리 상태 줄이 지금 마감 일시를 보이는가. 그러면 배너는 이전 마감만, 아니면(모집 끝남·삭제·마감일 미상) 예전처럼 '이전 → 지금'
+  final bool headShowsNow;
 
   final SavedEntry entry;
 
@@ -1574,8 +1684,11 @@ class _ChangeBanner extends StatelessWidget {
                   '저장한 뒤 ${deadlineChangeText(entry)}',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.body),
                 ),
+                // 지금 마감을 바로 위 머리 상태 줄이 보이면 여기서는 이전 마감만 (D-083: 마감은 한 번)
                 Text(
-                  '${before == null ? '미상' : shortDate(before)} → ${now == null ? '미상' : shortDate(now)}',
+                  headShowsNow
+                      ? '이전 마감 ${before == null ? '미상' : shortDate(before)}'
+                      : '${before == null ? '미상' : shortDate(before)} → ${now == null ? '미상' : shortDate(now)}',
                   style: TextStyle(fontSize: 13, color: c.sub),
                 ),
               ],
@@ -1678,10 +1791,43 @@ class _ChecklistState extends State<_Checklist> {
   }
 
   /// 확인할 줄(미충족·확인 필요)이 있고 충족 줄이 2개 이상이면 충족 줄들을 '충족 N개' 한 줄로 접는다 (B2).
+  /// 묶음 제목(D-083): 확인할 조건(미충족·확인 필요) → 충족한 조건 → 우대 사항·안내. 묶음이 둘 이상일 때만 단다.
   List<Widget> _lines(List<CheckRow> rows, int mets) {
+    final lines = _rowLines(rows, mets);
+    final groups = {for (final r in rows) checkGroupOf(r.state)};
+    if (groups.length < 2) return [for (final (_, w) in lines) w];
+    final infoRows = rows.where((r) => r.state == CheckState.info);
+    // 같은 종류 줄은 '우대 사항 2개'로 묶여 있다(groupCheckRows)
+    bool preferred(CheckRow r) => r.label == '우대 사항' || r.label.startsWith('우대 사항 ');
+    final infoTitle = infoRows.every(preferred)
+        ? '우대 사항'
+        : infoRows.any(preferred)
+        ? '우대 사항·안내'
+        : '참고';
+    final out = <Widget>[];
+    int? current;
+    for (final (state, w) in lines) {
+      final g = checkGroupOf(state);
+      if (g != current) {
+        current = g;
+        out.add(
+          _GroupTitle(switch (g) {
+            0 => '확인할 조건',
+            1 => '충족한 조건',
+            _ => infoTitle,
+          }, first: out.isEmpty),
+        );
+      }
+      out.add(w);
+    }
+    return out;
+  }
+
+  /// (줄 상태, 줄). 확인할 줄(미충족·확인 필요)이 있고 충족 줄이 2개 이상이면 충족 줄들을 '충족 N개' 한 줄로 접는다 (B2).
+  List<(CheckState, Widget)> _rowLines(List<CheckRow> rows, int mets) {
     final metRows = rows.where((r) => r.state == CheckState.met).toList();
     final fold = metRows.length >= 2 && rows.any((r) => r.state == CheckState.notMet || r.state == CheckState.check);
-    if (!fold) return [for (final r in rows) _CheckLine(row: r)];
+    if (!fold) return [for (final r in rows) (r.state, _CheckLine(row: r))];
     final c = context.gw;
     final toggle = Semantics(
       button: true,
@@ -1714,20 +1860,47 @@ class _ChecklistState extends State<_Checklist> {
         ),
       ),
     );
-    final out = <Widget>[];
+    final out = <(CheckState, Widget)>[];
     var placed = false;
     for (final r in rows) {
       if (r.state != CheckState.met) {
-        out.add(_CheckLine(row: r));
+        out.add((r.state, _CheckLine(row: r)));
         continue;
       }
       if (placed) continue;
       placed = true;
-      if (_metOpen) out.addAll([for (final m in metRows) _CheckLine(row: m)]);
-      out.add(toggle);
+      if (_metOpen) out.addAll([for (final m in metRows) (m.state, _CheckLine(row: m))]);
+      out.add((CheckState.met, toggle));
     }
     return out;
   }
+}
+
+/// 체크리스트 묶음 번호: 0 확인할 조건(미충족·확인 필요), 1 충족한 조건, 2 우대 사항·안내
+int checkGroupOf(CheckState s) => switch (s) {
+  CheckState.notMet || CheckState.check => 0,
+  CheckState.met => 1,
+  CheckState.info => 2,
+};
+
+/// 체크리스트 묶음 제목 (14/600 `sub`, 화면 읽기 제목)
+class _GroupTitle extends StatelessWidget {
+  const _GroupTitle(this.text, {this.first = false});
+
+  final String text;
+  final bool first;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(top: first ? 8 : 20, bottom: 0),
+    child: Semantics(
+      header: true,
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: context.gw.sub),
+      ),
+    ),
+  );
 }
 
 /// 묶인 줄에서 접기 전에 보이는 근거 수. 이보다 많으면 '○개 더 보기'로 펼친다.
@@ -2042,11 +2215,8 @@ class _Schedule extends StatelessWidget {
             '${shortDate(deadline)} · 신청 마감',
             dot: (left ?? 99) <= urgentDays ? _Dot.urgent : _Dot.main,
             bold: true,
-            lines: [
-              if (left != null) (left == 0 ? '오늘 마감' : 'D-$left'),
-              if (!deadline.hasTime) '공고에 마감 시각 없음',
-              if (n.deadlineNote != null) n.deadlineNote!,
-            ],
+            // 남은 날은 머리 상태 줄에만 둔다(D-083). 시각 미상 안내는 여기
+            lines: [if (!deadline.hasTime) '공고에 마감 시각 없음', if (n.deadlineNote != null) n.deadlineNote!],
           ),
         ),
       // 넘긴 공고는 알림톡 글의 행사 날짜이므로 '행사'로 보인다. 공용 공고는 '활동 시작·끝' 그대로
