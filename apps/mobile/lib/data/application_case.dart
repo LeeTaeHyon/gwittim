@@ -617,7 +617,7 @@ class CaseTrackingRepository implements NoticeRepository, WrappingRepository {
 
   /// 저장 목록을 받을 때·공고를 저장한 직후 부른다(기기 마감 알림 다시 맞추기, report-reminder-spec §5.2).
   final void Function(List<SavedEntry> saved)? onSavedList;
-  final void Function()? afterSave;
+  final void Function(String noticeId)? afterSave;
   final _lastStatus = <String, String>{};
 
   @override
@@ -686,7 +686,7 @@ class CaseTrackingRepository implements NoticeRepository, WrappingRepository {
   Future<void> saveNotice(String noticeId) async {
     await _inner.saveNotice(noticeId);
     await cases.recordSaved(noticeId, eligibilityStatus: _lastStatus[noticeId]);
-    afterSave?.call(); // 처음 저장이면 알림 권한을 묻고 예약을 맞춘다
+    afterSave?.call(noticeId); // 처음 저장이면 알림 권한을 묻고 예약을 맞춘 뒤 예약 확인 알림(D-084)
     fetchDetail(noticeId); // 저장 직후 뒤에서 상세를 받아 신청 시작·신청 사이트를 복사한다
   }
 

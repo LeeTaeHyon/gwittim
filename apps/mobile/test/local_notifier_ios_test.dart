@@ -68,7 +68,7 @@ void main() {
     final notifier = LocalNotifier();
     final at = DateTime.now().add(const Duration(days: 1));
     await notifier.replaceAll([PlannedReminder(at: at, title: '합성 공고', body: '내일 마감', payload: 'n1')]);
-    expect(calls.where((c) => c.method == 'cancelAll'), hasLength(1));
+    expect(calls.where((c) => c.method == 'cancelAllPendingNotifications'), hasLength(1)); // 이미 뜬 알림은 남긴다(D-084)
     final scheduled = calls.where((c) => c.method == 'zonedSchedule').toList();
     expect(scheduled, hasLength(1));
     final args = Map<String, Object?>.from(scheduled.single.arguments as Map);

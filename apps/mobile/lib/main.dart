@@ -13,6 +13,7 @@ import 'data/cached_repository.dart';
 import 'data/local_notifier.dart';
 import 'data/reminders.dart';
 import 'data/repository.dart';
+import 'data/shared_notices.dart';
 import 'ui/app_info.dart';
 import 'ui/briefing_data.dart';
 import 'ui/calendar_screen.dart';
@@ -275,7 +276,7 @@ class _GwittimAppState extends State<GwittimApp> {
     widget.repository,
     _cases,
     onSavedList: (saved) => widget.reminders?.onSavedList(saved),
-    afterSave: () => widget.reminders?.afterSave(),
+    afterSave: (id) => widget.reminders?.afterSave(id),
   );
 
   /// 공고 상세에서 탭 화면(달력)으로 돌아가는 손잡이. 상세는 HomeShell의 형제 경로라 Navigator 위에 둔다.
@@ -301,6 +302,7 @@ class _GwittimAppState extends State<GwittimApp> {
     if (reminders != null) {
       reminders.attach(_cases);
       reminders.savedLoader = _repository.listSaved;
+      reminders.sharedLoader = sharedApiOf(_repository)?.listShared; // 넘긴 공고도 마감 알림(D-084)
       reminders.confirmAsk = _confirmReminders;
       reminders.load().then((_) => reminders.refresh()); // 앱을 열 때 다시 맞춘다
     }

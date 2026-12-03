@@ -4,13 +4,15 @@ import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../ui/case_view.dart';
+import '../ui/format.dart' show shortDay;
 import 'application_case.dart';
 import 'models.dart';
 
-/// 기기 안 마감 알림 (report-reminder-spec §5.2, D-061).
+/// 기기 안 마감 알림 (report-reminder-spec §5.2, D-061, D-084).
 ///
-/// 서버 푸시가 아니라 이 기기가 알림을 예약한다. 진행 중 지원 건(저장·준비 중)만 대상이고,
+/// 서버 푸시가 아니라 이 기기가 알림을 예약한다. 진행 중 지원 건(저장·준비 중)과 카톡에서 넘긴 공고(D-084)가 대상이고,
 /// 정확한 알람 권한은 쓰지 않아(inexact) 몇 분 늦을 수 있다. 마감 시각을 지어내지 않는다.
+/// 언제 알릴지는 내 정보에서 고른다(날짜 단위, D-084). 마감 시각을 모르는 공고가 많아 'N분 전'은 두지 않는다.
 
 /// 알림이 울리는 시각(기기 시간대)
 const reminderHour = 9;
@@ -22,11 +24,30 @@ const eveHour = 20;
 /// 예약하는 최대 건수(앞날부터). 하루 최대 2번이라 60건이면 한 달 치다
 const maxScheduled = 60;
 
-enum ReminderKind { start, sevenDays, threeDays, twoDays, due, dueEve }
+enum ReminderKind { start, sevenDays, threeDays, twoDays, oneDay, due, dueEve }
 
-/// 알림을 만들 지원 건 한 건의 자료
+/// 내 정보 '알림 받을 때'에서 고를 수 있는 때(표시 순서). [ReminderKind.dueEve]는 '마감 당일'에 딸려 간다
+const reminderChoices = [
+  (ReminderKind.start, '신청 시작일'),
+  (ReminderKind.sevenDays, '7일 전'),
+  (ReminderKind.threeDays, '3일 전'),
+  (ReminderKind.twoDays, '2일 전'),
+  (ReminderKind.oneDay, '1일 전'),
+  (ReminderKind.due, '마감 당일'),
+];
+
+/// 처음 고른 때(D-061 그대로). 준비 중이고 할 일이 남은 지원 건의 7일·3일 전(D-072)은 고르지 않아도 알린다
+const defaultReminderTimings = {ReminderKind.start, ReminderKind.twoDays, ReminderKind.due};
+
+/// 알림을 만들 지원 건·넘긴 공고 한 건의 자료
 class ReminderInput {
-  const ReminderInput({required this.notice, this.applicationStart, this.todoLeft, this.preparing = false});
+  const ReminderInput({
+    required this.notice,
+    this.applicationStart,
+    this.todoLeft,
+    this.preparing = false,
+    this.shared = false,
+  });
 
   final NoticeSummary notice;
 
@@ -38,6 +59,9 @@ class ReminderInput {
 
   /// 지금 상태가 준비 중인가(D-072: 준비 중이면서 할 일이 남았으면 마감 7일·3일 전도 알림)
   final bool preparing;
+
+  /// 카톡에서 넘긴 공고인가(D-084). 공용 공고 id로 열 수 없어 누르면 저장함으로 간다
+  final bool shared;
 }
 
 /// 예약할 알림 한 건. [payload]는 한 공고면 공고 id, 묶음이면 '' (누르면 저장함으로).
@@ -79,43 +103,91 @@ const _kindLabel = {
   ReminderKind.sevenDays: '마감 7일 전',
   ReminderKind.threeDays: '마감 3일 전',
   ReminderKind.twoDays: '마감 2일 전',
+  ReminderKind.oneDay: '마감 1일 전',
   ReminderKind.due: '오늘 마감',
   ReminderKind.dueEve: '내일 마감',
 };
 
-/// 지금 예약해야 할 알림 전체. 진행 중인 지원 건만 [inputs]로 넘긴다(끝난 건·지난 마감은 호출하는 쪽이 거른다).
+/// 지금 예약해야 할 알림 전체. 진행 중인 지원 건·넘긴 공고만 [inputs]로 넘긴다(끝난 건·지난 마감은 호출하는 쪽이 거른다).
 ///
 /// | 언제 | 시각 | 문구 |
 /// | 신청 시작 당일 | 09:00 | 오늘 신청 시작 |
-/// | 마감 7일 전 | 09:00 | 마감 7일 전 · 할 일 N개 남음 (준비 중이고 할 일이 남았을 때만, D-072) |
-/// | 마감 3일 전 | 09:00 | 마감 3일 전 · 할 일 N개 남음 (같은 조건) |
+/// | 마감 7일 전 | 09:00 | 마감 7일 전 · 할 일 N개 남음 |
+/// | 마감 3일 전 | 09:00 | 마감 3일 전 · 할 일 N개 남음 |
 /// | 마감 2일 전 | 09:00 | 마감 2일 전 · 준비 단계 문구([_stageText]) |
+/// | 마감 1일 전 | 09:00 | 마감 1일 전 · 준비 단계 문구 |
 /// | 마감 당일 | 09:00(마감 시각이 10:00 이전이면 전날 20:00) | 오늘 18:00 마감 / 오늘 마감 |
 ///
+/// [timings]에 든 때만 알린다(D-084). 준비 중이고 할 일이 남은 지원 건은 고르지 않아도 7일·3일 전에 알린다(D-072).
 /// 같은 시각이면 한 알림으로 묶는다. 시각이 하루 두 개(09:00·20:00)뿐이라 하루 최대 2번이다.
-List<PlannedReminder> planReminders(Iterable<ReminderInput> inputs, DateTime now) {
+List<PlannedReminder> planReminders(
+  Iterable<ReminderInput> inputs,
+  DateTime now, {
+  Set<ReminderKind> timings = defaultReminderTimings,
+}) => _merged(_events(inputs, now, timings));
+
+List<_Event> _events(Iterable<ReminderInput> inputs, DateTime now, Set<ReminderKind> timings) {
   final events = <_Event>[];
   for (final input in inputs) {
     final start = input.applicationStart;
-    if (start != null) events.add(_Event(_on(start, 0, reminderHour), ReminderKind.start, input));
+    if (start != null && timings.contains(ReminderKind.start)) {
+      events.add(_Event(_on(start, 0, reminderHour), ReminderKind.start, input));
+    }
     final deadline = input.notice.applicationDeadline;
     if (deadline != null && !deadlinePassed(deadline, now)) {
-      if (input.preparing && (input.todoLeft ?? 0) > 0) {
+      final todoPrep = input.preparing && (input.todoLeft ?? 0) > 0;
+      if (todoPrep || timings.contains(ReminderKind.sevenDays)) {
         events.add(_Event(_on(deadline, -7, reminderHour), ReminderKind.sevenDays, input));
+      }
+      if (todoPrep || timings.contains(ReminderKind.threeDays)) {
         events.add(_Event(_on(deadline, -3, reminderHour), ReminderKind.threeDays, input));
       }
-      events.add(_Event(_on(deadline, -2, reminderHour), ReminderKind.twoDays, input));
-      final early = deadline.hasTime && deadline.time!.compareTo(earlyDeadlineBefore) < 0;
-      events.add(
-        early
-            ? _Event(_on(deadline, -1, eveHour), ReminderKind.dueEve, input)
-            : _Event(_on(deadline, 0, reminderHour), ReminderKind.due, input),
-      );
+      if (timings.contains(ReminderKind.twoDays)) {
+        events.add(_Event(_on(deadline, -2, reminderHour), ReminderKind.twoDays, input));
+      }
+      if (timings.contains(ReminderKind.oneDay)) {
+        events.add(_Event(_on(deadline, -1, reminderHour), ReminderKind.oneDay, input));
+      }
+      if (timings.contains(ReminderKind.due)) {
+        final early = deadline.hasTime && deadline.time!.compareTo(earlyDeadlineBefore) < 0;
+        events.add(
+          early
+              ? _Event(_on(deadline, -1, eveHour), ReminderKind.dueEve, input)
+              : _Event(_on(deadline, 0, reminderHour), ReminderKind.due, input),
+        );
+      }
     }
   }
+  return [
+    for (final e in events)
+      if (e.at.isAfter(now)) e,
+  ];
+}
+
+/// 한 공고([noticeId])에 예약될 알림 시각들(앞날부터). 예약 확인 알림 문구에 쓴다
+List<DateTime> reminderTimesFor(
+  Iterable<ReminderInput> inputs,
+  String noticeId,
+  DateTime now, {
+  Set<ReminderKind> timings = defaultReminderTimings,
+}) {
+  final mine = [
+    for (final i in inputs)
+      if (i.notice.noticeId == noticeId) i,
+  ];
+  return {for (final e in _events(mine, now, timings)) e.at}.toList()..sort();
+}
+
+/// 예약 확인 알림 본문의 시각: '12월 16일(수) 오전 9시'
+String reminderTimeText(DateTime at) {
+  final half = at.hour < 12 ? '오전' : '오후';
+  final hour = at.hour % 12 == 0 ? 12 : at.hour % 12;
+  return '${shortDay(at)} $half $hour시';
+}
+
+List<PlannedReminder> _merged(List<_Event> events) {
   final byTime = <DateTime, List<_Event>>{};
   for (final e in events) {
-    if (!e.at.isAfter(now)) continue;
     (byTime[e.at] ??= []).add(e);
   }
   final times = byTime.keys.toList()..sort();
@@ -141,7 +213,7 @@ String? _stageText(ReminderInput input) {
 
 String _body(_Event e) => switch (e.kind) {
   ReminderKind.start => '오늘 신청 시작',
-  ReminderKind.sevenDays || ReminderKind.threeDays || ReminderKind.twoDays => [
+  ReminderKind.sevenDays || ReminderKind.threeDays || ReminderKind.twoDays || ReminderKind.oneDay => [
     _kindLabel[e.kind]!,
     ?_stageText(e.input),
   ].join(' · '),
@@ -162,7 +234,7 @@ PlannedReminder _merge(DateTime at, List<_Event> group) {
       at: at,
       title: events.first.input.notice.title,
       body: events.map(_body).join(' · '),
-      payload: ids.first,
+      payload: events.first.input.shared ? '' : ids.first,
     );
   }
   // 묶음: 같은 종류면 제목에 종류를, 섞이면 종류별 건수를 본문에
@@ -199,6 +271,9 @@ abstract class ReminderNotifier {
   /// 예약을 모두 지우고 [plan]대로 다시 예약한다. 빈 목록이면 모두 지우기만
   Future<void> replaceAll(List<PlannedReminder> plan);
 
+  /// 지금 바로 알림 하나를 띄운다(예약 확인 알림, D-084)
+  Future<void> showNow({required String title, required String body, required String payload});
+
   /// 알림을 눌렀을 때의 payload(공고 id, 묶음이면 '')
   Stream<String> get taps;
 
@@ -206,17 +281,37 @@ abstract class ReminderNotifier {
   Future<String?> launchPayload();
 }
 
-/// 알림 켬·끔과 권한을 물었는지 기록하는 곳(기기 저장)
+/// 알림 켬·끔, 고른 때, 권한을 물었는지 기록하는 곳(기기 저장)
 abstract class ReminderPrefs {
   Future<bool> enabled();
   Future<void> setEnabled(bool value);
   Future<bool> asked();
   Future<void> setAsked();
+
+  /// 고른 때(D-084). 기록이 없거나 비었으면 [defaultReminderTimings]
+  Future<Set<ReminderKind>> timings();
+  Future<void> setTimings(Set<ReminderKind> value);
+}
+
+Set<ReminderKind> _timingsFrom(List<String>? names) {
+  if (names == null) return defaultReminderTimings;
+  final choosable = {for (final (k, _) in reminderChoices) k.name: k};
+  final out = {for (final n in names) ?choosable[n]};
+  return out.isEmpty ? defaultReminderTimings : out;
 }
 
 class PrefsReminderPrefs implements ReminderPrefs {
   static const enabledKey = 'reminder_enabled';
   static const askedKey = 'reminder_asked';
+  static const timingsKey = 'reminder_timings';
+
+  @override
+  Future<Set<ReminderKind>> timings() async =>
+      _timingsFrom((await SharedPreferences.getInstance()).getStringList(timingsKey));
+
+  @override
+  Future<void> setTimings(Set<ReminderKind> value) async =>
+      (await SharedPreferences.getInstance()).setStringList(timingsKey, [for (final k in value) k.name]);
 
   @override
   Future<bool> enabled() async => (await SharedPreferences.getInstance()).getBool(enabledKey) ?? true;
@@ -232,10 +327,17 @@ class PrefsReminderPrefs implements ReminderPrefs {
 }
 
 class MemoryReminderPrefs implements ReminderPrefs {
-  MemoryReminderPrefs({this.enabledNow = true, this.askedNow = false});
+  MemoryReminderPrefs({this.enabledNow = true, this.askedNow = false, this.timingsNow = defaultReminderTimings});
 
   bool enabledNow;
   bool askedNow;
+  Set<ReminderKind> timingsNow;
+
+  @override
+  Future<Set<ReminderKind>> timings() async => timingsNow;
+
+  @override
+  Future<void> setTimings(Set<ReminderKind> value) async => timingsNow = value;
 
   @override
   Future<bool> enabled() async => enabledNow;
@@ -252,8 +354,10 @@ class MemoryReminderPrefs implements ReminderPrefs {
 
 /// 지원 건·저장 목록이 바뀔 때마다 알림 예약을 다시 맞춘다 (report-reminder-spec §5.2).
 ///
-/// 다시 맞추는 때: 앱을 열 때, 저장 목록을 새로 받을 때(마감 변경), 지원 건 상태·할 일이 바뀔 때, 켬·끔을 바꿀 때.
-/// 끔이거나 권한이 없으면 예약은 0건이다. 권한은 처음 저장할 때 한 번 묻는다(앱 첫 실행이 아니다).
+/// 다시 맞추는 때: 앱을 열 때, 저장 목록을 새로 받을 때(마감 변경), 지원 건 상태·할 일이 바뀔 때, 켬·끔·고른 때를 바꿀 때,
+/// 공고를 넘기거나 지울 때(D-084).
+/// 끔이거나 권한이 없으면 예약은 0건이다. 권한은 처음 저장하거나 넘길 때 한 번 묻는다(앱 첫 실행이 아니다).
+/// 저장·넘김 직후에는 그 공고에 예약한 알림 수와 첫 시각을 바로 알림 하나로 보인다(예약 확인 알림, D-084).
 class ReminderService extends ChangeNotifier {
   ReminderService({required this.notifier, ReminderPrefs? prefs, DateTime Function()? clock})
     : prefs = prefs ?? PrefsReminderPrefs(),
@@ -268,9 +372,11 @@ class ReminderService extends ChangeNotifier {
   Future<bool> Function()? confirmAsk;
 
   bool _enabled = true;
+  Set<ReminderKind> _timings = defaultReminderTimings;
   bool _denied = false;
   bool _disposed = false;
   List<SavedEntry> _saved = const [];
+  List<SharedNoticeItem> _shared = const [];
 
   /// 저장 목록을 한 번이라도 받았는가. 받기 전에는 예약을 건드리지 않는다(앱을 막 열어 목록이 비어 있을 때 기존 예약을 지우지 않게)
   bool _savedKnown = false;
@@ -281,8 +387,14 @@ class ReminderService extends ChangeNotifier {
   /// 저장 목록을 새로 받는 함수(저장 직후·앱을 열 때 쓴다). GwittimApp이 넣는다.
   Future<List<SavedEntry>> Function()? savedLoader;
 
+  /// 넘긴 공고 목록을 새로 받는 함수(D-084). 로그인 서버가 아니면 없다.
+  Future<List<SharedNoticeItem>> Function()? sharedLoader;
+
   /// 마감 알림 켬. 기본 켬(권한이 없으면 예약은 0건)
   bool get enabled => _enabled;
+
+  /// 알림 받을 때(내 정보, D-084)
+  Set<ReminderKind> get timings => _timings;
 
   /// 마지막 확인에서 기기 알림 권한이 없었는가(내 정보 줄 안내용)
   bool get permissionDenied => _denied;
@@ -300,6 +412,11 @@ class ReminderService extends ChangeNotifier {
       _enabled = await prefs.enabled();
     } catch (_) {
       _enabled = true;
+    }
+    try {
+      _timings = await prefs.timings();
+    } catch (_) {
+      _timings = defaultReminderTimings;
     }
     _notify();
     await _schedule();
@@ -331,7 +448,7 @@ class ReminderService extends ChangeNotifier {
     return _schedule();
   }
 
-  /// 저장 목록을 다시 받아 맞춘다(앱을 열 때, 저장 직후). 받지 못하면 지금 목록으로
+  /// 저장 목록·넘긴 공고 목록을 다시 받아 맞춘다(앱을 열 때, 저장·넘김·지움 직후). 받지 못하면 지금 목록으로
   Future<void> refresh() async {
     final load = savedLoader;
     if (load != null) {
@@ -342,16 +459,53 @@ class ReminderService extends ChangeNotifier {
         // 목록을 못 받으면 마지막으로 받은 목록으로 맞춘다
       }
     }
+    final loadShared = sharedLoader;
+    if (loadShared != null) {
+      try {
+        _shared = await loadShared();
+      } catch (_) {
+        // 넘긴 공고를 못 받으면 마지막으로 받은 목록으로
+      }
+    }
     await _schedule();
   }
 
   /// 지금 목록 그대로 다시 맞춘다(앱이 앞으로 나왔을 때 등)
   Future<void> sync() => _schedule();
 
-  /// 처음 공고를 저장한 직후: 권한을 한 번 묻고, 목록을 다시 받아 맞춘다. 거부하면 앱 안 표시만 남는다.
-  Future<void> afterSave() async {
+  /// 공고를 저장한 직후: 처음이면 권한을 한 번 묻고, 목록을 다시 받아 맞춘 뒤 예약 확인 알림을 띄운다.
+  /// 거부하면 앱 안 표시만 남는다.
+  Future<void> afterSave([String? noticeId]) async {
     if (_enabled) await _askOnce();
     await refresh();
+    if (noticeId != null) await _confirm(noticeId);
+  }
+
+  /// 카톡 글을 넘긴 직후(D-084): 저장과 같이 처음이면 권한을 묻고, 맞춘 뒤 예약 확인 알림을 띄운다.
+  /// [noticeId]는 넘긴 공고의 notice_id.
+  Future<void> afterShare(String noticeId) => afterSave(noticeId);
+
+  /// 그 공고에 예약한 알림이 있으면 '마감 알림 N개 예약'을 바로 띄운다. 끔·권한 없음·예약 0개면 띄우지 않는다.
+  Future<void> _confirm(String noticeId) async {
+    await _chain;
+    if (!_enabled || _denied) return;
+    try {
+      final inputs = await _inputs(_clock());
+      final mine = [
+        for (final i in inputs)
+          if (i.notice.noticeId == noticeId) i,
+      ];
+      if (mine.isEmpty) return;
+      final times = reminderTimesFor(mine, noticeId, _clock(), timings: _timings);
+      if (times.isEmpty) return;
+      await notifier.showNow(
+        title: '마감 알림 ${times.length}개 예약',
+        body: '${mine.first.notice.title} · 첫 알림 ${reminderTimeText(times.first)}',
+        payload: mine.first.shared ? '' : noticeId,
+      );
+    } catch (_) {
+      // 확인 알림을 못 띄워도 예약은 그대로
+    }
   }
 
   Future<void> _askOnce() async {
@@ -394,7 +548,50 @@ class ReminderService extends ChangeNotifier {
     await _schedule();
   }
 
+  /// 내 정보 '알림 받을 때'(D-084). 비우면 처음 값으로 돌린다(화면은 마지막 하나를 끄지 못하게 한다).
+  Future<void> setTimings(Set<ReminderKind> value) async {
+    _timings = value.isEmpty ? defaultReminderTimings : Set.unmodifiable(value);
+    try {
+      await prefs.setTimings(_timings);
+    } catch (_) {
+      // 기기 저장을 못 써도 이번 실행에는 따른다
+    }
+    _notify();
+    await _schedule();
+  }
+
   Future<void> _schedule() => _chain = _chain.then((_) => _apply()).catchError((Object _) {});
+
+  /// 알림을 만들 지원 건·넘긴 공고. 끝난 지원 건과 안내 글(D-068)은 뺀다
+  Future<List<ReminderInput>> _inputs(DateTime now) async {
+    final cases = _cases;
+    await cases?.load();
+    final inputs = <ReminderInput>[];
+    if (cases != null) {
+      for (final e in _saved) {
+        final kase = cases[e.notice.noticeId];
+        if (kase == null) continue;
+        final state = effectiveState(kase, e.notice, now);
+        if (isEnded(state)) continue;
+        inputs.add(
+          ReminderInput(
+            notice: e.notice,
+            applicationStart: kase.applicationStart,
+            todoLeft: cases.todoRemaining(e.notice.noticeId),
+            preparing: state == CaseState.preparing,
+          ),
+        );
+      }
+    }
+    final savedIds = {for (final i in inputs) i.notice.noticeId};
+    for (final item in _shared) {
+      if (item.isInfo || savedIds.contains(item.notice.summary.noticeId)) continue;
+      inputs.add(
+        ReminderInput(notice: item.notice.summary, applicationStart: item.notice.applicationStart, shared: true),
+      );
+    }
+    return inputs;
+  }
 
   Future<void> _apply() async {
     if (!_enabled) {
@@ -413,27 +610,8 @@ class ReminderService extends ChangeNotifier {
       return;
     }
     if (!_savedKnown) return;
-    final cases = _cases;
-    await cases?.load();
     final now = _clock();
-    final inputs = <ReminderInput>[];
-    if (cases != null) {
-      for (final e in _saved) {
-        final kase = cases[e.notice.noticeId];
-        if (kase == null) continue;
-        final state = effectiveState(kase, e.notice, now);
-        if (isEnded(state)) continue;
-        inputs.add(
-          ReminderInput(
-            notice: e.notice,
-            applicationStart: kase.applicationStart,
-            todoLeft: cases.todoRemaining(e.notice.noticeId),
-            preparing: state == CaseState.preparing,
-          ),
-        );
-      }
-    }
-    final plan = planReminders(inputs, now);
+    final plan = planReminders(await _inputs(now), now, timings: _timings);
     final signature = plan.map((p) => '${p.at.toIso8601String()}|${p.title}|${p.body}|${p.payload}').join('\n');
     if (signature == _lastSignature) return;
     await notifier.replaceAll(plan);

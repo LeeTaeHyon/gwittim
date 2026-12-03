@@ -15,7 +15,7 @@ Future<bool> showReminderAskDialog(BuildContext context) async {
   return yes ?? false;
 }
 
-/// 시점 세 줄: (언제, 시각·조건)
+/// 시점 세 줄: (언제, 시각·조건). 처음 고른 때(reminders.dart의 defaultReminderTimings) 기준
 const reminderAskTimings = [
   ('신청 시작일', '오전 9시'),
   ('마감 7일 전 · 3일 전', '오전 9시, 준비 중이고 할 일이 남은 공고만'),
@@ -78,7 +78,7 @@ class ReminderAskDialog extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(6, 14, 6, 16),
                 child: Text(
-                  keepAll('앱을 열지 않아도 알림으로 받습니다.\n내 정보에서 언제든 끌 수 있습니다.'),
+                  keepAll('앱을 열지 않아도 알림으로 받습니다.\n내 정보에서 언제든 바꿀 수 있습니다.'),
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 13, height: 1.5, color: c.muted),
                 ),

@@ -14,6 +14,7 @@ class FakeNotifier implements ReminderNotifier {
   int requests = 0;
   int replaces = 0;
   List<PlannedReminder> scheduled = [];
+  final shown = <({String title, String body, String payload})>[];
   final _taps = StreamController<String>.broadcast();
 
   @override
@@ -33,6 +34,10 @@ class FakeNotifier implements ReminderNotifier {
   }
 
   @override
+  Future<void> showNow({required String title, required String body, required String payload}) async =>
+      shown.add((title: title, body: body, payload: payload));
+
+  @override
   Stream<String> get taps => _taps.stream;
 
   @override
@@ -41,6 +46,16 @@ class FakeNotifier implements ReminderNotifier {
 
 ReminderInput input(NoticeSummary n, {DateInfo? start, int? todo, bool preparing = false}) =>
     ReminderInput(notice: n, applicationStart: start, todoLeft: todo, preparing: preparing);
+
+SharedNoticeItem sharedOf(NoticeSummary s, {DateInfo? start, String? kind}) => SharedNoticeItem(
+  id: 'sh_${s.noticeId}',
+  createdAt: DateTime(2026, 11, 27),
+  input: ShareInput.text,
+  notice: noticeOf(s, start: start),
+  eligibilityStatus: 'needs_check',
+  conditionResults: const [],
+  noticeKind: kind,
+);
 
 void main() {
   final now = DateTime(2026, 11, 27, 12);
@@ -175,6 +190,57 @@ void main() {
     // 할 일 목록이 없으면(상세 분석 없음) 단계 문구를 붙이지 않음
     expect(twoDays(input(n)), '마감 2일 전');
     expect(twoDays(input(n, preparing: true)), '마감 2일 전');
+  });
+
+  // D-084: 내 정보에서 고른 때만
+  group('알림 받을 때', () {
+    final n = summaryOf('a', title: 'A', deadline: seoul('2026-12-10', '18:00'));
+
+    test('고른 때만: 1일 전·마감 당일', () {
+      final plan = planReminders(
+        [input(n, start: dateOnly('2026-11-30'))],
+        now,
+        timings: {ReminderKind.oneDay, ReminderKind.due},
+      );
+      expect(plan.map((p) => (p.at, p.body)), [
+        (DateTime(2026, 12, 9, 9), '마감 1일 전'),
+        (DateTime(2026, 12, 10, 9), '오늘 18:00 마감'),
+      ]);
+    });
+
+    test('7일 전·3일 전을 고르면 할 일 없이도', () {
+      final plan = planReminders([input(n)], now, timings: {ReminderKind.sevenDays, ReminderKind.threeDays});
+      expect(plan.map((p) => (p.at, p.body)), [
+        (DateTime(2026, 12, 3, 9), '마감 7일 전'),
+        (DateTime(2026, 12, 7, 9), '마감 3일 전'),
+      ]);
+    });
+
+    test('준비 중이고 할 일이 남으면 고르지 않아도 7일·3일 전(D-072)', () {
+      final plan = planReminders([input(n, todo: 1, preparing: true)], now, timings: {ReminderKind.due});
+      expect(plan.map((p) => p.at.day), [3, 7, 10]);
+    });
+
+    test('마감 당일을 빼면 이른 마감의 전날 저녁도 없음', () {
+      final early = summaryOf('b', deadline: seoul('2026-12-10', '09:00'));
+      expect(planReminders([input(early)], now, timings: {ReminderKind.twoDays}).map((p) => p.at), [
+        DateTime(2026, 12, 8, 9),
+      ]);
+    });
+
+    test('넘긴 공고 한 건을 누르면 저장함으로(payload 빈 값)', () {
+      final plan = planReminders([ReminderInput(notice: n, shared: true)], now);
+      expect(plan.map((p) => p.payload).toSet(), {''});
+    });
+
+    test('예약 확인 문구용 시각', () {
+      expect(reminderTimesFor([input(n), input(summaryOf('z', deadline: dateOnly('2026-12-01')))], 'a', now), [
+        DateTime(2026, 12, 8, 9),
+        DateTime(2026, 12, 10, 9),
+      ]);
+      expect(reminderTimeText(DateTime(2026, 12, 8, 9)), '12월 8일(화) 오전 9시');
+      expect(reminderTimeText(DateTime(2026, 12, 7, 20)), '12월 7일(월) 오후 8시');
+    });
   });
 
   group('예약기', () {
@@ -345,6 +411,54 @@ void main() {
       await service.sync();
       await service.sync();
       expect(notifier.replaces, n);
+    });
+
+    test('저장 직후 예약 확인 알림: 개수와 첫 시각', () async {
+      service.savedLoader = () async => [savedOf(a)];
+      await service.load();
+      await service.afterSave('a');
+      expect(notifier.shown.single, (title: '마감 알림 2개 예약', body: '공고 a · 첫 알림 12월 3일(목) 오전 9시', payload: 'a'));
+    });
+
+    test('끔·권한 없음·예약 0개면 확인 알림 없음', () async {
+      service.savedLoader = () async => [savedOf(summaryOf('a'))]; // 마감 없음
+      await service.load();
+      await service.afterSave('a');
+      expect(notifier.shown, isEmpty);
+      service.savedLoader = () async => [savedOf(a)];
+      await service.setEnabled(false);
+      await service.afterSave('a');
+      expect(notifier.shown, isEmpty);
+    });
+
+    test('넘긴 공고도 예약하고, 안내 글은 빼고, 지우면 거둠', () async {
+      final s = summaryOf('s', title: '넘긴 공고', deadline: dateOnly('2026-12-08'));
+      final info = summaryOf('i', title: '안내', deadline: dateOnly('2026-12-08'));
+      var shared = [sharedOf(s), sharedOf(info, kind: 'info')];
+      service.savedLoader = () async => const [];
+      service.sharedLoader = () async => shared;
+      await service.load();
+      await service.afterShare('s');
+      expect(notifier.scheduled.map((p) => (p.title, p.payload)), [('넘긴 공고', ''), ('넘긴 공고', '')]);
+      expect(notifier.shown.single.title, '마감 알림 2개 예약');
+      expect(notifier.shown.single.payload, '');
+      shared = [];
+      await service.refresh();
+      expect(notifier.scheduled, isEmpty);
+    });
+
+    test('고른 때를 바꾸면 기기에 남기고 다시 예약', () async {
+      final prefs = MemoryReminderPrefs();
+      service = ReminderService(notifier: notifier, prefs: prefs, clock: () => clock)..attach(store);
+      await service.load();
+      await service.onSavedList([savedOf(a)]);
+      expect(notifier.scheduled.map((p) => p.at.day), [3, 5]);
+      await service.setTimings({ReminderKind.oneDay});
+      expect(prefs.timingsNow, {ReminderKind.oneDay});
+      expect(notifier.scheduled.map((p) => p.at.day), [4]);
+      final again = ReminderService(notifier: notifier, prefs: prefs, clock: () => clock);
+      await again.load();
+      expect(again.timings, {ReminderKind.oneDay});
     });
   });
 }

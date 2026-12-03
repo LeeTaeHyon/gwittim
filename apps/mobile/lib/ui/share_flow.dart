@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/models.dart';
+import '../data/reminders.dart';
 import '../data/repository.dart';
 import '../data/shared_notices.dart';
 import '../share/share_inbox.dart';
@@ -205,6 +206,7 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
     final api = sharedApiOf(widget.repository);
     if (api == null) return;
     final navigator = Navigator.of(context);
+    final reminders = ReminderScope.read(context);
     setState(() => _sending = true);
     try {
       // 처음 한 번 동의. 거부하면 보내지 않는다
@@ -228,7 +230,7 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
         return;
       }
       // 확인 화면을 부른 쪽에는 '전송 성공'(true)이 돌아간다
-      await navigator.pushReplacement<bool, bool>(
+      final shown = navigator.pushReplacement<bool, bool>(
         result: true,
         gwRoute<bool>(
           context,
@@ -241,6 +243,9 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
           ),
         ),
       );
+      // 리포트를 띄운 뒤 마감 알림을 맞추고 예약 확인 알림(D-084). 처음이면 리포트 위에 알림 안내 창이 뜬다
+      if (!item.isInfo) unawaited(reminders?.afterShare(item.notice.summary.noticeId));
+      await shown;
     } catch (e) {
       if (e is RepositoryException &&
           e.kind == RepositoryErrorKind.consentRequired) {

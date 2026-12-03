@@ -92,7 +92,7 @@ Future<ApplicationCaseStore> _pump(
       store,
       // 첫 저장 알림 안내 창(#214)처럼 저장 직후 화면 위에 창이 뜨는 경우
       afterSave: firstSaveDialog
-          ? () => showDialog<void>(
+          ? (_) => showDialog<void>(
               context: navKey.currentContext!,
               builder: (_) => const AlertDialog(content: Text('마감 알림을 받을까요')),
             )

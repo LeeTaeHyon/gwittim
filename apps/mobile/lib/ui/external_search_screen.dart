@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../data/models.dart';
+import '../data/reminders.dart';
 import '../data/repository.dart';
 import '../data/shared_notices.dart';
 import '../share/share_inbox.dart';
@@ -241,6 +242,7 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
     if (api == null || consent == null || _saving != null) return;
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
+    final reminders = ReminderScope.read(context);
     setState(() => _saving = item.url);
     try {
       if (await consent.readVersion() != shareConsentVersion) {
@@ -260,6 +262,8 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
       }
       setState(() => _saved.add(item.url));
       _toast(messenger, '저장함의 넘긴 공고에 저장했습니다.');
+      final shared = result.item!;
+      if (!shared.isInfo) reminders?.afterShare(shared.notice.summary.noticeId); // 마감이 있으면 알림 예약(D-084)
     } catch (e) {
       if (e is RepositoryException && e.kind == RepositoryErrorKind.consentRequired) {
         await consent.clear(); // 동의 문구 버전이 달라졌다. 다음에 다시 묻는다
