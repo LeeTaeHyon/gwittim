@@ -284,7 +284,7 @@ Widget _tag(GwColors c, String text) => Container(
     widthFactor: 1,
     child: Text(
       text,
-      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: c.sub),
+      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.sub),
     ),
   ),
 );
@@ -319,7 +319,7 @@ class _ChecklistScene extends StatelessWidget {
           Opacity(
             opacity: _span(ms, 2900, 400),
             alwaysIncludeSemantics: true,
-            child: Text('2개 충족 · 1개 직접 확인', style: TextStyle(fontSize: 12.5, color: c.muted)),
+            child: Text('2개 충족 · 1개 직접 확인', style: TextStyle(fontSize: 12, color: c.muted)),
           ),
         ],
       ),

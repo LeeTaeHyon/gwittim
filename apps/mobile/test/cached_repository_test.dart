@@ -129,7 +129,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('다음 마감'), findsOneWidget); // 홈이 다 그려졌다 (D-050)
+    expect(find.text('첫 할 일'), findsOneWidget); // 홈이 다 그려졌다 (D-050). D-082: 저장 없는 샘플의 다음 마감 1건은 첫 할 일 카드로 올라온다
     expect(counting.calls['recommendations'], 1);
     expect(counting.calls['saved'], 1);
   });

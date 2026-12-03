@@ -609,6 +609,8 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
       child: AnnotatedRegion<SystemUiOverlayStyle>(
       value: statusBarStyle(Theme.of(context).brightness),
       child: Scaffold(
+        // 공고 탭은 흰 바탕 한 장 위에 구분선 목록(D-082, SEED list-item): 상태 표시줄 띠까지 같은 바탕
+        backgroundColor: _tab == 1 ? context.gw.card : null,
         body: SafeArea(
           bottom: false,
           child: Stack(

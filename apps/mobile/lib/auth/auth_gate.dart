@@ -352,7 +352,7 @@ class _SignInScreenState extends State<SignInScreen> {
                 Text(
                   '게스트 정보는 30일 뒤 삭제됩니다.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12.5, height: 1.3, color: c.loginSub),
+                  style: TextStyle(fontSize: 12, height: 1.3, color: c.loginSub),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -403,7 +403,7 @@ class _TermsLineState extends State<_TermsLine> {
     final link = TextStyle(color: linkColor, decoration: TextDecoration.underline, decorationColor: linkColor);
     return Text.rich(
       TextSpan(
-        style: TextStyle(fontSize: 12.5, height: 1.6, color: widget.color),
+        style: TextStyle(fontSize: 12, height: 1.6, color: widget.color),
         children: [
           const TextSpan(text: '시작하면 '),
           TextSpan(text: '이용약관', style: link, recognizer: _terms),

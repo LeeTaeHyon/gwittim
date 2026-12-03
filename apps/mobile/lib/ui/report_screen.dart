@@ -1501,7 +1501,7 @@ class _SummaryBubbleState extends State<_SummaryBubble> {
           const SizedBox(height: 10),
           Text(
             keepAll(text),
-            style: TextStyle(fontSize: 16.5, height: 1.65, fontWeight: FontWeight.w500, color: c.body),
+            style: TextStyle(fontSize: 16, height: 1.65, fontWeight: FontWeight.w500, color: c.body),
           ),
           const SizedBox(height: 10),
           Align(
@@ -1768,7 +1768,7 @@ class _CheckLineState extends State<_CheckLine> {
       ),
       CheckState.info => _box(c.neutral, Icon(Icons.remove_rounded, size: 16, color: c.sub, semanticLabel: '안내')),
     };
-    final evidenceStyle = TextStyle(fontSize: 13.5, height: 1.5, color: c.sub);
+    final evidenceStyle = TextStyle(fontSize: 13, height: 1.5, color: c.sub);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Column(
@@ -1885,7 +1885,7 @@ class _CheckLineState extends State<_CheckLine> {
                   bottomLeft: Radius.circular(5),
                 ),
               ),
-              child: Text(keepAll(row.note!), style: TextStyle(fontSize: 13.5, height: 1.55, color: c.body)),
+              child: Text(keepAll(row.note!), style: TextStyle(fontSize: 14, height: 1.55, color: c.body)),
             ),
         ],
       ),
@@ -1962,7 +1962,7 @@ class _Reasons extends StatelessWidget {
               if (recommendation.reasonCodes.contains('major_prior_match'))
                 '학과 졸업생 진로는 커리어넷 학과정보 통계(2020 조사)로 계산했습니다.',
             ].join('\n')),
-            style: TextStyle(fontSize: 12.5, height: 1.6, color: context.gw.muted),
+            style: TextStyle(fontSize: 13, height: 1.6, color: context.gw.muted),
           ),
         ],
       ),

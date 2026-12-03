@@ -405,7 +405,7 @@ class SectionTitle extends StatelessWidget {
           if (count case final n?) TextSpan(text: ' $n', style: TextStyle(color: c.onChip)),
         ],
       ),
-      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: c.ink, letterSpacing: -0.5),
+      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.ink, letterSpacing: -0.4),
     );
     if (trailing == null) return Row(children: [Expanded(child: title)]);
     // 큰 글꼴에서 제목과 오른쪽 글이 한 줄에 안 들어가면 오른쪽 글을 아랫줄로 보낸다.

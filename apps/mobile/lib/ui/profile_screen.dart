@@ -1552,7 +1552,7 @@ class _SegmentsState<T> extends State<_Segments<T>> {
                                   curve: Curves.easeOutCubic,
                                   style: TextStyle(
                                     fontFamily: 'Pretendard',
-                                    fontSize: 14.5,
+                                    fontSize: 15,
                                     fontWeight: FontWeight.w700,
                                     color: value == _shown ? c.onCta : c.sub,
                                   ),

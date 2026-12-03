@@ -31,6 +31,8 @@ class HomeData {
     required this.profile,
     required this.majors,
     this.picks = const MajorPickState(),
+    this.savedOk = true,
+    this.profileMissing = false,
   });
 
   final RecommendationList list;
@@ -41,6 +43,12 @@ class HomeData {
 
   /// 학과 통계 추천에 대한 기기 기록 (D-021)
   final MajorPickState picks;
+
+  /// 저장 목록을 받았는지. 못 받았으면 저장 건이 없다고 단정하지 않는다(첫 할 일 카드를 띄우지 않음, D-082)
+  final bool savedOk;
+
+  /// 서버에 프로필이 없다고 확인됨(조회 실패는 false)
+  final bool profileMissing;
 }
 
 /// 홈 (D-009, D-050): 귀띔 말풍선(달라진 것의 건수) → 이번 주 마감 → 새 공고 → 그 밖의 맞춤 공고 → 저장한 공고 마감 변경.
@@ -222,17 +230,19 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final list = await repo.listRecommendations();
     final categories = await repo.categoryNames();
     List<SavedEntry> saved = const [];
+    var savedOk = true;
     UserProfile? profile;
     var majors = const <String, String>{};
     try {
       saved = await repo.listSaved();
     } catch (_) {
       // 저장 목록을 못 읽어도 추천은 보여준다.
+      savedOk = false;
     }
-    _profileMissing = false;
+    var profileMissing = false; // 순번이 맞는 [reload]만 [_profileMissing]에 옮긴다(늦게 끝난 옛 요청이 쓰지 않게)
     try {
       profile = await repo.getProfile();
-      _profileMissing = profile == null;
+      profileMissing = profile == null;
       majors = {for (final m in await repo.dictionary('majors')) m.id: m.name};
     } catch (_) {
       // 프로필 줄만 빠진다.
@@ -243,30 +253,73 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } catch (_) {
       // 기기 저장소를 못 쓰면 답하지 않은 상태로 본다.
     }
-    return HomeData(list: list, categories: categories, saved: saved, profile: profile, majors: majors, picks: picks);
+    return HomeData(
+      list: list,
+      categories: categories,
+      saved: saved,
+      profile: profile,
+      majors: majors,
+      picks: picks,
+      savedOk: savedOk,
+      profileMissing: profileMissing,
+    );
   }
 
   /// 당겨서 새로 고침: 탭끼리 나눠 쓰는 응답도 버리고 서버에서 다시 받는다.
   Future<void> refresh() {
     forgetCached(widget.repository);
-    _reasonAsked.clear(); // 실패했던 추천 이유 조회도 다시 시도한다
+    // 실패했던 추천 이유 조회도 다시 시도하고, 이미 받은 공고도 새 상세로 다시 묻는다(카드는 같은 공고·버전이면
+    // 스스로 다시 묻지 않으므로 [reload]가 끝난 뒤 부른다, D-082). 앞 새로 고침이 실패해 남은 것도 합친다
+    _reaskAfterLoad = {..._reaskAfterLoad, ..._reasonAsked};
+    _reasonAsked.clear();
     _names = null;
     return reload();
   }
 
+  /// 다음 [reload]가 끝난 뒤 다시 물을 공고 키
+  var _reaskAfterLoad = const <String>{};
+
+  /// [reload] 순번. 끝났을 때 이 값과 다르면 더 나중에 시작한 다시 받기가 있다
+  var _loadSeq = 0;
+
   /// 프로필 저장·공고 저장 후 다시 받는다. 이미 보이는 내용은 받는 동안 그대로 둔다.
   Future<void> reload() async {
+    // 다시 받기가 겹치면(탭 복귀·저장 뒤 다시 받기와 당겨서 새로 고침) 가장 나중에 시작한 것만 반영한다.
+    // 먼저 끝난 옛 목록이 다시 묻기(_reaskAfterLoad)를 써 버리지 않게(D-082)
+    final seq = ++_loadSeq;
     try {
       final data = await _load();
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
+      _profileMissing = data.profileMissing;
+      // 새로 고침했거나 프로필(관심 분야·희망 직무·학과)이 바뀌었으면, 물었던 공고(받는 동안 물은 것 포함)를 새 목록·
+      // 프로필로 다시 묻는다(카드는 같은 공고·버전이면 스스로 다시 묻지 않음). 그 전에 시작한 조회 결과는 세대 번호로
+      // 통째로 버린다(이유·포스터·출처, D-082). 프로필이 바뀌면 이전 프로필로 만든 이유는 바로 지운다
+      final profileChanged = _data != null && _profileKey(_data!.profile) != _profileKey(data.profile);
+      var again = const <String>{};
+      final refreshed = _reaskAfterLoad.isNotEmpty;
+      if (profileChanged || refreshed) {
+        again = {..._reaskAfterLoad, ..._reasonAsked};
+        _reaskAfterLoad = const {};
+        _reasonAsked.clear();
+        _detailGen++;
+        if (profileChanged) _reasons.clear();
+      }
       setState(() {
         _data = data;
         _error = null;
       });
+      // 같은 공고가 새 목록에서 판이 바뀌었을 수 있으므로 공고 id로 맞춘다
+      final againIds = {for (final k in again) k.substring(0, k.lastIndexOf(':'))};
+      for (final e in data.list.items) {
+        if (!againIds.contains(e.notice.noticeId)) continue;
+        // 새로 고침이면 받는 동안 시작해 캐시에 남은 상세 요청을 함께 쓰지 않고 새로 받는다
+        if (refreshed) forgetCachedNotice(widget.repository, e.notice.noticeId);
+        _needReason(HomeRow(notice: e.notice, recommendation: e.recommendation));
+      }
       if (_maybeSetupProfile()) return;
       _maybeShowBriefing(data);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       if (_data != null) {
         showRefreshFailed(context, e); // 보이던 내용은 그대로 둔다
       } else {
@@ -313,6 +366,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           profile: data.profile,
           majors: data.majors,
           picks: next,
+          savedOk: data.savedOk,
+          profileMissing: data.profileMissing,
         ),
       );
     }
@@ -420,10 +475,16 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final _posters = <String, String>{};
   final _sources = <String, String>{};
   final _reasonAsked = <String>{};
+
+  /// 새로 고침·프로필 변경으로 다시 물을 때마다 올린다. 조회를 시작할 때의 값과 다르면 그 결과는 쓰지 않는다
+  var _detailGen = 0;
   Future<Map<String, Map<String, String>>>? _names;
   final _saving = <String>{};
 
   static String _reasonKey(NoticeSummary n) => '${n.noticeId}:${n.noticeVersion}';
+
+  static String _profileKey(UserProfile? p) =>
+      p == null ? '' : '${p.universityId}|${p.majorId}|${p.interestIds.join(',')}|${p.targetRoleIds.join(',')}';
 
   Future<Map<String, Map<String, String>>> _loadNames() async => {
     for (final d in const ['interests', 'roles', 'majors']) d: {for (final i in await widget.repository.dictionary(d)) i.id: i.name},
@@ -434,10 +495,11 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final data = _data;
     if (data == null || !_reasonAsked.add(_reasonKey(r.notice))) return;
     final key = _reasonKey(r.notice);
+    final gen = _detailGen;
     try {
-      final (text, poster, source) = await (() async {
+      final (ok, text, poster, source) = await (() async {
         final notice = await widget.repository.getNotice(r.id);
-        if (notice == null || notice.summary.noticeVersion != r.notice.noticeVersion) return (null, null, null);
+        if (notice == null || notice.summary.noticeVersion != r.notice.noticeVersion) return (false, null, null, null);
         String? reason;
         if (data.list.personalized) {
           try {
@@ -446,16 +508,30 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _names = null; // 사전을 못 받았으면 이유만 처음 문구로 두고, 포스터는 쓴다
           }
         }
-        return (reason, notice.posterUrl, notice.sourceId);
+        return (true, reason, notice.posterUrl, notice.sourceId);
       })().timeout(const Duration(seconds: 5));
-      if (!mounted || (text == null && poster == null && source == null)) return;
+      // 상세를 못 받았거나, 그 사이 다시 묻기 시작했으면(새 조회가 따로 돈다) 버린다
+      if (!mounted || !ok || gen != _detailGen) return;
       // 그 사이 공고가 바뀌었거나 목록에서 사라졌으면 버린다
       final now = _data;
       if (now == null || !now.list.items.any((e) => _reasonKey(e.notice) == key)) return;
       setState(() {
-        if (text != null) _reasons[key] = text;
-        if (poster != null) _posters[key] = poster;
-        if (source != null) _sources[key] = source;
+        // 받은 상세가 최신이다: 겹친 정보·포스터·출처가 없어졌으면 예전 값도 지운다(이유는 맞춤 추천일 때만 계산)
+        if (text != null) {
+          _reasons[key] = text;
+        } else if (data.list.personalized) {
+          _reasons.remove(key);
+        }
+        if (poster != null) {
+          _posters[key] = poster;
+        } else {
+          _posters.remove(key);
+        }
+        if (source != null) {
+          _sources[key] = source;
+        } else {
+          _sources.remove(key);
+        }
       });
     } catch (_) {
       _names = null; // 사전을 못 받았으면 다음 새로 고침에서 다시
@@ -530,7 +606,20 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final briefing = _briefing(data, home);
 
     Widget pad(Widget w) => Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: w);
-    Widget thumbs(List<HomeRow> rows) => pad(
+    // 아래 목록 줄의 구체 이유(D-082 B안): 두 줄 이상이 같은 이유면 구역 제목 아래 한 번만 쓰고, 다른 이유만 줄에 남긴다.
+    // 프로필이 좁으면 거의 모든 줄이 같은 이유라 줄마다 쓰면 같은 말이 되풀이된다(전자공학과 2학년 추천 50건: 23건 같은 이유, 25건 없음)
+    String? reasonOf(HomeRow r) => personalized ? _reasons[_reasonKey(r.notice)] : null;
+    String? commonReason(List<HomeRow> rows) {
+      final counts = <String, int>{};
+      for (final r in rows) {
+        final t = reasonOf(r);
+        if (t != null) counts[t] = (counts[t] ?? 0) + 1;
+      }
+      final top = counts.entries.fold<MapEntry<String, int>?>(null, (a, e) => a == null || e.value > a.value ? e : a);
+      return top != null && top.value >= 2 ? top.key : null;
+    }
+
+    Widget thumbs(List<HomeRow> rows, {Set<HomeRow> fresh = const {}, String? common}) => pad(
       HomeThumbCard(
         children: [
           for (final r in rows)
@@ -539,7 +628,9 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               categories: data.categories,
               today: _today,
               personalized: personalized,
+              fresh: fresh.contains(r),
               poster: _posters[_reasonKey(r.notice)],
+              reason: reasonOf(r) == common ? null : reasonOf(r),
               onNeedDetail: _needReason,
               onTap: () => _openNotice(r.notice, r.recommendation),
             ),
@@ -561,6 +652,23 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     // 구역: 위 구역과 24 간격, 제목과 내용 사이 10
     final weekTitle = personalized ? '이번 주 맞춤 기회' : '곧 마감되는 공고';
+    // 저장한 공고가 없으면 지금 할 일 자리를 비우지 않고 첫 할 일 카드(D-082): 이번 주 맞춤 기회 중 마감이 가장
+    // 가까운 1건, 없으면 다음 마감 1건. 그 공고는 아래 가로 목록에서 뺀다(같은 공고는 홈에 한 번, D-050)
+    // 저장 목록을 못 받았으면(savedOk false) 저장 건이 없다고 단정하지 않는다
+    final firstStep = personalized && store != null && data.savedOk && home.nowFirst == null
+        ? (home.week.firstOrNull ?? home.next)
+        : null;
+    final week = [
+      for (final r in home.week)
+        if (r.id != firstStep?.id) r,
+    ];
+    // 가로 목록은 buildHomeSections가 '이미 보인 것'으로 센 앞 [homeWeekMax]건 안에서만 고른다. 첫 할 일을 빼고
+    // 11번째를 끌어올리면 그 공고가 아래 '그 밖의 맞춤 공고'에도 나올 수 있다(같은 공고는 홈에 한 번, D-050)
+    final weekShown = [
+      for (final r in home.weekShown)
+        if (r.id != firstStep?.id) r,
+    ];
+    final next = home.next?.id == firstStep?.id ? null : home.next;
     final sections = <List<Widget>>[
       if (home.nowFirst != null && store != null)
         [
@@ -579,27 +687,41 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
         ],
-      if (home.week.isNotEmpty)
+      if (firstStep != null)
+        [
+          pad(
+            FirstStepCard(
+              row: firstStep,
+              today: _today,
+              reason: _reasons[_reasonKey(firstStep.notice)],
+              onNeedDetail: _needReason,
+              onOpen: () => _openNotice(firstStep.notice, firstStep.recommendation),
+              onSave: () => _saveFromCover(firstStep),
+            ),
+          ),
+        ],
+      if (week.isNotEmpty)
         [
           pad(
             SectionTitle(
               weekTitle,
-              count: home.week.length,
+              count: week.length,
               trailing: widget.onShowAll == null
-                  ? Text('앞으로 7일 · ${home.week.length}건', style: caption)
+                  ? Text('앞으로 7일 · ${week.length}건', style: caption)
                   : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
             ),
           ),
           const SizedBox(height: 10),
-          strip(home.weekShown, onMore: home.weekHasMore ? widget.onShowAll : null),
+          strip(weekShown, onMore: week.length > weekShown.length ? widget.onShowAll : null),
         ]
-      else if (home.next != null)
+      else if (next != null)
         [
           pad(SectionTitle('다음 마감', trailing: Text('앞으로 2주', style: caption))),
           const SizedBox(height: 10),
-          strip([home.next!]),
+          strip([next]),
         ]
-      else
+      // 첫 할 일 카드가 마감 공고를 이미 보이면 '2주 안 마감 없음' 문구를 내지 않는다
+      else if (firstStep == null)
         [
           pad(SectionTitle(weekTitle, trailing: Text('앞으로 2주', style: caption))),
           const SizedBox(height: 10),
@@ -614,23 +736,40 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ],
       // 프로필을 미룬 사용자(최신 모드): 곧 마감되는 공고를 먼저 보이고, 프로필 안내는 그 바로 아래 한 줄 (ux-feedback-1201-spec §C.4)
       if (!personalized && widget.onOpenProfile != null) [pad(_ProfilePromptLine(onOpenProfile: widget.onOpenProfile!))],
-      if (home.fresh.isNotEmpty)
-        [
-          pad(SectionTitle('새 맞춤 공고', trailing: Text('최근 3일', style: caption))),
-          const SizedBox(height: 10),
-          thumbs(home.fresh),
-        ],
-      if (home.later.isNotEmpty)
-        [
-          pad(
-            SectionTitle(
-              '그 밖의 맞춤 공고',
-              trailing: widget.onShowAll == null ? null : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
+      // 새 맞춤 공고와 마감이 먼 맞춤 공고를 한 구역으로(D-082): 1줄짜리 구역이 제목·카드를 따로 갖지 않게.
+      // 새 공고가 먼저, 줄 꼬리에 '새 공고'
+      if (home.fresh.isNotEmpty || home.later.isNotEmpty)
+        () {
+          // 새 공고 표시는 줄의 fresh로 정한다: 새 공고가 3건을 넘으면 넷째부터 later에 들어갈 수 있다
+          final rows = [
+            for (final r in [...home.fresh, ...home.later])
+              if (r.fresh) r,
+            for (final r in [...home.fresh, ...home.later])
+              if (!r.fresh) r,
+          ];
+          final common = commonReason(rows);
+          final n = common == null ? 0 : rows.where((r) => reasonOf(r) == common).length;
+          return [
+            pad(
+              SectionTitle(
+                '그 밖의 맞춤 공고',
+                trailing: widget.onShowAll == null ? null : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          thumbs(home.later),
-        ],
+            if (common != null)
+              pad(
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    keepAll(n == rows.length ? '$common 관련' : '$common 관련 $n건'),
+                    style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w500, color: c.accent),
+                  ),
+                ),
+              ),
+            const SizedBox(height: 10),
+            thumbs(rows, fresh: {for (final r in rows) if (r.fresh) r}, common: common),
+          ];
+        }(),
     ];
 
     return ListView(
@@ -687,7 +826,7 @@ class _ShowAll extends StatelessWidget {
         minimumSize: const Size(48, 40),
         padding: const EdgeInsets.only(left: 10, right: 4),
         shape: const StadiumBorder(),
-        textStyle: const TextStyle(fontFamily: 'Pretendard', fontSize: 14, fontWeight: FontWeight.w600),
+        textStyle: const TextStyle(fontFamily: 'Pretendard', fontSize: 14, fontWeight: FontWeight.w500),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

@@ -326,7 +326,7 @@ class NoticesScreenState extends State<NoticesScreen> {
           if (!_typing && !(items.isEmpty && _filtering && !_searching && !filteredOut))
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
                 child: _ExternalSearchEntry(onTap: _openExternalSearch),
               ),
             ),
@@ -349,11 +349,16 @@ class NoticesScreenState extends State<NoticesScreen> {
                   : const MessageView(title: '표시할 공고가 없습니다', detail: '학교 공지를 다시 확인하면 여기에 표시됩니다.'),
             )
           else
+            // 카드 상자 대신 흰 바탕 위 줄 + 1px 구분선(D-082, SEED list-item·divider): 상자 테두리가 같은 무게로
+            // 늘어서지 않아 제목·마감이 먼저 읽힌다
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+              padding: const EdgeInsets.only(bottom: 32),
               sliver: SliverList.separated(
                 itemCount: items.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                separatorBuilder: (context, _) => Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: ColoredBox(color: context.gw.line, child: const SizedBox(height: 1)),
+                ),
                 itemBuilder: (context, i) {
                   final e = items[i];
                   return NoticeCard(
@@ -384,82 +389,107 @@ class _ExternalSearchEntry extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
-    return GwCard(
-      onTap: onTap,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Row(
-        children: [
-          // 라임 원 + 남색 아이콘(11/30 팀장: 공고 탭에 브랜드 색 한 곳)
-          ExcludeSemantics(
-            child: Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(color: c.lime, shape: BoxShape.circle),
-              alignment: Alignment.center,
-              child: Icon(Icons.travel_explore_rounded, size: 20, color: c.limeInk),
+    // 얇은 띠(D-082, SEED page-banner neutral weak): 카드 높이 60 → 48, 공고가 그만큼 위로 온다
+    return Material(
+      color: c.cardSoft,
+      borderRadius: BorderRadius.circular(12),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+            child: Row(
+              children: [
+                // 라임 원 + 남색 아이콘(11/30 팀장: 공고 탭에 브랜드 색 한 곳)
+                ExcludeSemantics(
+                  child: Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(color: c.lime, shape: BoxShape.circle),
+                    alignment: Alignment.center,
+                    child: Icon(Icons.travel_explore_rounded, size: 16, color: c.limeInk),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: '학교 밖 기회 찾기',
+                          style: TextStyle(fontWeight: FontWeight.w600, color: c.ink),
+                        ),
+                        TextSpan(
+                          text: '  ${keepTogether('AI 웹 검색')}',
+                          style: TextStyle(fontSize: 13, color: c.muted),
+                        ),
+                      ],
+                    ),
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, size: 18, color: c.muted),
+              ],
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  TextSpan(
-                    text: '학교 밖 기회 찾기',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink),
-                  ),
-                  TextSpan(
-                    text: '  ${keepTogether('AI 웹 검색')}',
-                    style: TextStyle(fontSize: 13, color: c.muted),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Icon(Icons.chevron_right_rounded, size: 20, color: c.muted),
-        ],
+        ),
       ),
     );
   }
 }
 
-/// 카드 모양 칩 (D-026): 공고 카드처럼 `card` 바탕의 둥근 사각형. 고르면 `cta` 면 + `onCta` 글자
+/// 카드 모양 칩 (D-026): 둥근 사각형(반지름 12, 높이 40). 고르면 `cta` 면 + `onCta` 글자.
+/// [tool]이면 누르면 창이 열리는 도구(검색·필터): 면 없이 테두리만, 켜지면 `cta` 테두리·글자(D-082, SEED chip
+/// solid/outline 구분). 채워진 칩은 늘 하나 = 지금 보는 분류. [label]이 없으면 아이콘만(정사각, [semantic]을 읽음)
 class _CardChip extends StatelessWidget {
-  const _CardChip({required this.label, required this.on, required this.onTap, this.icon});
+  const _CardChip({this.label, required this.on, required this.onTap, this.icon, this.tool = false, this.semantic});
 
-  final String label;
+  final String? label;
   final bool on;
   final VoidCallback onTap;
   final IconData? icon;
+  final bool tool;
+  final String? semantic;
 
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
-    final color = on ? c.onCta : c.body;
+    final color = tool ? (on ? c.cta : c.body) : (on ? c.onCta : c.body);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: tool ? BorderSide(color: on ? c.cta : c.line, width: on ? 1.5 : 1) : BorderSide.none,
+    );
+    final text = label;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: Semantics(
         button: true,
         selected: on,
+        label: text == null ? semantic : null,
         child: Material(
-          color: on ? c.cta : c.card,
-          borderRadius: BorderRadius.circular(12),
+          // 흰 바탕 위라 고르지 않은 분류 칩은 `chip` 면, 도구 칩은 면 없음
+          color: tool ? Colors.transparent : (on ? c.cta : c.chip),
+          shape: shape,
           child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+            customBorder: shape,
             onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (icon != null) ...[Icon(icon, size: 18, color: color), const SizedBox(width: 6)],
-                  Text(
-                    label,
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color),
+            child: text == null
+                ? SizedBox(width: 40, child: Icon(icon, size: 20, color: color))
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (icon != null) ...[Icon(icon, size: 18, color: color), const SizedBox(width: 6)],
+                        Text(
+                          text,
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color),
+                        ),
+                      ],
+                    ),
                   ),
-                ],
-              ),
-            ),
           ),
         ),
       ),
@@ -495,10 +525,14 @@ class _ChipRow extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         children: [
+          // 도구(검색·필터)는 테두리 칩, 고르기(전체·분류)는 면 칩, 사이에 세로 구분선(D-082)
+          // 검색은 검색어가 없으면 돋보기만: 분류 칩이 한 개쯤 더 보인다
           _CardChip(
-            label: query.trim().isEmpty ? '검색' : query.trim(),
+            label: query.trim().isEmpty ? null : query.trim(),
+            semantic: '검색',
             icon: Icons.search_rounded,
             on: query.trim().isNotEmpty,
+            tool: true,
             onTap: onSearch,
           ),
           // 필터를 고르면 '필터 2'처럼 고른 수, 정렬만 바꾸면 정렬 이름을 보인다
@@ -508,7 +542,12 @@ class _ChipRow extends StatelessWidget {
                 : (filters.sort == NoticeSort.deadline ? '마감 임박순' : '필터'),
             icon: Icons.tune_rounded,
             on: !filters.isDefault,
+            tool: true,
             onTap: onFilters,
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Center(child: ColoredBox(color: context.gw.line, child: const SizedBox(width: 1, height: 20))),
           ),
           _CardChip(label: '전체', on: selected == null, onTap: () => onSelect(null)),
           for (final MapEntry(:key, :value) in categories.entries)
@@ -684,7 +723,7 @@ class _NoticeCardState extends State<NoticeCard> {
                 TextSpan(
                   text: reason,
                   semanticsLabel: widget.reasonSpoken ?? reason,
-                  style: TextStyle(fontWeight: FontWeight.w600, color: c.sub),
+                  style: TextStyle(fontWeight: FontWeight.w500, color: c.sub),
                 ),
               ],
             ],
@@ -707,46 +746,56 @@ class _NoticeCardState extends State<NoticeCard> {
             children: [
               TextSpan(
                 text: when,
-                style: TextStyle(color: soon ? c.urgent : c.body),
+                style: soon ? TextStyle(fontWeight: FontWeight.w700, color: c.urgent) : TextStyle(color: c.sub),
               ),
               const TextSpan(text: ' · '),
               TextSpan(
                 text: statusText,
-                style: TextStyle(color: statusColor),
+                style: TextStyle(fontWeight: FontWeight.w600, color: statusColor),
               ),
             ],
           ),
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.muted),
+          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.muted),
         ),
       ],
     );
     final poster = widget.poster;
     final showThumb = poster != null && poster != _failed;
-    return GwCard(
-      onTap: widget.onTap,
-      bubble: n.isKakao,
-      padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(child: body),
-          if (showThumb) ...[
-            const SizedBox(width: 12),
-            Container(
-              width: 80,
-              height: 80,
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(12)),
-              child: PosterFill(
-                url: poster,
-                width: 80,
-                onError: () {
-                  if (mounted) setState(() => _failed = poster);
-                },
-              ),
-            ),
-          ],
-        ],
+    // 상자 없는 줄(D-082, SEED list-item: 위아래 14·좌우 16, 누를 때만 면). 알림톡은 첫 줄 말풍선 아이콘으로 구분
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: body),
+              if (showThumb) ...[
+                const SizedBox(width: 12),
+                Container(
+                  width: 80,
+                  height: 80,
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: c.chip,
+                    borderRadius: BorderRadius.circular(12),
+                    // 흰 바탕에서 흰 포스터 가장자리가 녹지 않게 1px 테두리(SEED image-frame stroke)
+                    border: Border.all(color: c.line),
+                  ),
+                  child: PosterFill(
+                    url: poster,
+                    width: 80,
+                    onError: () {
+                      if (mounted) setState(() => _failed = poster);
+                    },
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

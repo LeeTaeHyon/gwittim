@@ -57,7 +57,7 @@ School? schoolOf(NoticeSummary n) {
 Color coverFaceOf(GwColors c, NoticeSummary n) => schoolOf(n)?.face ?? GwColors.coverFace(n.category);
 
 /// 커버·썸네일에 얹는 그림. 학교 공지는 학교 흰 심볼([schoolOpacity]만큼 투명), 나머지는 분류 아이콘.
-Widget coverGlyph(NoticeSummary n, {required double size, required Color color, double schoolOpacity = 1}) {
+Widget coverGlyph(NoticeSummary n, {required double size, required Color color, double schoolOpacity = 1, Color? tint}) {
   final school = schoolOf(n);
   if (school == null) return Icon(categoryIcon(n.category), size: size, color: color);
   return ExcludeSemantics(
@@ -66,6 +66,9 @@ Widget coverGlyph(NoticeSummary n, {required double size, required Color color, 
       width: size,
       height: size,
       fit: BoxFit.contain,
+      // 흰 심볼을 회색 자리 위에 쓸 때는 [tint] 색으로 칠한다
+      color: tint,
+      colorBlendMode: tint == null ? null : BlendMode.srcIn,
       opacity: AlwaysStoppedAnimation(schoolOpacity),
       errorBuilder: (context, error, stack) => const SizedBox.shrink(),
     ),
@@ -151,7 +154,7 @@ class HomeBriefCapsule extends StatelessWidget {
     final news = nudge.news;
     final dueSpoken = due > 0 ? '오늘 마감 $due건' : '오늘 마감 없음';
     final newsSpoken = news > 0 ? '새 소식 $news건' : '새 소식 없음';
-    final base = TextStyle(fontSize: 14, height: 1.3, fontWeight: FontWeight.w600, color: c.body);
+    final base = TextStyle(fontSize: 14, height: 1.3, fontWeight: FontWeight.w500, color: c.body);
     final text = Text.rich(
       TextSpan(
         children: [
@@ -529,6 +532,176 @@ class _NowCardState extends State<NowCard> {
                   ],
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 저장한 공고가 없을 때 '지금 할 일' 자리의 첫 할 일 카드(D-082). 이번 주 맞춤 기회 중 마감이 가장 가까운 1건을
+/// 지금 할 일 카드와 같은 틀(흰 카드 반지름 20, 머리줄 + 남은 날 배지, 제목 19/700)로 올리고, 저장 버튼 하나를 둔다.
+/// 저장하면 같은 자리가 진짜 지금 할 일 카드로 바뀐다. 이 공고는 아래 가로 목록에서 빠진다(같은 공고는 홈에 한 번, D-050).
+class FirstStepCard extends StatefulWidget {
+  const FirstStepCard({
+    super.key,
+    required this.row,
+    required this.today,
+    required this.onOpen,
+    required this.onSave,
+    this.reason,
+    this.onNeedDetail,
+  });
+
+  final HomeRow row;
+  final DateTime today;
+  final VoidCallback onOpen;
+  final VoidCallback onSave;
+
+  /// 실제로 맞은 프로필 정보. 받기 전·없으면 서버 이유 줄임말 대신 줄을 비운다
+  final String? reason;
+  final void Function(HomeRow row)? onNeedDetail;
+
+  @override
+  State<FirstStepCard> createState() => _FirstStepCardState();
+}
+
+class _FirstStepCardState extends State<FirstStepCard> {
+  @override
+  void initState() {
+    super.initState();
+    _ask();
+  }
+
+  @override
+  void didUpdateWidget(FirstStepCard old) {
+    super.didUpdateWidget(old);
+    // 같은 공고라도 버전이 바뀌면 상세를 다시 받는다(부모는 id·버전으로 이유를 찾는다)
+    if (old.row.id != widget.row.id || old.row.notice.noticeVersion != widget.row.notice.noticeVersion) _ask();
+  }
+
+  void _ask() {
+    final ask = widget.onNeedDetail;
+    if (ask == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ask(widget.row);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    final row = widget.row;
+    final n = row.notice;
+    final urgent = _soon(n, widget.today);
+    final remaining = row.view?.remaining ?? remainingText(n, widget.today);
+    final status = row.recommendation?.eligibilityStatus;
+    final look = status == null ? null : eligibilityLook(c, status);
+    final reason = widget.reason;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final nextFill = Color.alphaBlend(c.lime.withValues(alpha: dark ? 0.16 : 0.28), c.card);
+    final label = Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0);
+    return Material(
+      color: c.card,
+      borderRadius: BorderRadius.circular(20),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Text(
+                    '첫 할 일',
+                    style: TextStyle(fontSize: 13, height: 1.3, fontWeight: FontWeight.w700, color: c.onChip),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 24),
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: urgent ? c.urgentSoft : c.chip,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        keepAll(remaining),
+                        textAlign: TextAlign.end,
+                        style: TextStyle(fontSize: 12, height: 1.3, fontWeight: FontWeight.w700, color: urgent ? c.urgent : c.onChip),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Semantics(
+              button: true,
+              child: InkWell(
+                onTap: widget.onOpen,
+                borderRadius: BorderRadius.circular(8),
+                child: Text(
+                  keepTitle(n.title),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 19, height: 1.35, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: c.ink),
+                ),
+              ),
+            ),
+            if (look != null || reason != null) ...[
+              const SizedBox(height: 8),
+              Text.rich(
+                TextSpan(
+                  children: [
+                    if (look != null)
+                      TextSpan(
+                        text: look.label,
+                        style: TextStyle(fontWeight: FontWeight.w600, color: look.fg),
+                      ),
+                    if (look != null && reason != null) const TextSpan(text: ' · '),
+                    if (reason != null) TextSpan(text: keepAll(reason), style: TextStyle(color: c.accent)),
+                  ],
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w500, color: c.muted),
+              ),
+            ],
+            const SizedBox(height: 12),
+            // '다음:' 칸과 같은 연라임 칸: 저장하면 이 자리에서 무엇을 하는지(알림은 권한·상태에 따라 달라 약속하지 않음)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(color: nextFill, borderRadius: BorderRadius.circular(12)),
+              child: Row(
+                children: [
+                  ExcludeSemantics(child: GwIcon(GwGlyph.saved, size: 18, color: c.ink)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      keepAll('저장하면 이 자리에서 신청까지 단계를 챙깁니다'),
+                      style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w600, color: c.ink),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton(
+              onPressed: widget.onSave,
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(double.infinity, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+                textStyle: label,
+              ),
+              child: const Text('저장하고 챙기기'),
+            ),
           ],
         ),
       ),
@@ -987,7 +1160,9 @@ class HomeThumbRow extends StatefulWidget {
     required this.personalized,
     required this.onTap,
     this.caseMeta = false,
+    this.fresh = false,
     this.poster,
+    this.reason,
     this.onNeedDetail,
   });
 
@@ -998,8 +1173,15 @@ class HomeThumbRow extends StatefulWidget {
   final VoidCallback onTap;
   final bool caseMeta;
 
+  /// 최근 3일 새 맞춤 공고. 꼬리를 분류 이름 대신 '새 공고'로(D-082, 구역을 합쳐서)
+  final bool fresh;
+
   /// 포스터 주소. 있으면 썸네일을 포스터 윗부분으로 채운다(띠 없음).
   final String? poster;
+
+  /// 실제로 맞은 프로필 정보('관심 분야 전자·하드웨어', [detailedReason]). 있으면 셋째 줄에 보인다(D-082).
+  /// 없으면(받기 전·겹친 것 없음·최신 모드) 줄이 없다. '관심·직무' 같은 줄임말은 보이지 않는다(12/2 A.2)
+  final String? reason;
 
   /// 줄이 화면에 만들어진 뒤 공고 상세(포스터)를 부탁한다.
   final void Function(HomeRow row)? onNeedDetail;
@@ -1058,13 +1240,16 @@ class _HomeThumbRowState extends State<HomeThumbRow> {
     final reason = homeReason(row.recommendation, personalized: personalized);
     // 꼬리는 지원 건이면 다음 할 일, 아니면 늘 분류 이름(12/2, A.2: '관심·직무·전공' 줄임말은 뜻이 바로 안 읽히고
     // 구역 제목이 이미 '맞춤 공고'). 추천 이유는 화면 읽기에만 남긴다. 화면 읽기는 보이는 꼬리(분류·다음 할 일)도 읽는다
-    final tail = caseMeta ? (row.view?.next?.text ?? '') : category;
+    final tail = caseMeta ? (row.view?.next?.text ?? '') : (widget.fresh ? '새 공고' : category);
     final status = personalized ? row.recommendation?.eligibilityStatus : null;
     final spoken = [
       n.title,
       when,
       if (tail.isNotEmpty) tail,
-      if (!caseMeta && reason.isNotEmpty) '$reason 관련',
+      if (!caseMeta && widget.reason != null)
+        widget.reason!
+      else if (!caseMeta && reason.isNotEmpty)
+        '$reason 관련',
       if (status != null) eligibilityLook(c, status).label,
     ].join(', ');
     return Semantics(
@@ -1079,26 +1264,33 @@ class _HomeThumbRowState extends State<HomeThumbRow> {
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: Row(
             children: [
+              // 포스터가 없으면 분류색 면 대신 회색 자리(D-082, SEED content-placeholder): 정보 없는 색 면이
+              // 위 커버 카드보다 먼저 눈을 끌지 않게. 포스터가 있는 줄만 그림이 보인다
               Container(
                 width: 52,
                 height: 52,
                 clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(color: coverFaceOf(c, n), borderRadius: BorderRadius.circular(14)),
+                decoration: BoxDecoration(
+                  // 포스터를 받는 동안·못 받았을 때도 회색(색 면이 잠깐 번쩍이지 않게)
+                  color: c.chip,
+                  borderRadius: BorderRadius.circular(14),
+                ),
                 alignment: Alignment.center,
                 child: widget.poster != null
                     ? SizedBox.expand(child: PosterFill(url: widget.poster!, width: 52))
-                    : coverGlyph(n, size: schoolOf(n) == null ? 26 : 30, color: GwColors.onCover),
+                    : coverGlyph(n, size: schoolOf(n) == null ? 24 : 28, color: c.faint, tint: c.faint),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // 아래 구역 줄은 위 커버 카드(15/700)보다 한 단계 가볍게: 굵기가 구역 순서를 따른다(12/3)
                     Text(
                       keepTitle(n.title),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: c.ink),
+                      style: TextStyle(fontSize: 15, height: 1.4, fontWeight: FontWeight.w600, letterSpacing: -0.3, color: c.ink),
                     ),
                     const SizedBox(height: 2),
                     Text.rich(
@@ -1106,12 +1298,12 @@ class _HomeThumbRowState extends State<HomeThumbRow> {
                         children: [
                           TextSpan(
                             text: keepAll(when),
-                            style: TextStyle(fontWeight: FontWeight.w600, color: soon ? c.urgent : c.sub),
+                            style: TextStyle(fontWeight: soon ? FontWeight.w700 : FontWeight.w500, color: soon ? c.urgent : c.sub),
                           ),
                           if (tail.isNotEmpty)
                             TextSpan(
                               text: ' · ${keepAll(tail)}',
-                              style: caseMeta ? TextStyle(color: c.accent) : null,
+                              style: caseMeta || widget.fresh ? TextStyle(color: c.accent) : null,
                             ),
                         ],
                       ),
@@ -1119,6 +1311,15 @@ class _HomeThumbRowState extends State<HomeThumbRow> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 13, height: 1.35, color: c.muted),
                     ),
+                    if (!caseMeta && widget.reason != null) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        keepAll(widget.reason!),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 13, height: 1.35, fontWeight: FontWeight.w500, color: c.accent),
+                      ),
+                    ],
                   ],
                 ),
               ),

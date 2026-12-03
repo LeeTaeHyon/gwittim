@@ -100,7 +100,7 @@ void main() {
     expect(findTextContaining('대학생 아이디어 공모전'), findsOneWidget);
 
     // 검색 칩 → 검색 칸 (띄어쓰기 무시)
-    await tester.tap(chip('검색'));
+    await tester.tap(find.bySemanticsLabel('검색')); // 검색어가 없으면 돋보기만(D-082)
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '아이디어경진');
     await tester.pump(const Duration(milliseconds: 400));
