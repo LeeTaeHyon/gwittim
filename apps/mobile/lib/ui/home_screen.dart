@@ -613,7 +613,19 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         );
       }
       final preview = _preview;
-      final rows = preview == null ? const <RecommendationEntry>[] : deadlineCandidates(preview.$1).take(homeWeekMax).toList();
+      // 최종 홈과 어긋나지 않게 끝난 지원 건(기기 기록)과 마감이 지난 공고는 미리보기에서도 뺀다
+      final cases = _caseMap(ApplicationCaseScope.maybeOf(context)) ?? const <String, ApplicationCase>{};
+      final rows = preview == null
+          ? const <RecommendationEntry>[]
+          : deadlineCandidates(preview.$1)
+                .where((e) {
+                  final d = e.notice.applicationDeadline?.day;
+                  if (d != null && d.isBefore(DateUtils.dateOnly(_today))) return false;
+                  final kase = cases[e.notice.noticeId];
+                  return kase == null || !isEnded(effectiveState(kase, e.notice, _today));
+                })
+                .take(homeWeekMax)
+                .toList();
       return Column(
         children: [
           Padding(
@@ -623,6 +635,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               majors: const {},
               onOpenProfile: widget.onOpenProfile,
               onShare: _canShare ? _openShareSheet : null,
+              // 불러오는 동안 연 시트·화면 때문에 첫 프로필 안내·브리핑을 건너뛰지 않게 버튼 자리만 보이고 막아 둔다
+              loading: true,
             ),
           ),
           if (preview == null || rows.isEmpty)
@@ -894,7 +908,13 @@ class _ShowAll extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.profile, required this.majors, this.onOpenProfile, this.onShare});
+  const _Header({
+    required this.profile,
+    required this.majors,
+    this.onOpenProfile,
+    this.onShare,
+    this.loading = false,
+  });
 
   final UserProfile? profile;
   final Map<String, String> majors;
@@ -902,6 +922,9 @@ class _Header extends StatelessWidget {
 
   /// 카톡 공고 넘기기 진입(바텀시트). 없으면 버튼도 없다.
   final VoidCallback? onShare;
+
+  /// 첫 불러오기 중이면 버튼을 보이되 누를 수 없다. 끝난 뒤 첫 프로필 안내·브리핑을 띄우는 자리라서
+  final bool loading;
 
   static const _whoStyle = TextStyle(fontSize: 14, fontWeight: FontWeight.w600);
 
@@ -932,13 +955,13 @@ class _Header extends StatelessWidget {
               IconButton(
                 key: const ValueKey('home-share'),
                 tooltip: '카톡 공고 넘기기',
-                onPressed: onShare,
+                onPressed: loading ? null : onShare,
                 icon: Icon(Icons.ios_share_rounded, size: 22, color: c.sub),
               ),
             if (onOpenProfile != null)
               IconButton(
                 tooltip: '내 정보',
-                onPressed: onOpenProfile,
+                onPressed: loading ? null : onOpenProfile,
                 icon: GwIcon(GwGlyph.profile, color: c.ink),
               ),
           ],
