@@ -1023,13 +1023,13 @@ class _SetupIntro extends StatelessWidget {
         Semantics(
           header: true,
           child: Text(
-            '맞춤 공고를 위해\n몇 가지만 묻습니다',
+            '맞춤 공고를 위한\n몇 가지 질문',
             style: TextStyle(fontSize: 24, height: 1.4, fontWeight: FontWeight.w700, letterSpacing: -0.6, color: c.ink),
           ),
         ),
         const SizedBox(height: 10),
         Text(
-          keepAll('입력한 정보로 나에게 맞는 공고를 먼저 보여 주고, 공고의 지원 조건을 내 정보와 비교합니다.'),
+          keepAll('입력한 정보에 맞는 공고가 먼저 나오고, 공고마다 지원 조건을 내 정보와 비교한 결과를 확인할 수 있습니다.'),
           style: TextStyle(fontSize: 15, height: 1.6, color: c.sub),
         ),
         const SizedBox(height: 28),
@@ -1041,9 +1041,9 @@ class _SetupIntro extends StatelessWidget {
         const _IntroRow(
           icon: Icons.lock_outline_rounded,
           title: '성적·학번은 묻지 않습니다',
-          detail: '입력한 정보는 추천과 지원 조건 비교에만 씁니다.',
+          detail: '입력한 정보는 추천과 지원 조건 비교에만 쓰입니다.',
         ),
-        const _IntroRow(icon: Icons.edit_outlined, title: '언제든 고칠 수 있습니다', detail: '홈 오른쪽 위 내 정보에서 바꿉니다.'),
+        const _IntroRow(icon: Icons.edit_outlined, title: '언제든 고칠 수 있습니다', detail: '홈 오른쪽 위 내 정보에서 바꿀 수 있습니다.'),
       ],
     );
   }
@@ -1170,7 +1170,7 @@ class _ReminderRow extends StatelessWidget {
                       keepAll(
                         denied
                             ? '기기 설정에서 귀띔 알림을 허용해야 알림이 옵니다.'
-                            : '저장하거나 넘긴 공고의 신청 시작·마감 전에 이 기기에서 알립니다. 알림 예약은 이 기기에만 저장됩니다.',
+                            : '저장하거나 넘긴 공고의 신청 시작·마감 전에 알림이 옵니다. 알림 예약은 이 기기에만 저장됩니다.',
                       ),
                       style: TextStyle(fontSize: 13, height: 1.5, color: denied ? c.urgent : c.muted),
                     ),
@@ -1234,7 +1234,7 @@ class _ReminderTimings extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            keepAll('모두 오전 9시에 알립니다. 오전 10시 전에 마감하는 공고는 마감 당일 알림이 전날 저녁 8시에 옵니다. 준비 중인 공고는 할 일이 남아 있으면 7일·3일 전에도 알립니다.'),
+            keepAll('알림은 모두 오전 9시에 옵니다. 오전 10시 전에 마감하는 공고는 마감 당일 알림이 전날 저녁 8시에 옵니다. 준비 중인 공고는 할 일이 남아 있으면 7일·3일 전 알림이 더 있습니다.'),
             style: TextStyle(fontSize: 13, height: 1.5, color: c.muted),
           ),
         ],

@@ -145,7 +145,7 @@ List<CheckRow> checklistRows(
           '프로필 미입력',
           field: field,
           evidence: c.evidence,
-          note: '프로필에 입력하면 자동으로 비교합니다.',
+          note: '프로필을 입력하면 자동으로 비교됩니다.',
         ),
         // 원문으로 이 학적이 대상인지 확인되지 않음 (D-057). 프로필 재입력 안내는 하지 않는다
         _ when c.unknownReason == 'value_unconfirmed' => CheckRow(

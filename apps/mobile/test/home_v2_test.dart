@@ -155,7 +155,7 @@ void main() {
     expect(find.byType(HomeSkeleton), findsNothing);
     expect(findText(n.title), findsOneWidget);
     expect(find.byTooltip('저장'), findsNothing);
-    expect(find.text('저장하고 챙기기'), findsNothing); // 저장 목록을 받기 전에는 첫 할 일 카드를 띄우지 않는다
+    expect(find.text('저장'), findsNothing); // 저장 목록을 받기 전에는 첫 할 일 카드를 띄우지 않는다
     expect(find.byType(HomeBriefCapsule), findsNothing);
     expect(headerEnabled(tester, '내 정보'), isFalse);
 
@@ -166,7 +166,7 @@ void main() {
     expect(headerEnabled(tester, '내 정보'), isTrue);
     // D-082: 저장 건이 없으면 이 공고는 커버 카드(책갈피 '저장') 대신 첫 할 일 카드로 올라간다
     expect(find.byTooltip('저장'), findsNothing);
-    expect(find.text('저장하고 챙기기'), findsOneWidget);
+    expect(find.text('저장'), findsOneWidget);
   });
 
   testWidgets('미리보기 목록은 끝난 지원 건과 마감이 지난 공고를 보이지 않는다', (tester) async {
@@ -247,7 +247,7 @@ void main() {
       expect(findText('D-2 · 12월 2일 마감'), findsOneWidget);
       expect(find.text('준비 시작'), findsOneWidget);
       expect(find.text('신청 완료 표시'), findsNothing);
-      expect(findTextContaining('그 외 챙기는 공고 1건 · 다음 마감 12월 20일'), findsOneWidget);
+      expect(findTextContaining('그 외 저장한 공고 1건 · 다음 마감 12월 20일'), findsOneWidget);
       // 7일 안이면 남은 날 배지가 연빨강 면 + urgent 글자 (11/30: 빨간 띠는 없앰)
       final badge = tester.widget<Container>(
         find.ancestor(of: findText('D-2 · 12월 2일 마감'), matching: find.byType(Container)).first,
@@ -287,21 +287,21 @@ void main() {
       expect(find.text('준비 시작'), findsNothing);
     });
 
-    testWidgets('그 외 챙기는 공고는 누르면 펼치고(최대 5줄, 넘치면 저장함에서 모두 보기), 접으면 돌아온다', (tester) async {
+    testWidgets('그 외 저장한 공고는 누르면 펼치고(최대 5줄, 넘치면 저장함에서 모두 보기), 접으면 돌아온다', (tester) async {
       final all = [for (var i = 0; i < 8; i++) summaryOf('s$i', deadline: dateOnly('2026-12-${10 + i}'), title: '공고 $i')];
       await pump(tester, HomeRepo(saved: [for (final n in all) savedOf(n)]), cases: {
         for (final n in all) n.noticeId: caseOf(n.noticeId, CaseState.saved),
       });
-      expect(findTextContaining('그 외 챙기는 공고 7건'), findsOneWidget);
+      expect(findTextContaining('그 외 저장한 공고 7건'), findsOneWidget);
       expect(findText('공고 1'), findsNothing);
-      await tester.tap(findTextContaining('그 외 챙기는 공고 7건'));
+      await tester.tap(findTextContaining('그 외 저장한 공고 7건'));
       await tester.pumpAndSettle();
       for (var i = 1; i <= 5; i++) {
         expect(findText('공고 $i'), findsOneWidget);
       }
       expect(findText('공고 6'), findsNothing);
       expect(find.text('저장함에서 모두 보기'), findsOneWidget);
-      await tester.tap(findTextContaining('그 외 챙기는 공고 7건'));
+      await tester.tap(findTextContaining('그 외 저장한 공고 7건'));
       await tester.pumpAndSettle();
       expect(findText('공고 1'), findsNothing);
     });
@@ -645,13 +645,13 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('그 외 챙기는 공고 줄은 화면 읽기도 다음 할 일(분류 아님)', (tester) async {
+    testWidgets('그 외 저장한 공고 줄은 화면 읽기도 다음 할 일(분류 아님)', (tester) async {
       final semantics = tester.ensureSemantics();
       final all = [for (var i = 0; i < 2; i++) summaryOf('s$i', deadline: dateOnly('2026-12-${10 + i}'), title: '공고 $i')];
       await pump(tester, HomeRepo(saved: [for (final n in all) savedOf(n)]), cases: {
         for (final n in all) n.noticeId: caseOf(n.noticeId, CaseState.saved),
       });
-      await tester.tap(findTextContaining('그 외 챙기는 공고 1건'));
+      await tester.tap(findTextContaining('그 외 저장한 공고 1건'));
       await tester.pumpAndSettle();
       final row = find.byType(HomeThumbRow);
       expect(row, findsOneWidget);
@@ -682,8 +682,8 @@ void main() {
       expect(find.byType(FirstStepCard), findsOneWidget);
       expect(find.text('첫 할 일'), findsOneWidget);
       expect(find.text('지금 할 일'), findsNothing);
-      expect(findText('저장하면 이 자리에서 신청까지 단계를 챙깁니다'), findsOneWidget);
-      expect(find.text('저장하고 챙기기'), findsOneWidget);
+      expect(findText('저장하면 이 카드에 신청까지 할 일이 나옵니다'), findsOneWidget);
+      expect(find.text('저장'), findsOneWidget);
       // 마감이 가장 가까운 a. 같은 제목은 홈에 한 번(가로 목록에서 빠짐)
       expect(find.descendant(of: find.byType(FirstStepCard), matching: findText('공고 a')), findsOneWidget);
       expect(findText('공고 a'), findsOneWidget);
@@ -749,11 +749,11 @@ void main() {
       expect(inCover('공고 a'), findsOneWidget);
     });
 
-    testWidgets('저장하고 챙기기를 누르면 같은 자리가 지금 할 일 카드가 되고, 그 공고는 홈에 한 번', (tester) async {
+    testWidgets('저장 버튼을 누르면 같은 자리가 지금 할 일 카드가 되고, 그 공고는 홈에 한 번', (tester) async {
       final repo = HomeRepo(recommendations: [rel(at('a', '2026-12-02')), rel(at('b', '2026-12-03'))]);
       final store = await pump(tester, repo);
       final top = tester.getTopLeft(find.byType(FirstStepCard)).dy;
-      await tester.tap(find.text('저장하고 챙기기'));
+      await tester.tap(find.text('저장'));
       await tester.pumpAndSettle();
       expect(repo.saved.map((s) => s.notice.noticeId), ['a']);
       expect(store['a']?.state, CaseState.saved);
@@ -951,7 +951,7 @@ void main() {
       await pump(tester, repo);
       expect(find.byType(FirstStepCard), findsNothing);
       expect(find.text('첫 할 일'), findsNothing);
-      expect(find.text('저장하고 챙기기'), findsNothing);
+      expect(find.text('저장'), findsNothing);
       expect(find.text('지금 할 일'), findsNothing); // 저장 목록을 못 읽었으니 지금 할 일도 없다
       expect(find.descendant(of: find.byType(CoverCard), matching: findText('공고 a')), findsOneWidget);
       expect(find.descendant(of: find.byType(CoverCard), matching: findText('공고 b')), findsOneWidget);

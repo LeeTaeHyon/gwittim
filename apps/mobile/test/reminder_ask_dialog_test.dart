@@ -25,7 +25,7 @@ void main() {
 
   testWidgets('제목, 시점 세 줄, 안내 문구', (tester) async {
     await open(tester);
-    expect(find.text('공고를 저장했습니다'), findsOneWidget);
+    expect(find.text('공고가 저장되었습니다'), findsOneWidget);
     expect(find.text('마감 알림을 받으시겠습니까?'), findsOneWidget);
     for (final (label, _) in reminderAskTimings) {
       expect(find.text(label), findsOneWidget);
@@ -38,9 +38,9 @@ void main() {
   testWidgets('화면 읽기: 머리글 제목 → 알림 질문 → 시점 순서', (tester) async {
     final handle = tester.ensureSemantics();
     await open(tester);
-    expect(tester.getSemantics(find.text('공고를 저장했습니다')), isSemantics(isHeader: true));
+    expect(tester.getSemantics(find.text('공고가 저장되었습니다')), isSemantics(isHeader: true));
     final labels = [for (final node in tester.semantics.simulatedAccessibilityTraversal()) node.label];
-    final title = labels.indexWhere((l) => l.contains('공고를 저장했습니다'));
+    final title = labels.indexWhere((l) => l.contains('공고가 저장되었습니다'));
     final question = labels.indexWhere((l) => l.contains('마감 알림을 받으시겠습니까?'));
     final firstTiming = labels.indexWhere((l) => l.contains(reminderAskTimings.first.$1));
     expect(title, isNonNegative);
@@ -117,7 +117,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byType(ReminderAskDialog), findsOneWidget);
       // 내리지 않아도 저장 완료 제목과 알림 질문이 처음 화면에 보인다(§B.6)
-      expect(find.text('공고를 저장했습니다').hitTestable(), findsOneWidget);
+      expect(find.text('공고가 저장되었습니다').hitTestable(), findsOneWidget);
       expect(find.text('마감 알림을 받으시겠습니까?').hitTestable(), findsOneWidget);
       // 내용이 길면 창 안에서 내려 볼 수 있어 버튼에 닿을 수 있다
       await tester.scrollUntilVisible(find.text('나중에'), 50, scrollable: find.byType(Scrollable).last);

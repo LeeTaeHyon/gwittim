@@ -31,8 +31,8 @@ abstract final class FirstTipId {
 
 /// 말풍선 문구(명사형·합쇼체, D-020). 앱에 실제로 있는 동작만 쓴다
 const firstTipTexts = {
-  FirstTipId.homeShare: '카톡에서 받은 공고를 여기로 넘기면 조건과 마감을 정리합니다.',
-  FirstTipId.homeNow: '저장한 공고는 신청할 때까지 여기서 챙깁니다. 준비 시작이나 신청 완료 표시를 누르면 단계가 바뀝니다.',
+  FirstTipId.homeShare: '카톡에서 받은 공고를 여기로 넘기면 조건과 마감을 한눈에 볼 수 있습니다.',
+  FirstTipId.homeNow: '저장한 공고는 신청할 때까지 여기에 남습니다. 준비 시작이나 신청 완료 표시를 누르면 단계가 바뀝니다.',
   FirstTipId.reportVerdict: '내 정보와 지원 조건을 비교한 결과입니다. 확인 필요는 자동으로 판단하지 못한 조건이라 원문 확인이 필요합니다.',
   FirstTipId.reportAnalysis: 'AI가 내 정보 기준으로 원문을 다시 읽어 할 일까지 정리합니다. 분석에 성공했을 때만 1크레딧이 차감됩니다.',
   FirstTipId.savedShared: '카톡에서 넘긴 공고가 여기 모입니다. 본인만 볼 수 있습니다.',
