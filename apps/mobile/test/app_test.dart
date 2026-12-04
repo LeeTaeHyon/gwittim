@@ -431,6 +431,43 @@ void main() {
       expect(row.note, contains('성적을 받지 않습니다'));
     });
 
+    test('나이 조건은 나이를 받지 않는다고 안내하고 성적은 말하지 않는다', () {
+      for (final text in ['참가대상: 5세~13세', '연령 만 19~34세']) {
+        final row = checklistRows(notice(unresolved: [text]), null, none).single;
+        expect(row.note, contains('나이를 받지 않습니다'), reason: text);
+        expect(row.note, isNot(contains('성적')), reason: text);
+      }
+    });
+
+    test('소득 조건은 소득을 받지 않는다고 안내', () {
+      final row = checklistRows(notice(unresolved: ['가구 소득 기준 중위 50% 이하']), null, none).single;
+      expect(row.note, contains('소득을 받지 않습니다'));
+      expect(row.note, isNot(contains('성적')));
+    });
+
+    test('성적과 나이가 함께 있으면 성적·나이 순서로 잇는다', () {
+      final row = checklistRows(notice(unresolved: ['평점 3.0 이상, 만 29세 이하']), null, none).single;
+      expect(row.note, contains('성적·나이를 받지 않습니다'));
+    });
+
+    test('21세기·3세대 같은 말은 나이로 보지 않고 일반 안내', () {
+      for (final text in ['21세기 인재상', '3세대 이동통신']) {
+        final row = checklistRows(notice(unresolved: [text]), null, none).single;
+        expect(row.note, contains('자동으로 비교하지 못했습니다'), reason: text);
+      }
+    });
+
+    test('성적 줄과 나이 줄은 안내가 달라 각각 묶인다', () {
+      final rows = checklistRows(
+        notice(unresolved: ['직전 학기 평점 3.0 이상', '5세~13세', '학점 2.5 이상', '만 19~34세']),
+        null,
+        none,
+      );
+      expect(rows.map((r) => r.label), ['직접 확인 2개', '직접 확인 2개']);
+      expect(rows[0].note, contains('성적을 받지 않습니다'));
+      expect(rows[1].note, contains('나이를 받지 않습니다'));
+    });
+
     test('같은 종류 직접 확인 줄은 2개 이상이면 한 줄로 묶는다', () {
       final rows = checklistRows(
         notice(
