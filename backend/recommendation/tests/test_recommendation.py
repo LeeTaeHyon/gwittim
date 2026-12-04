@@ -419,3 +419,18 @@ def test_sewu_notice_is_hidden_from_search_of_other_schools(profile):
         [sewu], dict(profile, university_id="mjc"), today=SEWU_TODAY, generated_at=SEWU_NOW, query=sewu["title"][:4]
     )
     assert _ids(out) == []
+
+
+def test_minor_only_notice_excluded_from_list_and_search(notices, profile):
+    """미성년 전용 공고는 맞춤·최신 모드와 검색 모두에서 빠지고, 나머지 항목은 그대로다 (D-086)."""
+    before = {p_key: recommend(copy.deepcopy(notices), p, today=TODAY, generated_at=NOW) for p_key, p in (("p", profile), ("e", {}))}
+    notices[0]["eligibility"]["unresolved_conditions"].append({"evidence": "참가대상: 5세~13세 어린이", "note": None})
+    title = notices[0]["title"]
+    for p_key, p in (("p", profile), ("e", {})):
+        out = recommend(notices, p, today=TODAY, generated_at=NOW)
+        assert "n_synthetic_0001" not in [i["notice"]["notice_id"] for i in out["items"]]
+        assert [i for i in before[p_key]["items"] if i["notice"]["notice_id"] != "n_synthetic_0001"] == out["items"]
+        assert recommend(notices, p, today=TODAY, generated_at=NOW, query=title)["items"] == []
+        assert recommend(notices, p, today=TODAY, generated_at=NOW, category=notices[0]["category"])["items"] == [
+            i for i in out["items"] if i["notice"]["category"] == notices[0]["category"]
+        ]

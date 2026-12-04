@@ -15,6 +15,7 @@ from .config import (
 )
 from backend.sources import source_config
 
+from .audience import is_minor_only
 from .eligibility import evaluate
 from .scoring import factors, score
 
@@ -103,7 +104,8 @@ def recommend(
     """list_recommendations 응답을 만든다.
 
     - 학교 출처 공지는 프로필 학교가 같은 학생에게만. 학교를 고르지 않았거나 unlisted면 교외 공고만 남긴다
-    - review_pending, closed, removed, not_met, 행정 공지(admin_notice), 오래된 마감 미상 공고는 기본 추천에서 제외
+    - review_pending, closed, removed, not_met, 행정 공지(admin_notice), 오래된 마감 미상 공고,
+      미성년 전용 공고(audience.is_minor_only, D-086)는 기본 추천에서 제외
     - 프로필에 관심사·직무·전공이 없으면 mode=latest: 점수 없이 게시일 내림차순
     - 정렬: 점수 내림차순(점수 없음은 뒤) → 게시일 내림차순(미상은 뒤) → notice_id
     - query·category가 있으면 그 공고만 (D-026). 제외 규칙과 순서는 같다
@@ -120,6 +122,7 @@ def recommend(
             or notice["category"] in EXCLUDED_CATEGORIES
             or is_stale(notice, today)
             or is_school_notice_hidden(notice, profile)
+            or is_minor_only(notice)
             or not matches(notice, query, category)
         ):
             continue

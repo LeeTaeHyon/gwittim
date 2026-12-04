@@ -16,6 +16,7 @@ import re
 from datetime import date
 
 from .config import EXCLUDED_CATEGORIES, EXCLUDED_LIFECYCLE, EXCLUDED_PUBLICATION
+from .audience import is_minor_only
 from .ranking import is_stale
 
 CATEGORY_WEIGHT = 10
@@ -68,7 +69,7 @@ def is_excluded(notice: dict, today: date) -> bool:
     """기본 추천(ranking.recommend)이 빼는 공고는 유사 공고에서도 뺀다.
 
     끝났거나 내려간 공고(closed·removed), 게시 전(review_pending), 행정 공지(admin_notice),
-    마감 미상인 채 오래된 공고(is_stale).
+    마감 미상인 채 오래된 공고(is_stale), 미성년 전용 공고(is_minor_only, D-086).
     상태 칸(lifecycle_status·publication_status)이 없으면 게시 여부를 알 수 없으므로 뺀다.
     """
     lifecycle = notice.get("lifecycle_status")
@@ -80,6 +81,7 @@ def is_excluded(notice: dict, today: date) -> bool:
         or publication in EXCLUDED_PUBLICATION
         or notice.get("category") in EXCLUDED_CATEGORIES
         or is_stale({"lifecycle_status": lifecycle, "published": notice.get("published")}, today)
+        or is_minor_only(notice)
     )
 
 
