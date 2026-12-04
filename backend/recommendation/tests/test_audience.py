@@ -35,6 +35,8 @@ def notice(*evidence, unrestricted=False, notes=None):
         ("참가대상: 만 13세 이상 19세 미만 청소년",),
         # '및'으로 이은 하한·상한도 한 구간 (Codex 검토 2차 2)
         ("참가대상: 만 13세 이상 및 만 18세 이하",),
+        # 역할 낱말이 있어도 나이·명칭이 지원자를 꾸미면 미성년 전용 (Codex 검토 3차)
+        ("모집대상: 만 18세 이하 청소년 봉사자",),
     ],
 )
 def test_minor_only(lines):
