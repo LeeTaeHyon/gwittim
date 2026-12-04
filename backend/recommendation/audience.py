@@ -8,6 +8,7 @@
 - '고등학교 재학생'처럼 학교급이 붙은 재학·휴학은 열린 대상이 아니라 미성년 명칭으로 읽는다.
 - 그다음 대상 줄 하나라도 나이 상한이 만 18세 이하이거나('13세 이상 18세 이하'처럼 한 구간은 함께 읽는다),
   미성년 명칭과 구분자만으로 된 목록이면 미성년 전용이다. '기타'나 역할 설명('초등학생을 지도할 강사')이 남으면 목록이 아니다.
+- 지원자가 미성년을 지도·돌보는 역할('만 18세 이하 청소년을 지도할 강사')이면 그 줄의 나이·명칭은 지도 대상이라 보지 않는다.
 - 애매하면 남긴다.
 """
 from __future__ import annotations
@@ -38,8 +39,14 @@ _FILLER = re.compile(
     r"동\s*연령대|(?:또는\s*)?이에\s*준하는\s*연령|재학생|학생|및|또는|혹은|등|부문|전국"
     r"|만?\s*\d+\s*세(?:\s*(?:이상|이하|미만))?|[\s,，、·ㆍ/()（）\[\]~\-–]"
 )
-# '만 13세 이상 18세 이하': 한 구간의 하한·상한
-_BOUNDED = re.compile(r"(\d+)\s*세\s*이상\s*[,~\-–]?\s*(?:만\s*)?(\d+)\s*세\s*(이하|미만)")
+# '만 13세 이상 18세 이하', '만 13세 이상 및 만 18세 이하': 한 구간의 하한·상한
+_BOUNDED = re.compile(
+    r"(\d+)\s*세\s*이상\s*(?:[,~\-–]|및|그리고|이고|이면서)?\s*(?:만\s*)?(\d+)\s*세\s*(이하|미만)"
+)
+# 지원자가 미성년을 가르치거나 돕는 역할이면 대상 줄의 나이·명칭은 지도 대상을 말한다. 이런 줄은 미성년 전용으로 보지 않는다
+_ROLE = re.compile(
+    r"지도|가르치|교육할|강사|교사|선생|멘토|코치|봉사|보조|돌봄|도우미|스태프|운영진|직원|채용|인력|활동가"
+)
 # '5세~13세', '만 7~18세', '13세 ~ 30세 이하'
 _RANGE = re.compile(r"(\d+)\s*세?\s*[~\-–]\s*(?:만\s*)?(\d+)\s*세")
 _UPPER = re.compile(r"(\d+)\s*세\s*(이하|미만)")
@@ -86,4 +93,4 @@ def is_minor_only(notice: dict) -> bool:
     values = [_MINOR_ENROLLED.sub(" 청소년 ", v) for v in _target_values(eligibility)]
     if any(OPEN.search(v) or _age(v) == "open" for v in values):
         return False
-    return any(_age(v) == "minor" or _minor_list(v) for v in values)
+    return any(not _ROLE.search(v) and (_age(v) == "minor" or _minor_list(v)) for v in values)
