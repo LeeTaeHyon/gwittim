@@ -122,3 +122,11 @@ def test_other_category_gets_no_bonus():
     # 기타끼리라도 꼬리표·키워드가 겹치면 그만큼은 점수가 남는다
     assert similarity_score(target, n("o2", category="other", title="식당 메뉴")) == 1
     assert ids(similar_notices(target, [n("o", category="other", title="주차장 공사")], TODAY)) == []
+
+
+def test_minor_only_excluded():
+    """미성년 전용 공고는 비슷한 공고에서도 빠진다 (D-086)."""
+    kid = n("kid", title="AI 해커톤 어린이 모집", tags=["ai_data"])
+    kid["eligibility"] = {"conditions": [], "unresolved_conditions": [{"evidence": "참가대상: 초등학생, 중학생", "note": None}]}
+    adult = n("adult", title="AI 해커톤 대학생 모집", tags=["ai_data"])
+    assert ids(similar_notices(TARGET, [kid, adult], TODAY)) == ["adult"]
