@@ -469,8 +469,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ],
                 const _InfoRow(label: '버전', value: appVersion),
                 Divider(height: 1, color: c.line),
-                // 시연 영상을 다시 찍을 때 앱을 지우지 않고 첫 실행 장면을 다시 본다(intro-scene-1205-spec §8-2)
-                if (IntroScope.maybeReplayOf(context) case final replay?) ...[
+                // 시연 영상을 다시 찍을 때 앱을 지우지 않고 첫 실행 장면을 다시 본다(intro-scene-1205-spec §8-2).
+                // 일반 사용자는 다시 볼 일이 없어 시연용 빌드(GWITTIM_DEMO)에만 둔다(12/5 팀장)
+                if (demoBuild)
+                  if (IntroScope.maybeReplayOf(context) case final replay?) ...[
                   _InfoRow(label: '시작 장면 다시 보기', onTap: replay),
                   Divider(height: 1, color: c.line),
                 ],
