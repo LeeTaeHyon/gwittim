@@ -837,12 +837,46 @@ class _GwTopBarState extends State<GwTopBar> {
 /// 진행 단계: 저장 → 준비 중 → 신청함
 const caseSteps = [CaseState.saved, CaseState.preparing, CaseState.applied];
 
+/// 지원 건 카드 움직임 값(now-card-motion-1205-spec). 단계 막대·버튼·지금 할 일 카드가 함께 쓴다.
+abstract final class CaseMotion {
+  /// 단계 막대가 참
+  static const fill = Duration(milliseconds: 400);
+
+  /// 두 단계를 한 번에 건너뛸 때 다음 막대가 시작하는 간격
+  static const stagger = Duration(milliseconds: 200);
+
+  /// 단계가 내려감(되돌리기)·지금 단계 이름 색
+  static const drain = Duration(milliseconds: 220);
+
+  /// 버튼 줄이 바뀜(나뉨·서로 흐려짐)
+  static const buttons = Duration(milliseconds: 260);
+
+  /// 지금 할 일 카드 등장
+  static const enter = Duration(milliseconds: 320);
+
+  /// 카드 안 내용 바뀜
+  static const swap = Duration(milliseconds: 220);
+
+  /// 신청 완료 뒤 그 공고를 더 보여 주는 시간
+  static const hold = Duration(milliseconds: 700);
+
+  /// 카드 등장 뒤 첫 막대가 차기 시작하는 지연
+  static const fillDelay = Duration(milliseconds: 200);
+}
+
 /// 지금 단계까지 막대를 채우고 지금 단계 이름만 진하게. 이름은 모든 화면의 상태 이름과 같다.
 /// 리포트 '내 지원' 카드와 홈 '지금 할 일' 카드가 함께 쓴다 (home-v2-spec §5.2).
-class CaseSteps extends StatelessWidget {
-  const CaseSteps({super.key, required this.current});
+///
+/// 이 위젯이 떠 있는 동안 [current]가 바뀌면 막대가 움직인다(now-card-motion-1205-spec §2.1):
+/// 올라가면 새 막대가 왼쪽부터 400ms에 차고(건너뛰면 200ms 간격), 내려가면 220ms에 비워진다.
+/// 처음 그릴 때는 움직이지 않는다. [fillOnStart]면 200ms 뒤 빈 막대에서 지금 단계까지 찬다.
+class CaseSteps extends StatefulWidget {
+  const CaseSteps({super.key, required this.current, this.fillOnStart = false});
 
   final int current;
+
+  /// 처음 그릴 때 빈 막대에서 시작해 지금 단계까지 채울지(지금 할 일 카드가 나타날 때)
+  final bool fillOnStart;
 
   /// 단계마다 다른 색 (11/30 팀장: 한 색이면 단계가 구분되지 않음). 저장 남색, 준비 중 주황(확인 필요와 같은 값),
   /// 신청함 초록(장학 분류색 값을 빌려 씀). 지나온 단계도 제 색을 유지해 어디까지 왔는지 보인다.
@@ -853,40 +887,139 @@ class CaseSteps extends StatelessWidget {
   };
 
   @override
+  State<CaseSteps> createState() => _CaseStepsState();
+}
+
+class _CaseStepsState extends State<CaseSteps> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctl = AnimationController(vsync: this);
+
+  /// 막대마다 움직임 시작 값·끝 값·구간(컨트롤러 0~1 중 어디서 움직이는지)
+  late List<double> _from = _filled(widget.current);
+  late List<double> _to = _from;
+  List<Curve> _curves = List.filled(caseSteps.length, Curves.linear);
+
+  static List<double> _filled(int current) => [for (var i = 0; i < caseSteps.length; i++) i <= current ? 1.0 : 0.0];
+
+  double _value(int i) {
+    final t = _curves[i].transform(_ctl.value);
+    return _from[i] + (_to[i] - _from[i]) * t;
+  }
+
+  /// 기기 '애니메이션 줄이기'(build에서 읽어 둠)
+  bool _still = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl.value = 1;
+    if (widget.fillOnStart) {
+      _from = _to = List.filled(caseSteps.length, 0.0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _start(_to, _filled(widget.current), delay: CaseMotion.fillDelay);
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(CaseSteps old) {
+    super.didUpdateWidget(old);
+    if (old.current != widget.current) {
+      _start([for (var i = 0; i < caseSteps.length; i++) _value(i)], _filled(widget.current));
+    }
+  }
+
+  /// [from] → [to]로 움직임을 시작한다. 차는 막대는 왼쪽부터 차례로, 비는 막대는 한꺼번에.
+  void _start(List<double> from, List<double> to, {Duration delay = Duration.zero}) {
+    final rising = [for (var i = 0; i < to.length; i++) if (to[i] > from[i]) i];
+    final ms = rising.isEmpty
+        ? CaseMotion.drain.inMilliseconds
+        : delay.inMilliseconds + CaseMotion.stagger.inMilliseconds * (rising.length - 1) + CaseMotion.fill.inMilliseconds;
+    final total = ms.toDouble();
+    final curves = List<Curve>.filled(to.length, Curves.linear);
+    for (var i = 0; i < to.length; i++) {
+      final k = rising.indexOf(i);
+      if (k >= 0) {
+        final begin = delay.inMilliseconds + CaseMotion.stagger.inMilliseconds * k;
+        curves[i] = Interval(begin / total, (begin + CaseMotion.fill.inMilliseconds) / total, curve: Curves.easeOutCubic);
+      } else if (to[i] < from[i]) {
+        curves[i] = Interval(0, CaseMotion.drain.inMilliseconds / total, curve: Curves.easeOutCubic);
+      }
+    }
+    // 컨트롤러가 0부터 다시 움직이며 다시 그린다(setState 없이)
+    _from = from;
+    _to = to;
+    _curves = curves;
+    _ctl
+      ..duration = _still ? Duration.zero : Duration(milliseconds: ms)
+      ..forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.gw;
+    final current = widget.current;
+    final still = _still = MediaQuery.maybeDisableAnimationsOf(context) == true;
     return Semantics(
       label: '진행 ${current + 1}/${caseSteps.length}단계, ${stateLabels[caseSteps[current]]}',
       excludeSemantics: true,
-      child: Row(
-        children: [
-          for (final (i, s) in caseSteps.indexed) ...[
-            if (i > 0) const SizedBox(width: 6),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: i <= current ? colorOf(c, i) : c.chip,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    stateLabels[s]!,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: i == current ? FontWeight.w700 : FontWeight.w500,
-                      color: i == current ? colorOf(c, i) : c.muted,
-                    ),
-                  ),
-                ],
+      child: AnimatedBuilder(
+        animation: _ctl,
+        builder: (context, _) => Row(
+          children: [
+            for (final (i, s) in caseSteps.indexed) ...[
+              if (i > 0) const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [_bar(c, i), const SizedBox(height: 6), _name(c, i, s, still)],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 빈 막대(chip) 위에 단계색 막대가 왼쪽부터 찬다. 꽉 차면 막대 자체를 단계색으로 칠한다.
+  Widget _bar(GwColors c, int i) {
+    final v = _value(i).clamp(0.0, 1.0);
+    final full = v >= 1;
+    return Container(
+      height: 4,
+      decoration: BoxDecoration(color: full ? CaseSteps.colorOf(c, i) : c.chip, borderRadius: BorderRadius.circular(2)),
+      child: full || v <= 0
+          ? null
+          : Align(
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                key: ValueKey('case-step-fill-$i'),
+                widthFactor: v,
+                heightFactor: 1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: CaseSteps.colorOf(c, i), borderRadius: BorderRadius.circular(2)),
+                ),
               ),
             ),
-          ],
-        ],
+    );
+  }
+
+  /// 지금 단계 이름: 색은 220ms에 바뀌고 굵기는 바로 바뀐다(중간 굵기 글꼴이 없음)
+  Widget _name(GwColors c, int i, CaseState s, bool still) {
+    final now = i == widget.current;
+    return TweenAnimationBuilder<Color?>(
+      tween: ColorTween(end: now ? CaseSteps.colorOf(c, i) : c.muted),
+      duration: still ? Duration.zero : CaseMotion.drain,
+      curve: Curves.easeOutCubic,
+      builder: (_, color, _) => Text(
+        stateLabels[s]!,
+        style: TextStyle(fontSize: 13, fontWeight: now ? FontWeight.w700 : FontWeight.w500, color: color),
       ),
     );
   }

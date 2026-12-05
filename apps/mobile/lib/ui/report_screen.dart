@@ -1438,6 +1438,24 @@ class _CaseCard extends StatelessWidget {
   final VoidCallback onUndo;
   final void Function(String url) onOpen;
 
+  /// 버튼 줄이 바뀔 때 서로 흐려지게(260ms) 하고 높이 바뀜은 220ms에 맡긴다(애니메이션 줄이기면 바로)
+  Widget _fadeButtons(BuildContext context, Widget row) {
+    final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
+    return AnimatedSize(
+      duration: still ? Duration.zero : CaseMotion.swap,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topLeft,
+      child: AnimatedSwitcher(
+        duration: still ? Duration.zero : CaseMotion.buttons,
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeOutCubic,
+        layoutBuilder: (current, previous) =>
+            Stack(alignment: Alignment.topLeft, children: [...previous, ?current]),
+        child: row,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
@@ -1458,6 +1476,8 @@ class _CaseCard extends StatelessWidget {
       style: TextButton.styleFrom(minimumSize: size, padding: const EdgeInsets.symmetric(horizontal: 12), textStyle: label),
       child: Text(text),
     );
+    // 버튼 줄이 바뀌면 서로 흐려지며(260ms) 높이는 220ms에 바뀐다
+    final buttonsKey = '${kase.state.name}/${state?.name}/${openUrl != null}';
     final buttons = <Widget>[
       if (state == CaseState.saved) ...[
         primary('준비 시작', onStart),
@@ -1497,7 +1517,7 @@ class _CaseCard extends StatelessWidget {
                 children: [head, Pill(view.stateLabel!, tone: PillTone.neutral)],
               ),
             ),
-            ...buttons,
+            _fadeButtons(context, Row(key: ValueKey(buttonsKey), mainAxisSize: MainAxisSize.min, children: buttons)),
           ],
         ),
       );
@@ -1541,7 +1561,7 @@ class _CaseCard extends StatelessWidget {
           ],
           if (buttons.isNotEmpty) ...[
             const SizedBox(height: 12),
-            Wrap(spacing: 8, runSpacing: 8, children: buttons),
+            _fadeButtons(context, Wrap(key: ValueKey(buttonsKey), spacing: 8, runSpacing: 8, children: buttons)),
           ],
         ],
       ),
