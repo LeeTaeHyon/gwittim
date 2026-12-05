@@ -120,7 +120,26 @@ String unconfirmedNote(String? status) => switch (status) {
 const notFoundLabel = '공고에서 지원 조건을 찾지 못했습니다';
 const notFoundOtherLabel = '그 밖의 지원 조건은 공고에서 찾지 못했습니다';
 
-final _privateCondition = RegExp(r'평점|학점|성적|소득|연령|나이');
+/// 귀띔이 받지 않는 정보의 종류. 직접 확인 안내 문구에 걸린 종류만 이 순서로 적는다.
+final _gradeCondition = RegExp(r'평점|학점|성적');
+final _incomeCondition = RegExp(r'소득');
+// '세' 바로 뒤가 한글 낱말로 이어지면('21세기'·'3세대') 나이가 아니다. 이상·이하·미만은 붙어 있어도 나이다.
+const _ageEnd = r'(?:이상|이하|미만|(?![가-힣]))';
+final _ageCondition = RegExp(
+  r'연령|나이|만\s*\d+\s*세' + _ageEnd + r'|\d+\s*세\s*(?:[~\-–]|이상|이하|미만)|[~\-–]\s*\d+\s*세' + _ageEnd + r'|출생',
+);
+
+/// 직접 확인 줄에 붙는 안내. 성적·소득·나이 중 걸린 것을 이 순서로 잇고, 하나도 없으면 일반 안내.
+String directCheckNote(String evidence, String origin) {
+  final kinds = [
+    if (_gradeCondition.hasMatch(evidence)) '성적',
+    if (_incomeCondition.hasMatch(evidence)) '소득',
+    if (_ageCondition.hasMatch(evidence)) '나이',
+  ];
+  if (kinds.isEmpty) return '자동으로 비교하지 못했습니다. $origin에서 확인해 주세요.';
+  final josa = kinds.last == '나이' ? '를' : '을';
+  return '귀띔은 ${kinds.join('·')}$josa 받지 않습니다. 이 조건은 $origin에서 직접 확인해 주세요.';
+}
 
 /// 지원 전 체크리스트 (D-009). 판정은 서버의 condition_results를 그대로 쓰고, 앱은 다시 판정하지 않는다.
 /// [recommendation]이 null이면(판정을 못 받았을 때) 판정 없이 공고 조건과 근거만 보인다. 리포트는 어느 경로로 열어도 판정을 받아 쓴다(D-073).
@@ -170,9 +189,7 @@ List<CheckRow> checklistRows(
         CheckState.check,
         '직접 확인',
         evidence: u.evidence,
-        note: _privateCondition.hasMatch(u.evidence)
-            ? '귀띔은 성적을 받지 않습니다. 이 조건은 $origin에서 직접 확인해 주세요.'
-            : '자동으로 비교하지 못했습니다. $origin에서 확인해 주세요.',
+        note: directCheckNote(u.evidence, origin),
       ),
     );
   }
