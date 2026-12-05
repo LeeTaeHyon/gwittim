@@ -376,7 +376,7 @@ void main() {
     await tester.fling(find.byType(CoverStrip), const Offset(-3000, 0), 3000);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull, reason: '커버 카드 가로 목록');
-    final more = findTextContaining('그 외 챙기는 공고');
+    final more = findTextContaining('그 외 저장한 공고');
     await tester.ensureVisible(more);
     await tester.tap(more.hitTestable());
     await tester.pumpAndSettle();

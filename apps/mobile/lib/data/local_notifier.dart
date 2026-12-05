@@ -95,7 +95,7 @@ class LocalNotifier implements ReminderNotifier {
     android: AndroidNotificationDetails(
       _channelId,
       '마감 알림',
-      channelDescription: '저장한 공고의 신청 시작·마감 전에 알립니다.',
+      channelDescription: '저장한 공고의 신청 시작·마감 전 알림',
       importance: Importance.defaultImportance,
       priority: Priority.defaultPriority,
     ),

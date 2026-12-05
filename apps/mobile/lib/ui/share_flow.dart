@@ -436,7 +436,7 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
-                keepAll('가린 글만 서버로 보냅니다. 원본 이미지는 보내지 않습니다.'),
+                keepAll('가린 글만 서버로 보내며, 원본 이미지는 보내지 않습니다.'),
                 textAlign: TextAlign.center,
                 style: captionStyle(context),
               ),
@@ -479,7 +479,7 @@ class ShareConsentScreen extends StatelessWidget {
   static const lines = [
     ('저장', '가린 글이 내 계정에 저장됩니다. 다른 사용자에게는 보이지 않습니다.'),
     ('쓰임', '분류 모델을 개선하는 데 쓰입니다.'),
-    ('이미지', '원본 이미지는 보내지 않습니다. 기기 안에서 글자만 읽고 버립니다.'),
+    ('이미지', '원본 이미지는 보내지 않습니다. 기기 안에서 글자만 읽은 뒤 이미지는 바로 지워집니다.'),
     ('삭제', '저장함의 카톡 공고에서 언제든 지울 수 있고, 탈퇴하면 모두 지워집니다.'),
   ];
 

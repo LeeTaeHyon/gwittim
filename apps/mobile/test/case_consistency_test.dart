@@ -251,7 +251,7 @@ void main() {
     await tester.pumpAndSettle();
     final home = find.byType(HomeScreen);
     // 지금 할 일 카드 한 건 + '그 외' 펼침 줄. 펼쳐서 모두 대조한다.
-    final toggle = find.textContaining('그 외 챙기는 공고');
+    final toggle = find.textContaining('그 외 저장한 공고');
     if (toggle.evaluate().isNotEmpty) {
       await tester.ensureVisible(toggle);
       await tester.tap(toggle);

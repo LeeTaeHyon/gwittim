@@ -449,7 +449,7 @@ class SavedScreenState extends State<SavedScreen> {
   }
 
   static const _emptyTitle = '저장된 공고가 없습니다';
-  static const _emptyDetail = '공고 리포트에서 북마크를 누르면 여기에 모입니다.';
+  static const _emptyDetail = '공고를 저장하면 여기에 모입니다.';
 
   String _changeDetail(List<SavedEntry> changed) {
     final first = changed.first;

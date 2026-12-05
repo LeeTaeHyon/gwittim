@@ -359,7 +359,7 @@ class _NowCardState extends State<NowCard> {
       );
     }
 
-    // 맨 아래 '그 외 챙기는 공고 N건 · 다음 마감 12월 2일'
+    // 맨 아래 '그 외 저장한 공고 N건 · 다음 마감 12월 2일'
     final nextOther = others.where((r) => r.notice.applicationDeadline != null).firstOrNull;
     Widget? moreToggle;
     if (others.isNotEmpty) {
@@ -381,7 +381,7 @@ class _NowCardState extends State<NowCard> {
                       TextSpan(
                         style: sub,
                         children: [
-                          TextSpan(text: keepAll('그 외 챙기는 공고 ${others.length}건')),
+                          TextSpan(text: keepAll('그 외 저장한 공고 ${others.length}건')),
                           if (_expanded)
                             const TextSpan(text: ' · 접기')
                           else if (d != null) ...[
@@ -850,7 +850,7 @@ class _FirstStepCardState extends State<FirstStepCard> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      keepAll('저장하면 이 자리에서 신청까지 단계를 챙깁니다'),
+                      keepAll('저장하면 이 카드에 신청까지 할 일이 나옵니다'),
                       style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w600, color: c.ink),
                     ),
                   ),
@@ -865,7 +865,7 @@ class _FirstStepCardState extends State<FirstStepCard> {
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 textStyle: label,
               ),
-              child: const Text('저장하고 챙기기'),
+              child: const Text('저장'),
             ),
           ],
         ),

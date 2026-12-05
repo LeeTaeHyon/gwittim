@@ -261,7 +261,7 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
         return;
       }
       setState(() => _saved.add(item.url));
-      _toast(messenger, '저장함의 넘긴 공고에 저장했습니다.');
+      _toast(messenger, "저장함의 '넘긴 공고'에 담겼습니다.");
       final shared = result.item!;
       if (!shared.isInfo) reminders?.afterShare(shared.notice.summary.noticeId); // 마감이 있으면 알림 예약(D-084)
     } catch (e) {
@@ -316,7 +316,7 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
           const SizedBox(height: 6),
           Text(
             // 조건·찾는 중·결과 화면 모두 같은 문장(11/30 팀장)
-            keepAll('AI가 웹에서 맞춤 기회를 찾습니다.'),
+            keepAll('AI가 웹에서 내 조건에 맞는 공고를 찾습니다.'),
             style: TextStyle(fontSize: 15, height: 1.6, color: c.sub),
           ),
         ],

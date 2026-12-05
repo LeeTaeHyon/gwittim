@@ -121,7 +121,7 @@ class _BriefingScreenState extends State<BriefingScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
               child: Text(
-                keepAll('추천 순서는 관심사·희망 직무·전공·졸업생 진로·마감 시기로 정합니다. 합격 가능성과는 관계없습니다.'),
+                keepAll('추천 순서는 관심사·희망 직무·전공·졸업생 진로·마감 시기 기준입니다. 합격 가능성과는 관계없습니다.'),
                 style: TextStyle(fontSize: 13, height: 1.6, color: c.muted),
               ),
             ),
@@ -200,7 +200,7 @@ class _MajorPickBubbleState extends State<_MajorPickBubble> {
       () => _answered = interested
           ? '답변 감사합니다. 졸업생 진로 추천을 계속 표시합니다.'
           : stopped
-          ? '관심 없음 답이 이어져 졸업생 진로 추천을 $majorPickPauseDays일 동안 표시하지 않습니다.'
+          ? "'관심 없음'이 이어져 졸업생 진로 추천은 $majorPickPauseDays일 동안 나오지 않습니다."
           : '이 공고는 다시 추천하지 않습니다.',
     );
   }

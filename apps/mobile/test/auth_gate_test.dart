@@ -173,7 +173,7 @@ void main() {
     await signIn(tester, repo);
 
     expect(find.byType(ProfileEditScreen), findsOneWidget);
-    expect(find.text('맞춤 공고를 위해\n몇 가지만 묻습니다'), findsOneWidget);
+    expect(find.text('맞춤 공고를 위한\n몇 가지 질문'), findsOneWidget);
     expect(findText('성적·학번은 묻지 않습니다'), findsOneWidget);
     await tester.tap(find.text('시작하기'));
     await settle(tester);

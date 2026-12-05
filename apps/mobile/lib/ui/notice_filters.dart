@@ -248,7 +248,7 @@ class _NoticeFilterDialogState extends State<NoticeFilterDialog> {
                     ], _f.source, (v) => _f.copyWith(source: v)),
                     const SizedBox(height: 12),
                     Text(
-                      keepAll('받아 둔 공고 안에서 거르고 늘어놓습니다. 추천 점수는 바뀌지 않습니다.'),
+                      keepAll('지금 목록 안에서만 거르고 순서를 바꿀 수 있습니다. 추천 점수는 바뀌지 않습니다.'),
                       style: TextStyle(fontSize: 13, height: 1.4, color: c.muted),
                     ),
                   ],

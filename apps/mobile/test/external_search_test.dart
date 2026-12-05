@@ -283,7 +283,7 @@ void main() {
   group('화면', () {
     testWidgets('조건 화면: 안내 문장, 개인정보 안내, 버튼 문구', (tester) async {
       await _open(tester, _Repo());
-      expect(findText('AI가 웹에서 맞춤 기회를 찾습니다.'), findsOneWidget);
+      expect(findText('AI가 웹에서 내 조건에 맞는 공고를 찾습니다.'), findsOneWidget);
       expect(findText('적은 문장은 AI(DeepSeek)에 보내집니다. 이름·연락처 같은 개인정보는 적지 마십시오.'), findsOneWidget);
       expect(find.widgetWithText(FilledButton, '찾기 · 크레딧 2개'), findsOneWidget);
       // 묶음 제목과 안내는 한 문단이라 큰 글자에서 안내가 통째로 아랫줄로 간다.
@@ -531,7 +531,7 @@ void main() {
       await _search(tester);
       expect(findText('응모 대상 · 대학 졸업예정자'), findsOneWidget);
       expect(findText('졸업 예정자 대상: 2027년 2월 졸업 예정이면 지원할 수 있습니다.'), findsOneWidget);
-      expect(findText('AI가 웹에서 맞춤 기회를 찾습니다.'), findsOneWidget);
+      expect(findText('AI가 웹에서 내 조건에 맞는 공고를 찾습니다.'), findsOneWidget);
     });
 
     testWidgets('저장: 넘긴 공고로 보내고 저장됨으로 바뀐다', (tester) async {
@@ -545,7 +545,7 @@ void main() {
       expect(repo.sent.single.input, ShareInput.paste);
       expect(repo.sent.single.text.split('\n').first, '합성 소프트웨어 공모전');
       expect(repo.sent.single.text, contains('원문: https://contest.example.invalid/view/1'));
-      expect(findText('저장함의 넘긴 공고에 저장했습니다.'), findsOneWidget);
+      expect(findText("저장함의 '넘긴 공고'에 담겼습니다."), findsOneWidget);
       expect(findText('저장됨'), findsOneWidget);
       expect(findText('저장'), findsNWidgets(2));
     });

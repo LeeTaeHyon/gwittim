@@ -448,7 +448,7 @@ class _AgentQuestionScreenState extends State<AgentQuestionScreen> {
                   _Question(
                     title: '가능한 시기',
                     hint: '하나 선택',
-                    why: '활동 기간이 맞는지 비교합니다.',
+                    why: '활동 기간이 맞는지 비교할 때 쓰입니다.',
                     items: choices.period,
                     isSelected: (id) => _period == id,
                     onTap: (id) => setState(() => _period = _period == id ? null : id),
@@ -456,7 +456,7 @@ class _AgentQuestionScreenState extends State<AgentQuestionScreen> {
                   _Question(
                     title: '갈 수 있는 지역',
                     hint: '여러 개 선택',
-                    why: '활동 장소가 맞는지 비교합니다.',
+                    why: '활동 장소가 맞는지 비교할 때 쓰입니다.',
                     items: choices.regions,
                     isSelected: _regions.contains,
                     onTap: (id) => _toggle(_regions, id, _anyRegion),
