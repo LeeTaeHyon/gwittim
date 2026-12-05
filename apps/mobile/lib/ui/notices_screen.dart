@@ -72,7 +72,8 @@ class NoticesScreenState extends State<NoticesScreen> {
   static String _detailKey(NoticeSummary n) => '${n.noticeId}:${n.noticeVersion}';
 
   Future<Map<String, Map<String, String>>> _loadNames() async => {
-    for (final d in const ['interests', 'roles', 'majors']) d: {for (final i in await widget.repository.dictionary(d)) i.id: i.name},
+    for (final d in const ['interests', 'roles', 'majors'])
+      d: {for (final i in await widget.repository.dictionary(d)) i.id: i.name},
   };
 
   /// 포스터와 실제로 겹친 추천 이유(카드에는 'AI·데이터', 화면 읽기에는 '관심 분야 AI·데이터').
@@ -537,9 +538,7 @@ class _ChipRow extends StatelessWidget {
           ),
           // 필터를 고르면 '필터 2'처럼 고른 수, 정렬만 바꾸면 정렬 이름을 보인다
           _CardChip(
-            label: filters.narrows
-                ? '필터 ${filters.count}'
-                : (filters.sort == NoticeSort.deadline ? '마감 임박순' : '필터'),
+            label: filters.narrows ? '필터 ${filters.count}' : (filters.sort == NoticeSort.deadline ? '마감 임박순' : '필터'),
             icon: Icons.tune_rounded,
             on: !filters.isDefault,
             tool: true,
@@ -547,7 +546,9 @@ class _ChipRow extends StatelessWidget {
           ),
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: Center(child: ColoredBox(color: context.gw.line, child: const SizedBox(width: 1, height: 20))),
+            child: Center(
+              child: ColoredBox(color: context.gw.line, child: const SizedBox(width: 1, height: 20)),
+            ),
           ),
           _CardChip(label: '전체', on: selected == null, onTap: () => onSelect(null)),
           for (final MapEntry(:key, :value) in categories.entries)
@@ -627,6 +628,7 @@ class NoticeCard extends StatefulWidget {
     this.reason,
     this.reasonSpoken,
     this.onNeedPoster,
+    this.showMeta = true,
   });
 
   final RecommendationEntry entry;
@@ -646,6 +648,9 @@ class NoticeCard extends StatefulWidget {
 
   /// 카드가 화면에 만들어진 뒤 공고 상세(포스터·이유)를 부탁한다.
   final VoidCallback? onNeedPoster;
+
+  /// 셋째 줄(마감·조건)을 보인다. 시작 장면은 분류·제목 두 줄만 쓴다(intro-scene-1205-spec §2.2)
+  final bool showMeta;
 
   @override
   State<NoticeCard> createState() => _NoticeCardState();
@@ -740,23 +745,25 @@ class _NoticeCardState extends State<NoticeCard> {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, letterSpacing: -0.3, color: c.ink, height: 1.4),
         ),
-        const SizedBox(height: 6),
-        Text.rich(
-          TextSpan(
-            children: [
-              TextSpan(
-                text: when,
-                style: soon ? TextStyle(fontWeight: FontWeight.w700, color: c.urgent) : TextStyle(color: c.sub),
-              ),
-              const TextSpan(text: ' · '),
-              TextSpan(
-                text: statusText,
-                style: TextStyle(fontWeight: FontWeight.w600, color: statusColor),
-              ),
-            ],
+        if (widget.showMeta) ...[
+          const SizedBox(height: 6),
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: when,
+                  style: soon ? TextStyle(fontWeight: FontWeight.w700, color: c.urgent) : TextStyle(color: c.sub),
+                ),
+                const TextSpan(text: ' · '),
+                TextSpan(
+                  text: statusText,
+                  style: TextStyle(fontWeight: FontWeight.w600, color: statusColor),
+                ),
+              ],
+            ),
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.muted),
           ),
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.muted),
-        ),
+        ],
       ],
     );
     final poster = widget.poster;

@@ -42,6 +42,15 @@ class FirebaseAuthService implements AuthService {
 
   /// 지금 로그인한 계정의 표시 이름(카톡 넘기기에서 글 속 같은 이름을 가릴 때만, D-068).
   /// Firebase를 초기화하지 않은 실행(샘플 자료·로컬 서버)이나 이름이 없으면 null.
+  /// 저장된 로그인(게스트 포함)이 없는지. 시작 장면 끝에서 로고를 로그인 화면 로고 자리로 옮길지 정할 때만 쓴다.
+  static bool signedOut() {
+    try {
+      return FirebaseAuth.instance.currentUser == null;
+    } catch (_) {
+      return true;
+    }
+  }
+
   static String? currentDisplayName() {
     try {
       return FirebaseAuth.instance.currentUser?.displayName;
