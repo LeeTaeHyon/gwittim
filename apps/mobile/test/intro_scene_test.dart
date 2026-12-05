@@ -115,7 +115,9 @@ void main() {
     await _to(tester, 7800, from: 6000);
     expect(tester.getSize(find.byType(NowCard)).width, 380);
     expect(find.text('준비 시작'), findsOneWidget);
-    await _to(tester, 9700, from: 7800);
+    // 9.22초에 준비 시작으로 바뀌고 버튼이 260ms에 나뉜다(now-card-motion): 바뀐 뒤 프레임이 이어져야 한다
+    await _to(tester, 9300, from: 7800);
+    await _to(tester, 9700, from: 9300);
     expect(find.text('원문 열기'), findsOneWidget);
   });
 
