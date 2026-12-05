@@ -1,12 +1,54 @@
-// 지금 할 일 카드·단계 막대 움직임 (now-card-motion-1205-spec §2.1·§2.2)
+// 지금 할 일 카드·단계 막대 움직임 (now-card-motion-1205-spec §2.1~§2.4)
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gwittim/data/application_case.dart';
+import 'package:gwittim/data/models.dart';
+import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/ui/components.dart';
+import 'package:gwittim/ui/home_widgets.dart';
+import 'package:gwittim/ui/icons.dart';
 import 'package:gwittim/ui/theme.dart';
 
 import 'case_fakes.dart';
-import 'home_v2_test.dart' show HomeRepo, pump;
+import 'case_report_test.dart' show pumpReport;
+import 'finders.dart';
+import 'home_v2_test.dart' show HomeRepo, pump, rel, today;
+
+/// 최신 모드(첫 할 일 카드 없음): 저장 건이 처음 생기면 지금 할 일 카드가 빈 자리에 나타난다
+class LatestRepo extends HomeRepo {
+  LatestRepo({super.recommendations});
+
+  @override
+  Future<RecommendationList> listRecommendations() async =>
+      RecommendationList(mode: 'latest', items: recommendations, generatedAt: today);
+}
+
+/// 저장이 늘 실패하는 저장소
+class SaveFailsRepo extends LatestRepo {
+  SaveFailsRepo({super.recommendations});
+
+  @override
+  Future<void> saveNotice(String noticeId) async => throw const RepositoryException(RepositoryErrorKind.unavailable);
+}
+
+/// 저장이 [gate]가 끝날 때까지 기다리는 저장소(서버 응답 전 모습을 보려고)
+class SlowSaveRepo extends LatestRepo {
+  SlowSaveRepo({super.recommendations});
+
+  final gate = Completer<void>();
+
+  @override
+  Future<void> saveNotice(String noticeId) async {
+    await gate.future;
+    await super.saveNotice(noticeId);
+  }
+}
+
+/// 커버 카드 책갈피가 채운 모양인지
+bool bookmarkFilled(WidgetTester tester) =>
+    tester.widget<GwIcon>(find.descendant(of: find.byTooltip('저장').first, matching: find.byType(GwIcon))).filled;
 
 /// [i]번째 막대가 찬 비율: 꽉 차면 1, 비면 0, 차는 중이면 채움 막대의 폭 비율
 double fillOf(WidgetTester tester, int i) {
@@ -151,5 +193,140 @@ void main() {
       expect(find.byKey(const ValueKey('case-step-fill-1')), findsNothing);
       expect(fillOf(tester, 1), 0);
     });
+  });
+
+  group('지금 할 일 자리 (§2.3)', () {
+    testWidgets('저장 건이 없다가 생기면 카드가 떠오르고 320ms 뒤 제자리·불투명, 새로 고침에는 다시 재생하지 않는다', (tester) async {
+      final repo = LatestRepo(recommendations: [rel(summaryOf('c', deadline: dateOnly('2026-12-02'), title: '저장할 공고'))]);
+      await pump(tester, repo);
+      expect(find.byType(NowCard), findsNothing);
+      await tester.tap(find.byTooltip('저장').first);
+      for (var i = 0; i < 5 && find.byType(NowCard).evaluate().isEmpty; i++) {
+        await tester.pump();
+      }
+      expect(find.byType(NowCard), findsOneWidget);
+      Offset top() => tester.getTopLeft(find.byType(NowCard));
+      final start = top();
+      Iterable<FadeTransition> fades() =>
+          tester.widgetList<FadeTransition>(find.ancestor(of: find.byType(NowCard), matching: find.byType(FadeTransition)));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(fades().any((f) => f.opacity.value < 1), isTrue);
+      await tester.pump(const Duration(milliseconds: 240));
+      final settled = top();
+      expect(settled.dy, lessThan(start.dy)); // 아래에서 떠올랐다
+      expect(fades().every((f) => f.opacity.value == 1), isTrue);
+      await tester.pumpAndSettle();
+      expect(fillOf(tester, 0), 1); // 첫 막대 '저장'이 찼다
+
+      // 새로 고침(같은 공고·같은 상태): 움직이지 않는다
+      await tester.drag(find.byType(ListView).first, const Offset(0, 300));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('case-step-fill-0')), findsNothing);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.byType(NowCard)), settled);
+    });
+
+    Future<ApplicationCaseStore> two(WidgetTester tester) => pump(
+      tester,
+      HomeRepo(
+        saved: [
+          savedOf(summaryOf('a', deadline: dateOnly('2026-12-02'), title: '첫째 공고')),
+          savedOf(summaryOf('b', deadline: dateOnly('2026-12-20'), title: '둘째 공고')),
+        ],
+      ),
+      cases: {'a': caseOf('a', CaseState.preparing), 'b': caseOf('b', CaseState.saved)},
+    );
+
+    testWidgets("'신청 완료 표시' 뒤 700ms 그 공고(셋째 막대 참)를 보인 뒤 다음 공고, 다시 눌러도 기록은 한 번", (tester) async {
+      final store = await two(tester);
+      await tester.tap(find.text('신청 완료 표시'));
+      await tester.pump();
+      expect(store['a']!.state, CaseState.applied); // 기록은 바로
+      final changed = store['a']!.changedAt;
+      // 머무는 동안 다시 눌러도 바뀌지 않는다
+      await tester.tap(find.text('신청 완료 표시'), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(store['a']!.changedAt, changed);
+      expect(store['a']!.state, CaseState.applied);
+      expect(findText('첫째 공고'), findsOneWidget);
+      expect(fillOf(tester, 2), inExclusiveRange(0, 1)); // 셋째 막대가 차는 중
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(findText('첫째 공고'), findsOneWidget);
+      expect(fillOf(tester, 2), 1);
+      await tester.pump(const Duration(milliseconds: 200)); // 700ms 지남
+      await tester.pumpAndSettle();
+      expect(findText('첫째 공고'), findsNothing);
+      expect(findText('둘째 공고'), findsOneWidget);
+    });
+
+    testWidgets('700ms 안에 되돌리면 그 공고 카드가 준비 중으로 남는다', (tester) async {
+      final store = await two(tester);
+      await tester.tap(find.text('신청 완료 표시'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.widgetWithText(SnackBarAction, '되돌리기'));
+      await tester.pumpAndSettle();
+      expect(store['a']!.state, CaseState.preparing);
+      expect(findText('첫째 공고'), findsOneWidget);
+      expect(fillOf(tester, 2), 0);
+    });
+
+    testWidgets('애니메이션 줄이기면 머묾 없이 바로 다음 공고', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await two(tester);
+      await tester.tap(find.text('신청 완료 표시'));
+      await tester.pump();
+      await tester.pump();
+      expect(findText('첫째 공고'), findsNothing);
+      expect(findText('둘째 공고'), findsOneWidget);
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('커버 책갈피 (§2.4)', () {
+    testWidgets('누른 직후 채운 모양', (tester) async {
+      final repo = SlowSaveRepo(recommendations: [rel(summaryOf('c', deadline: dateOnly('2026-12-02')))]);
+      await pump(tester, repo);
+      expect(bookmarkFilled(tester), isFalse);
+      await tester.tap(find.byTooltip('저장').first);
+      await tester.pump();
+      expect(bookmarkFilled(tester), isTrue); // 서버 응답 전
+      repo.gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(NowCard), findsOneWidget);
+    });
+
+    testWidgets('저장에 실패하면 선 모양으로 돌아온다', (tester) async {
+      await pump(tester, SaveFailsRepo(recommendations: [rel(summaryOf('c', deadline: dateOnly('2026-12-02')))]));
+      await tester.tap(find.byTooltip('저장').first);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(bookmarkFilled(tester), isFalse);
+    });
+  });
+
+  testWidgets('리포트 내 지원 카드: 신청 완료 뒤 700ms 셋째 막대가 찬 카드를 보인 뒤 한 줄 카드', (tester) async {
+    final a = summaryOf('a', deadline: seoul('2026-12-01', '10:00'));
+    final store = await pumpReport(
+      tester,
+      repo: FakeCaseRepository(saved: [savedOf(a)]),
+      cases: {'a': caseOf('a', CaseState.preparing)},
+    );
+    Finder steps() => find.byWidgetPredicate((w) => w is Semantics && (w.properties.label ?? '').startsWith('진행 '));
+    await tester.tap(find.text('신청 완료 표시'));
+    await tester.pump();
+    expect(store['a']!.state, CaseState.applied);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(steps(), findsOneWidget); // 아직 진행 막대 카드
+    expect(fillOf(tester, 2), 1);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(steps(), findsNothing); // 한 줄 카드
+    ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first)).hideCurrentSnackBar();
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, '되돌리기'), findsOneWidget);
   });
 }

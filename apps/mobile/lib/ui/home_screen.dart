@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data/application_case.dart';
@@ -509,6 +511,10 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<Map<String, Map<String, String>>>? _names;
   final _saving = <String>{};
 
+  /// 지금 할 일 자리를 한 번이라도 그렸는지·지난번 자리 내용(첫 막대 채움을 정함)
+  bool _slotBuilt = false;
+  String? _lastSlotId;
+
   static String _reasonKey(NoticeSummary n) => '${n.noticeId}:${n.noticeVersion}';
 
   static String _profileKey(UserProfile? p) =>
@@ -573,14 +579,14 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// 커버 카드의 저장 버튼. 저장하면 그 공고는 '지금 할 일'로 옮겨 간다.
-  Future<void> _saveFromCover(HomeRow r) async {
-    if (!_saving.add(r.id)) return;
+  /// 커버 카드의 저장 버튼. 저장하면 그 공고는 '지금 할 일'로 옮겨 간다. 저장에 실패하면 false
+  Future<bool> _saveFromCover(HomeRow r) async {
+    if (!_saving.add(r.id)) return true; // 이미 저장 중
     final messenger = ScaffoldMessenger.of(context);
     final shellNav = ShellNavScope.maybeOf(context);
     try {
       await widget.repository.saveNotice(r.id);
-      if (!mounted) return;
+      if (!mounted) return true;
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -599,8 +605,10 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         );
       await reload();
+      return true;
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(errorMessage(e))));
+      return false;
     } finally {
       _saving.remove(r.id);
     }
@@ -747,28 +755,37 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (r.id != firstStep?.id) r,
     ];
     final next = home.next?.id == firstStep?.id ? null : home.next;
-    final sections = <List<Widget>>[
-      if (home.nowFirst != null && store != null)
-        [
-          pad(
-            NowCard(
-              row: home.nowFirst!,
-              others: home.now.skip(1).toList(),
-              today: _today,
-              categories: data.categories,
-              personalized: personalized,
-              onOpen: (r) => _openNotice(r.notice, r.recommendation),
-              onOpenLink: _openLink,
-              posterOf: (r) => _posters[_reasonKey(r.notice)],
-              onNeedDetail: _needReason,
-              onShowSaved: widget.onShowSaved,
-            ),
-          ),
-          pad(FirstTip(id: FirstTipId.homeNow, after: _afterShareTip, padding: const EdgeInsets.only(top: 4))),
-        ],
-      if (firstStep != null)
-        [
-          pad(
+    // 지금 할 일 자리: 늘 있는 한 칸이 안의 카드(지금 할 일 / 첫 할 일 / 없음)가 바뀌는 것을 맡는다(now-card-motion-1205-spec §2.3)
+    final now = home.nowFirst != null && store != null ? home.nowFirst! : null;
+    final slotId = now != null ? 'now:${now.id}' : (firstStep != null ? 'first:${firstStep.id}' : null);
+    // 이 화면이 떠 있는 동안 카드가 없거나 첫 할 일이던 자리에 지금 할 일이 생기면 첫 막대가 찬다
+    final fill = _slotBuilt && now != null && !(_lastSlotId?.startsWith('now:') ?? false);
+    _slotBuilt = true;
+    _lastSlotId = slotId;
+    final Widget? slotCard = now != null
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              pad(
+                NowCard(
+                  row: now,
+                  others: home.now.skip(1).toList(),
+                  today: _today,
+                  categories: data.categories,
+                  personalized: personalized,
+                  onOpen: (r) => _openNotice(r.notice, r.recommendation),
+                  onOpenLink: _openLink,
+                  posterOf: (r) => _posters[_reasonKey(r.notice)],
+                  onNeedDetail: _needReason,
+                  onShowSaved: widget.onShowSaved,
+                  fillOnStart: fill,
+                ),
+              ),
+              pad(FirstTip(id: FirstTipId.homeNow, after: _afterShareTip, padding: const EdgeInsets.only(top: 4))),
+            ],
+          )
+        : firstStep != null
+        ? pad(
             FirstStepCard(
               row: firstStep,
               today: _today,
@@ -777,8 +794,9 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               onOpen: () => _openNotice(firstStep.notice, firstStep.recommendation),
               onSave: () => _saveFromCover(firstStep),
             ),
-          ),
-        ],
+          )
+        : null;
+    final sections = <List<Widget>>[
       if (week.isNotEmpty)
         [
           pad(
@@ -892,6 +910,11 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         if (personalized && data.profile?.universityId == null) ...[pad(const SchoolHint()), const SizedBox(height: 12)],
         // 브리핑 한 줄: 오늘 마감(전체 현황)과 새 소식(새로 안내할 것)
         pad(HomeBriefCapsule(nudge: home.nudge, onOpen: briefing.isEmpty ? null : () => _openBriefing(briefing))),
+        NowSlot(
+          id: slotId,
+          holdWhile: (id) => store?[id]?.state == CaseState.applied,
+          child: slotCard,
+        ),
         for (final s in sections) ...[const SizedBox(height: 24), ...s],
       ],
     );
@@ -1031,3 +1054,102 @@ class _ProfilePromptLine extends StatelessWidget {
   }
 }
 
+
+/// 홈 '지금 할 일' 자리(now-card-motion-1205-spec §2.3). 늘 있는 한 칸이고 안의 카드가 바뀌는 것을 맡는다.
+/// - 카드가 없다가 생김: 칸 높이가 0에서 늘고(320ms) 카드가 아래 16에서 떠오름
+/// - 같은 자리에서 카드가 바뀜(첫 할 일 → 지금 할 일, 다른 공고): 서로 흐려짐 220ms, 높이 220ms
+/// - 카드가 사라짐: 흐려지며 칸 높이가 0으로(220ms)
+/// - 보이던 공고가 [holdWhile]이 참인 채로(신청 완료) 빠지면 700ms 더 보인 뒤 바뀐다. 그 사이 [holdWhile]이 거짓이 되면(되돌리기) 바로 지금 상태
+/// 처음 그릴 때와 같은 [id]로 다시 그릴 때(새로 고침)는 움직이지 않는다. 칸 위 간격 24도 칸 안에 있어 비면 간격도 없다.
+class NowSlot extends StatefulWidget {
+  const NowSlot({super.key, required this.id, required this.child, required this.holdWhile});
+
+  /// 안의 카드를 가르는 값('now:공고 id', 'first:공고 id'). 없으면 null
+  final String? id;
+  final Widget? child;
+
+  /// 'now:' 공고 id를 받아, 빠진 뒤에도 잠깐 더 보여 줄지
+  final bool Function(String noticeId) holdWhile;
+
+  @override
+  State<NowSlot> createState() => _NowSlotState();
+}
+
+class _NowSlotState extends State<NowSlot> {
+  /// 빠진 뒤 잠깐 더 보여 주는 카드
+  String? _heldId;
+  Widget? _heldChild;
+  Timer? _holdTimer;
+
+  /// 지금 바뀜이 '없다가 생김'인지(떠오름·320ms) 아닌지(서로 흐려짐·220ms)
+  bool _entering = false;
+
+  static String? _noticeOf(String? id) => id != null && id.startsWith('now:') ? id.substring(4) : null;
+
+  @override
+  void didUpdateWidget(NowSlot old) {
+    super.didUpdateWidget(old);
+    if (old.id == widget.id) return;
+    final gone = _noticeOf(old.id);
+    final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
+    if (!still && _heldId == null && gone != null && widget.holdWhile(gone)) {
+      _heldId = old.id;
+      _heldChild = old.child;
+      _holdTimer?.cancel();
+      _holdTimer = Timer(CaseMotion.hold, () {
+        if (!mounted) return;
+        setState(() {
+          _entering = false;
+          _heldId = null;
+          _heldChild = null;
+        });
+      });
+      return;
+    }
+    _entering = old.id == null && _heldId == null;
+  }
+
+  @override
+  void dispose() {
+    _holdTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
+    // 되돌리기로 그 공고가 다시 돌아왔거나 더는 신청함이 아니면 머묾을 그만둔다(기록대로 바로)
+    final held = _heldId;
+    final holding = held != null && held != widget.id && widget.holdWhile(_noticeOf(held)!);
+    final id = holding ? held : widget.id;
+    final child = holding ? _heldChild : widget.child;
+    final slot = child == null
+        ? const SizedBox(key: ValueKey('now-slot-empty'), width: double.infinity)
+        : Padding(key: ValueKey(id), padding: const EdgeInsets.only(top: 24), child: child);
+    // 애니메이션 줄이기: 바로 바꾼다(시간 0인 AnimatedSize는 그리는 중에 다시 그리기를 불러 쓰지 않음)
+    if (still) return slot;
+    final time = _entering ? CaseMotion.enter : CaseMotion.swap;
+    return AnimatedSize(
+      duration: time,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(
+        duration: time,
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeOutCubic,
+        layoutBuilder: (current, previous) => Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: _entering
+              ? AnimatedBuilder(
+                  animation: animation,
+                  builder: (_, c) => Transform.translate(offset: Offset(0, 16 * (1 - animation.value)), child: c),
+                  child: child,
+                )
+              : child,
+        ),
+        child: slot,
+      ),
+    );
+  }
+}
