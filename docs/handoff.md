@@ -51,6 +51,12 @@
 - 검증: `flutter analyze` 0건, `flutter test` 전체 통과. 에뮬레이터·실기기 화면 확인 안 함(라이트·다크·1.3배 글자 미확인)
 - 남은 일: 팀장 검토, PR #219(`feat/list-declutter`)와 `notices_screen.dart`가 겹쳐 나중에 병합하는 쪽이 충돌 정리, 추천 50건 밖은 필터에 안 잡힘(필요하면 서버 파라미터로)
 
+## iOS 캡처 고르기 종료 #224 (2026-12-03)
+
+- 원인: `google_mlkit_text_recognition` 1.0.3 iOS SwiftPM은 라틴만 의존 → 한국어 요청이 라틴으로 대체되고, 앱 번들에 모델 묶음이 없어 `MLKTextRecognizer` 초기화에서 네이티브 예외(SIGSEGV). Runner에 한국어 제품만 더해서는 플러그인 안의 `canImport` 판정이 바뀌지 않음
+- 고침: 플러그인 사본 `apps/mobile/third_party/google_mlkit_text_recognition`(Package.swift에 `MLKitTextRecognitionKorean` 추가), `pubspec.yaml` `dependency_overrides`. 맥 Runner 설정 2가지는 사본 `README.gwittim.md`·[ios-test-build-spec.md](ios-test-build-spec.md) §9
+- 확인: `flutter analyze` 문제 없음, `flutter test` 통과, Android 플러그인 모듈 컴파일 통과. 앱 APK 빌드는 작업 폴더에 `google-services.json`이 없어 미실행. iOS 빌드·시뮬레이터 확인은 맥에서 해야 함(미실행)
+
 ## 1차 사용성 기록 5번째 칸 (2026-12-02, AI 에뮬레이터)
 
 - 최종본 병합(12/2): 사용자가 제공한 `MyBaton/data/uploads/977562892473a28f.html`의 4회 기록을 그대로 반영하고 1~3회·5회 본문을 유지했다. `data/local/user_test_round1/1차_사용자테스트_기록지_AI_에뮬레이터_최종본.html`과 기존 작성본을 같은 내용으로 저장했다. 1쪽은 1~3회, 2쪽은 4~5회이며 4회는 재시험 없이 제공 기록을 병합한 것임을 명시했다. `python data/local/user_test_round1/emulator_ai5_1202/finalize_sheet.py`에서 각 회차 원문 일치·5개 행·두 사본 일치 검증 통과.

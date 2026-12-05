@@ -56,6 +56,11 @@ dev_dependencies:
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
 
+# 1.0.3 사본에 iOS 한국어 인식기만 더함 (#224, third_party/google_mlkit_text_recognition/README.gwittim.md)
+dependency_overrides:
+  google_mlkit_text_recognition:
+    path: third_party/google_mlkit_text_recognition
+
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 
