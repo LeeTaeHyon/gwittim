@@ -258,6 +258,7 @@ class NowCard extends StatefulWidget {
     this.posterOf,
     this.onNeedDetail,
     this.onShowSaved,
+    this.fillOnStart = false,
   });
 
   final HomeRow row;
@@ -274,6 +275,9 @@ class NowCard extends StatefulWidget {
 
   /// '저장함에서 모두 보기'. 없으면 그 줄이 없다.
   final VoidCallback? onShowSaved;
+
+  /// 카드가 처음 그려질 때 단계 막대를 빈 막대에서 채우며 시작할지(카드가 새로 나타날 때, 시작 장면)
+  final bool fillOnStart;
 
   @override
   State<NowCard> createState() => _NowCardState();
@@ -327,46 +331,18 @@ class _NowCardState extends State<NowCard> {
 
     final step = math.max(0, caseSteps.indexOf(state));
     final label = Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0);
-    Widget primary(String text, VoidCallback onPressed) => FilledButton(
-      onPressed: onPressed,
-      style: FilledButton.styleFrom(
-        minimumSize: const Size(double.infinity, 44),
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        textStyle: label,
-      ),
-      child: Text(text),
-    );
     Widget buttons() {
-      if (state == CaseState.saved) {
-        return primary('준비 시작', () => _act(store!.startPreparing));
-      }
       const doneText = '신청 완료 표시';
-      void applied() => _act(store!.markApplied, done: '신청 완료로 표시했습니다.');
-      if (openUrl == null) return primary(doneText, applied);
-      final openText = openUrl == kase?.applyUrl ? '신청 사이트 열기' : '원문 열기';
-      final open = primary(openText, () => widget.onOpenLink(openUrl));
-      final soft = SoftButton(label: doneText, onPressed: applied, icon: null);
-      return LayoutBuilder(
-        builder: (context, box) {
-          // 1:1로 나눈 폭에 두 글자가 들어가지 않으면(큰 글자) 위아래로 쌓는다
-          final scaler = MediaQuery.textScalerOf(context);
-          double width(String t) {
-            final p = TextPainter(
-              text: TextSpan(text: t, style: label),
-              textDirection: TextDirection.ltr,
-              textScaler: scaler,
-              maxLines: 1,
-            )..layout();
-            return p.width;
-          }
-
-          final half = (box.maxWidth - 8) / 2;
-          final fits = width(openText) + 36 <= half && width(doneText) + 32 <= half;
-          if (!fits) {
-            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [open, const SizedBox(height: 8), soft]);
-          }
-          return Row(children: [Expanded(child: open), const SizedBox(width: 8), Expanded(child: soft)]);
-        },
+      return _NowButtons(
+        key: ValueKey(('buttons', row.id)),
+        saved: state == CaseState.saved,
+        openUrl: openUrl,
+        openText: openUrl == kase?.applyUrl ? '신청 사이트 열기' : '원문 열기',
+        doneText: doneText,
+        label: label,
+        onStart: () => _act(store!.startPreparing),
+        onOpen: widget.onOpenLink,
+        onDone: () => _act(store!.markApplied, done: '신청 완료로 표시했습니다.'),
       );
     }
 
@@ -416,7 +392,7 @@ class _NowCardState extends State<NowCard> {
     }
 
     return AnimatedSize(
-      duration: still ? Duration.zero : const Duration(milliseconds: 220),
+      duration: still ? Duration.zero : CaseMotion.swap,
       curve: Curves.easeOutCubic,
       alignment: Alignment.topCenter,
       child: Material(
@@ -484,7 +460,8 @@ class _NowCardState extends State<NowCard> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  CaseSteps(current: step),
+                  // 다른 공고로 바뀌면 막대·버튼은 움직이지 않고 그 공고의 상태 그대로(spec §2.3)
+                  CaseSteps(key: ValueKey(('steps', row.id)), current: step, fillOnStart: widget.fillOnStart),
                   if (nextText != null) ...[
                     const SizedBox(height: 12),
                     // 다음 할 일은 연라임 칸으로 감싼다(11/30 팀장: 카드 안 구획)
@@ -535,6 +512,181 @@ class _NowCardState extends State<NowCard> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// '지금 할 일' 카드의 버튼 줄. '준비 시작'(저장) → '원문 열기' + '신청 완료 표시'(준비 중)로 바뀔 때
+/// 채운 버튼 폭이 전체에서 절반으로 줄며 글자가 서로 흐려지고, 보조 버튼이 오른쪽 12에서 나타난다(260ms).
+/// 큰 글자라 위아래로 쌓이는 경우나 버튼 하나만 남는 경우는 260ms 서로 흐려지며 바뀐다.
+class _NowButtons extends StatefulWidget {
+  const _NowButtons({
+    super.key,
+    required this.saved,
+    required this.openUrl,
+    required this.openText,
+    required this.doneText,
+    required this.label,
+    required this.onStart,
+    required this.onOpen,
+    required this.onDone,
+  });
+
+  final bool saved;
+  final String? openUrl;
+  final String openText;
+  final String doneText;
+  final TextStyle label;
+  final VoidCallback onStart;
+  final void Function(String url) onOpen;
+  final VoidCallback onDone;
+
+  @override
+  State<_NowButtons> createState() => _NowButtonsState();
+}
+
+class _NowButtonsState extends State<_NowButtons> with SingleTickerProviderStateMixin {
+  /// 0 = '준비 시작' 한 개(전체 폭), 1 = 둘로 나뉨
+  late final AnimationController _split = AnimationController(
+    vsync: this,
+    duration: CaseMotion.buttons,
+    value: widget.saved ? 0 : 1,
+  );
+  late String _openText = widget.openText;
+
+  @override
+  void didUpdateWidget(_NowButtons old) {
+    super.didUpdateWidget(old);
+    if (!widget.saved) _openText = widget.openText;
+    if (old.saved == widget.saved) return;
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      _split.value = widget.saved ? 0 : 1;
+    } else if (widget.saved) {
+      _split.reverse();
+    } else {
+      _split.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _split.dispose();
+    super.dispose();
+  }
+
+  Widget _primary(Widget child, VoidCallback onPressed) => FilledButton(
+    onPressed: onPressed,
+    style: FilledButton.styleFrom(
+      minimumSize: const Size(double.infinity, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      textStyle: widget.label,
+    ),
+    child: child,
+  );
+
+  Widget _text(String t) => Text(t, maxLines: 1, softWrap: false, overflow: TextOverflow.clip);
+
+  @override
+  Widget build(BuildContext context) {
+    final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
+    final openUrl = widget.openUrl;
+    final doneText = widget.doneText;
+    final soft = SoftButton(label: doneText, onPressed: widget.onDone, icon: null);
+    return LayoutBuilder(
+      builder: (context, box) {
+        // 1:1로 나눈 폭에 두 글자가 들어가지 않으면(큰 글자) 위아래로 쌓는다
+        final scaler = MediaQuery.textScalerOf(context);
+        double width(String t) {
+          final p = TextPainter(
+            text: TextSpan(text: t, style: widget.label),
+            textDirection: TextDirection.ltr,
+            textScaler: scaler,
+            maxLines: 1,
+          )..layout();
+          return p.width;
+        }
+
+        final half = (box.maxWidth - 8) / 2;
+        final fits = width(_openText) + 36 <= half && width(doneText) + 32 <= half;
+        final Widget child;
+        if (widget.saved || (openUrl != null && fits)) {
+          child = KeyedSubtree(key: const ValueKey('split'), child: _splitRow(half, soft, fits: fits));
+        } else if (openUrl == null) {
+          child = KeyedSubtree(key: const ValueKey('single'), child: _primary(Text(doneText), widget.onDone));
+        } else {
+          child = KeyedSubtree(
+            key: const ValueKey('stack'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [_primary(Text(_openText), () => widget.onOpen(openUrl)), const SizedBox(height: 8), soft],
+            ),
+          );
+        }
+        return AnimatedSwitcher(
+          duration: still ? Duration.zero : CaseMotion.buttons,
+          switchInCurve: Curves.easeOutCubic,
+          switchOutCurve: Curves.easeOutCubic,
+          layoutBuilder: (current, previous) =>
+              Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
+          child: child,
+        );
+      },
+    );
+  }
+
+  /// 나뉘기 전(0)·뒤(1)에는 원래 모양 그대로(버튼 하나 / 1:1 두 버튼). 그 사이만 폭을 줄이며 겹쳐 그린다.
+  /// 두 버튼이 1:1로 들어가지 않으면([fits]가 아니면) 나뉘지 않고 '준비 시작' 하나로만 그린다
+  /// (큰 글자에서 쌓인 줄로 서로 흐려지며 바뀌는 동안 나가는 쪽이 반 폭에서 넘치지 않게).
+  Widget _splitRow(double half, Widget soft, {required bool fits}) {
+    return AnimatedBuilder(
+      animation: _split,
+      builder: (context, _) {
+        final url = widget.openUrl;
+        void onPrimary() {
+          if (widget.saved) {
+            widget.onStart();
+          } else if (url != null) {
+            widget.onOpen(url);
+          }
+        }
+
+        final v = fits ? _split.value : 0.0;
+        if (v <= 0) return _primary(const Text('준비 시작'), onPrimary);
+        if (v >= 1) {
+          return Row(
+            children: [Expanded(child: _primary(Text(_openText), onPrimary)), const SizedBox(width: 8), Expanded(child: soft)],
+          );
+        }
+        final t = Curves.easeOutCubic.transform(v);
+        final full = 2 * half + 8;
+        return SizedBox(
+          width: full,
+          child: Stack(
+            children: [
+              SizedBox(
+                width: full + (half - full) * t,
+                child: _primary(
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Opacity(opacity: 1 - t, child: _text('준비 시작')),
+                      Opacity(opacity: t, child: _text(_openText)),
+                    ],
+                  ),
+                  onPrimary,
+                ),
+              ),
+              Positioned(
+                left: half + 8 + 12 * (1 - t),
+                top: 0,
+                bottom: 0,
+                width: half,
+                child: IgnorePointer(ignoring: widget.saved, child: Opacity(opacity: t, child: soft)),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
