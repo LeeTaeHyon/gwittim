@@ -1,25 +1,54 @@
 import 'package:flutter/material.dart';
 
+import 'intro_scene.dart';
 import 'logo.dart';
 import 'theme.dart';
 
 /// 앱 시작 인트로 (D-011). Android 시작 화면(네이비 바탕만)을 이어받아 말풍선이 꼬리 끝에서 튀어나오고,
 /// '귀띔'을 한 획씩 채운 뒤 사라진다. 그동안 앱은 뒤에서 먼저 뜬다.
+///
+/// [scene]이면(첫 실행) 로고가 흐려지지 않고 시작 장면(intro-scene-1205-spec)으로 이어진다. 장면이 끝나거나
+/// 건너뛰면 [onSceneSeen]을 부른다. 다시 보기는 [IntroScope.replay].
 class Intro extends StatefulWidget {
-  const Intro({super.key, required this.child});
+  const Intro({super.key, required this.child, this.scene = false, this.onSceneSeen, this.toLogin = false});
 
   final Widget child;
+
+  /// 시작 장면을 보일지(본 기록이 없을 때)
+  final bool scene;
+
+  /// 장면이 끝났거나 건너뜀. 애니메이션 줄이기라 장면을 건너뛸 때도 부른다
+  final VoidCallback? onSceneSeen;
+
+  /// 뒤 화면이 로그인 화면인지. 그러면 장면 끝에서 로고가 로그인 로고 자리로 옮겨 간다
+  final bool toLogin;
 
   /// 인트로 말풍선 높이 (폭 150)
   static const logoHeight = 93.75;
 
   static const duration = Duration(milliseconds: 1250);
 
+  /// 시작 장면 전체 길이
+  static const sceneDuration = Duration(milliseconds: SceneTime.total);
+
   @override
   State<Intro> createState() => _IntroState();
 }
 
-class _IntroState extends State<Intro> with SingleTickerProviderStateMixin {
+/// 앱 안(내 정보 > 앱 정보)에서 시작 장면을 다시 틀 때 쓴다.
+class IntroScope extends InheritedWidget {
+  const IntroScope({super.key, required this.replay, required super.child});
+
+  final VoidCallback replay;
+
+  static VoidCallback? maybeReplayOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<IntroScope>()?.replay;
+
+  @override
+  bool updateShouldNotify(IntroScope old) => false;
+}
+
+class _IntroState extends State<Intro> with TickerProviderStateMixin, WidgetsBindingObserver {
   late final _controller = AnimationController(vsync: this, duration: Intro.duration);
 
   // 처음 잠깐은 바탕만 둔다. 앱이 뒤에서 첫 화면을 그리느라 프레임이 밀려도 등장이 끊기지 않게.
@@ -35,72 +64,170 @@ class _IntroState extends State<Intro> with SingleTickerProviderStateMixin {
     curve: const Interval(0.78, 1, curve: Curves.easeOut),
   );
   late final _fade = ReverseAnimation(_exit);
+
+  /// 시작 장면 시계(0~1, 11.5초). 장면을 보일 때만 돈다
+  AnimationController? _scene;
   var _started = false;
   var _done = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    // 애니메이션 줄이기 설정이면 인트로 없이 바로 앱을 보인다.
+    // 애니메이션 줄이기 설정이면 인트로 없이 바로 앱을 보인다. 장면도 본 것으로 기록한다.
     if (MediaQuery.maybeDisableAnimationsOf(context) == true) {
       _done = true;
+      if (widget.scene) widget.onSceneSeen?.call();
       return;
     }
     // 첫 화면을 다 그린 뒤 시작한다. 뒤의 앱이 첫 화면을 만드는 동안(디버그 빌드는 몇 초) 시계가 먼저 흐르면
     // 그려지는 프레임 없이 인트로가 끝나 버린다.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _controller.forward().whenComplete(() {
-        if (mounted) setState(() => _done = true);
-      });
+      if (widget.scene) {
+        _playScene();
+      } else {
+        _controller.forward().whenComplete(() {
+          if (mounted) setState(() => _done = true);
+        });
+      }
     });
+  }
+
+  void _playScene() {
+    final scene = _scene ??= AnimationController(vsync: this, duration: Intro.sceneDuration);
+    setState(() {}); // 장면 시계가 생겼으니 바탕만 있던 첫 프레임을 장면으로 바꾼다
+    scene.value = 0;
+    scene.forward().whenComplete(_sceneEnded);
+  }
+
+  var _seenCalled = false;
+  void _sceneEnded() {
+    if (!mounted) return;
+    if (_scene?.value != 1) return; // 멈춘 경우(다시 보기 등)
+    setState(() => _done = true);
+    _markSeen();
+  }
+
+  void _markSeen() {
+    if (_seenCalled) return;
+    _seenCalled = true;
+    widget.onSceneSeen?.call();
+  }
+
+  /// 로고 구간 뒤에 누르거나 뒤로 가기: 끝 전환 지점으로 가서 끝낸다
+  void _skip() {
+    final scene = _scene;
+    if (scene == null || _done || _skipFade.isAnimating) return;
+    final t = scene.value * SceneTime.total;
+    if (t < SceneTime.skippableFrom || t >= SceneTime.end) return;
+    _markSeen();
+    // 보던 화면에서 멈춘 채로 흐려진다(끝 장면으로 건너가면 보지 않은 장면이 잠깐 비침)
+    scene.stop();
+    _skipFade.forward(from: 0).whenComplete(() {
+      if (mounted) setState(() => _done = true);
+    });
+  }
+
+  /// 건너뛰기 흐려짐(0→1)
+  late final _skipFade = AnimationController(vsync: this, duration: const Duration(milliseconds: 450));
+
+  /// 내 정보 > 앱 정보 '시작 장면 다시 보기'
+  void _replay() {
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return;
+    _skipFade.value = 0;
+    setState(() {
+      _done = false;
+      _replaying = true;
+    });
+    _playScene();
+  }
+
+  var _replaying = false;
+
+  @override
+  Future<bool> didPopRoute() async {
+    // 장면이 덮고 있는 동안 뒤로 가기는 건너뛰기와 같다(앱을 닫지 않음)
+    if (_scene != null && !_done) {
+      _skip();
+      return true;
+    }
+    return false;
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _pop.dispose();
     _popOpacity.dispose();
     _reveal.dispose();
     _exit.dispose();
     _controller.dispose();
+    _scene?.dispose();
+    _skipFade.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final scene = _scene;
     // 테마 밖이라 고정 색을 쓴다: 앱 아이콘과 같은 네이비 바탕(라이트 로그인 바탕과 같음)과 라임 로고.
-    return Stack(
-      fit: StackFit.expand,
-      textDirection: TextDirection.ltr,
-      children: [
-        widget.child,
-        if (!_done)
-          AnnotatedRegion(
-            value: statusBarStyle(Brightness.dark),
-            // 잠깐 보이는 장식이라 화면 읽기에서는 빼고, 뒤의 앱을 읽게 한다.
-            child: ExcludeSemantics(
+    return IntroScope(
+      replay: _replay,
+      child: Stack(
+        fit: StackFit.expand,
+        textDirection: TextDirection.ltr,
+        children: [
+          widget.child,
+          if (!_done && scene != null)
+            AnnotatedRegion(
+              value: statusBarStyle(Brightness.dark),
               child: FadeTransition(
-                opacity: _fade,
-                child: ColoredBox(
-                  color: GwColors.light.loginBg,
-                  child: Center(
-                    // 말풍선은 꼬리 끝(왼쪽 아래)을 기준으로 커진다.
-                    child: ScaleTransition(
-                      scale: _popScale,
-                      alignment: Alignment.bottomLeft,
-                      child: FadeTransition(
-                        opacity: _popOpacity,
-                        child: GwLogo(height: Intro.logoHeight, reveal: _reveal),
+                opacity: ReverseAnimation(_skipFade),
+                child: IntroScene(
+                  progress: scene,
+                  // 다시 보기는 앱 안에서 트는 것이라 로그인 화면으로 가지 않는다
+                  toLogin: widget.toLogin && !_replaying,
+                  onSkip: _skip,
+                ),
+              ),
+            )
+          else if (!_done && widget.scene)
+            // 장면 시계가 돌기 전 첫 프레임: 바탕만
+            ColoredBox(color: GwColors.light.loginBg)
+          else if (!_done)
+            AnnotatedRegion(
+              value: statusBarStyle(Brightness.dark),
+              // 잠깐 보이는 장식이라 화면 읽기에서는 빼고, 뒤의 앱을 읽게 한다.
+              child: ExcludeSemantics(
+                child: FadeTransition(
+                  opacity: _fade,
+                  child: ColoredBox(
+                    color: GwColors.light.loginBg,
+                    child: Center(
+                      // 말풍선은 꼬리 끝(왼쪽 아래)을 기준으로 커진다.
+                      child: ScaleTransition(
+                        scale: _popScale,
+                        alignment: Alignment.bottomLeft,
+                        child: FadeTransition(
+                          opacity: _popOpacity,
+                          child: GwLogo(height: Intro.logoHeight, reveal: _reveal),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }

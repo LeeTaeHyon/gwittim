@@ -24,6 +24,9 @@ abstract final class FirstTipId {
 
   /// 저장함 '카톡에서 넘긴 공고' 묶음
   static const savedShared = 'saved_shared';
+
+  /// 첫 실행 시작 장면(intro-scene-1205-spec). 말풍선이 아니라 본 기록만 같이 쓴다
+  static const introScene = 'intro_scene';
 }
 
 /// 말풍선 문구(명사형·합쇼체, D-020). 앱에 실제로 있는 동작만 쓴다

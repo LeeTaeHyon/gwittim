@@ -104,6 +104,7 @@ Future<void> main() async {
   await Firebase.initializeApp();
   await FirebaseAuthService.initializeGoogle();
   _run(
+    toLogin: FirebaseAuthService.signedOut(),
     AuthGate(
       auth: FirebaseAuthService(),
       repositoryFor: (tokenProvider) =>
@@ -120,8 +121,14 @@ Future<void> main() async {
 /// [source]가 있으면 dev 서버가 아닌 자료로 도는 실행이라 왼쪽 위에 띠로 표시한다.
 late final FirstTips _tips;
 
-void _run(Widget app, {String? source}) {
-  final child = Intro(child: FirstTipScope(notifier: _tips, child: app));
+void _run(Widget app, {String? source, bool toLogin = false}) {
+  // 첫 실행이면 로고 인트로가 시작 장면으로 이어진다(intro-scene-1205-spec). 본 기록은 말풍선 기록과 같은 곳에 둔다
+  final child = Intro(
+    scene: !_tips.seen(FirstTipId.introScene),
+    onSceneSeen: () => _tips.markSeen(FirstTipId.introScene),
+    toLogin: toLogin,
+    child: FirstTipScope(notifier: _tips, child: app),
+  );
   runApp(source == null ? child : DataSourceBanner(label: source, child: child));
 }
 

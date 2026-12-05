@@ -9,6 +9,7 @@ import 'components.dart';
 import 'credits_screen.dart';
 import 'format.dart';
 import 'guest_scope.dart';
+import 'intro.dart' show IntroScope;
 import 'legal.dart';
 import 'logo.dart';
 import 'skeleton.dart';
@@ -468,6 +469,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 ],
                 const _InfoRow(label: '버전', value: appVersion),
                 Divider(height: 1, color: c.line),
+                // 시연 영상을 다시 찍을 때 앱을 지우지 않고 첫 실행 장면을 다시 본다(intro-scene-1205-spec §8-2)
+                if (IntroScope.maybeReplayOf(context) case final replay?) ...[
+                  _InfoRow(label: '시작 장면 다시 보기', onTap: replay),
+                  Divider(height: 1, color: c.line),
+                ],
                 _InfoRow(label: '이용약관', onTap: () => openLegal(context, widget.openUrl, termsUrl)),
                 Divider(height: 1, color: c.line),
                 _InfoRow(label: '개인정보 처리방침', onTap: () => openLegal(context, widget.openUrl, privacyUrl)),
