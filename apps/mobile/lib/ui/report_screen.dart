@@ -1415,7 +1415,9 @@ class _RenderScrollAnchoredBox extends RenderSliverToBoxAdapter {
 }
 
 /// '내 지원' 카드 (care-loop-impl-spec §4). 저장한 공고에만 보인다.
-class _CaseCard extends StatelessWidget {
+/// 리포트 '내 지원' 카드. 신청 완료로 바뀌면 셋째 막대가 찬 모습을 700ms 보인 뒤(버튼은 눌리지 않음)
+/// 한 줄짜리 낮은 카드로 220ms 서로 흐려지며 바뀐다(now-card-motion-1205-spec §3). 되돌리면 바로 지금 상태.
+class _CaseCard extends StatefulWidget {
   const _CaseCard({
     required this.view,
     required this.todoLeft,
@@ -1428,6 +1430,99 @@ class _CaseCard extends StatelessWidget {
   });
 
   final CaseView view;
+  final String? todoLeft;
+  final ApplicationCase kase;
+  final VoidCallback onStart;
+  final VoidCallback onApplied;
+  final VoidCallback onSkip;
+  final VoidCallback onUndo;
+  final void Function(String url) onOpen;
+
+  @override
+  State<_CaseCard> createState() => _CaseCardState();
+}
+
+class _CaseCardState extends State<_CaseCard> {
+  /// 신청 완료 직전의 모습(상태·보기). 머무는 동안만 있다
+  CaseState? _heldState;
+  CaseView? _heldView;
+  Timer? _hold;
+
+  @override
+  void didUpdateWidget(_CaseCard old) {
+    super.didUpdateWidget(old);
+    final from = old.kase.state;
+    if (widget.kase.state == CaseState.applied &&
+        (from == CaseState.saved || from == CaseState.preparing) &&
+        !old.view.ended &&
+        MediaQuery.maybeDisableAnimationsOf(context) != true) {
+      _heldState = from;
+      _heldView = old.view;
+      _hold?.cancel();
+      _hold = Timer(CaseMotion.hold, () {
+        if (mounted) setState(() => _heldState = _heldView = null);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _hold?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    final held = _heldState != null && w.kase.state == CaseState.applied;
+    final view = held ? _heldView! : w.view;
+    final full = held || !(view.ended || !caseSteps.contains(w.kase.state));
+    final card = _CaseCardView(
+      key: ValueKey(full),
+      view: view,
+      todoLeft: held ? null : w.todoLeft,
+      kase: w.kase,
+      heldState: held ? _heldState : null,
+      onStart: w.onStart,
+      onApplied: w.onApplied,
+      onSkip: w.onSkip,
+      onUndo: w.onUndo,
+      onOpen: w.onOpen,
+    );
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return card;
+    return AnimatedSize(
+      duration: CaseMotion.swap,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(
+        duration: CaseMotion.swap,
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeOutCubic,
+        layoutBuilder: (current, previous) => Stack(alignment: Alignment.topCenter, children: [...previous, ?current]),
+        child: card,
+      ),
+    );
+  }
+}
+
+class _CaseCardView extends StatelessWidget {
+  const _CaseCardView({
+    super.key,
+    required this.heldState,
+    required this.view,
+    required this.todoLeft,
+    required this.kase,
+    required this.onStart,
+    required this.onApplied,
+    required this.onSkip,
+    required this.onUndo,
+    required this.onOpen,
+  });
+
+  final CaseView view;
+
+  /// 신청 완료 직후 머무는 동안 버튼을 그릴 직전 상태(저장·준비 중). 그동안 막대는 신청함까지 차고 버튼은 눌리지 않는다
+  final CaseState? heldState;
 
   /// '남은 할 일 N개'(상세 분석에서 받은 할 일이 남았을 때). 없으면 null
   final String? todoLeft;
@@ -1440,13 +1535,13 @@ class _CaseCard extends StatelessWidget {
 
   /// 버튼 줄이 바뀔 때 서로 흐려지게(260ms) 하고 높이 바뀜은 220ms에 맡긴다(애니메이션 줄이기면 바로)
   Widget _fadeButtons(BuildContext context, Widget row) {
-    final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return row;
     return AnimatedSize(
-      duration: still ? Duration.zero : CaseMotion.swap,
+      duration: CaseMotion.swap,
       curve: Curves.easeOutCubic,
       alignment: Alignment.topLeft,
       child: AnimatedSwitcher(
-        duration: still ? Duration.zero : CaseMotion.buttons,
+        duration: CaseMotion.buttons,
         switchInCurve: Curves.easeOutCubic,
         switchOutCurve: Curves.easeOutCubic,
         layoutBuilder: (current, previous) =>
@@ -1460,7 +1555,8 @@ class _CaseCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.gw;
     final next = view.next;
-    final state = view.ended ? null : kase.state;
+    final held = heldState != null;
+    final state = held ? heldState : (view.ended ? null : kase.state);
     final openUrl = state == CaseState.preparing ? next?.url : null;
     // 카드 안 버튼은 모두 높이 44·글자 15(ui-style 보조 버튼 크기). 중요도는 모양으로만: 채움 → 연한 바탕 → 글자
     final label = Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0);
@@ -1477,7 +1573,7 @@ class _CaseCard extends StatelessWidget {
       child: Text(text),
     );
     // 버튼 줄이 바뀌면 서로 흐려지며(260ms) 높이는 220ms에 바뀐다
-    final buttonsKey = '${kase.state.name}/${state?.name}/${openUrl != null}';
+    final buttonsKey = '${held ? heldState!.name : kase.state.name}/${state?.name}/${openUrl != null}';
     final buttons = <Widget>[
       if (state == CaseState.saved) ...[
         primary('준비 시작', onStart),
@@ -1488,7 +1584,7 @@ class _CaseCard extends StatelessWidget {
         if (openUrl != null) SoftButton(label: '신청 완료 표시', onPressed: onApplied, icon: null) else primary('신청 완료 표시', onApplied),
         plain('이번엔 안 함', onSkip),
       ],
-      if (kase.state == CaseState.applied || kase.state == CaseState.skipped) plain('되돌리기', onUndo),
+      if (!held && (kase.state == CaseState.applied || kase.state == CaseState.skipped)) plain('되돌리기', onUndo),
     ];
     // 요약 카드(연두)와 구분되게 흰 바탕 + 얇은 테두리
     final decoration = BoxDecoration(
@@ -1500,8 +1596,8 @@ class _CaseCard extends StatelessWidget {
     // 마감 날짜·남은 날은 머리 상태 줄 하나에만 둔다(D-083). 카드는 상태와 다음 행동만
 
     // 끝난 건(신청함·안 함·마감 지남·모집 끝남·삭제됨): 한 줄로 낮게. 되돌릴 수 있으면 오른쪽에 되돌리기
-    final step = caseSteps.indexOf(kase.state);
-    if (view.ended || step < 0) {
+    final step = held ? caseSteps.indexOf(CaseState.applied) : caseSteps.indexOf(kase.state);
+    if (!held && (view.ended || step < 0)) {
       return Container(
         margin: const EdgeInsets.fromLTRB(20, 14, 20, 0),
         padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
@@ -1561,7 +1657,10 @@ class _CaseCard extends StatelessWidget {
           ],
           if (buttons.isNotEmpty) ...[
             const SizedBox(height: 12),
-            _fadeButtons(context, Wrap(key: ValueKey(buttonsKey), spacing: 8, runSpacing: 8, children: buttons)),
+            IgnorePointer(
+              ignoring: held,
+              child: _fadeButtons(context, Wrap(key: ValueKey(buttonsKey), spacing: 8, runSpacing: 8, children: buttons)),
+            ),
           ],
         ],
       ),

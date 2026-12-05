@@ -735,7 +735,7 @@ class _IntroSceneState extends State<IntroScene> {
       reason: _rows.where((r) => r.card != null).elementAt(k).card!.reason,
       onNeedReason: () {},
       onOpen: () {},
-      onSave: () {},
+      onSave: () async => true,
     );
     if (k != 0 || t < SceneTime.save) return card;
     // 누름 0.92배(120ms) → 채운 모양 → 1.15배로 한 번 커졌다 돌아옴(300ms)

@@ -286,6 +286,9 @@ class NowCard extends StatefulWidget {
 class _NowCardState extends State<NowCard> {
   bool _expanded = false;
 
+  /// 준비 중일 때 연 링크. 신청 완료 뒤 홈이 이 카드를 잠깐 더 보여 줄 때(700ms) 버튼 모양을 그대로 두는 데 쓴다
+  String? _lastOpenUrl;
+
   Future<void> _act(Future<bool> Function(String) action, {String? done}) async {
     final store = ApplicationCaseScope.read(context);
     if (store == null) return;
@@ -326,23 +329,33 @@ class _NowCardState extends State<NowCard> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     // '다음:' 칸: 라임을 카드 면에 옅게 섞은 면(라이트 약 #F4FCD6)
     final nextFill = Color.alphaBlend(c.lime.withValues(alpha: dark ? 0.16 : 0.28), c.card);
-    final openUrl = state == CaseState.preparing ? next?.url : null;
+    // 신청함: 홈이 다음 공고로 넘기기 전 700ms 동안 보여 주는 중(now-card-motion-1205-spec §2.3). 버튼은 준비 중 모양 그대로, 눌리지 않음
+    final held = state == CaseState.applied;
+    var openUrl = state == CaseState.preparing ? next?.url : null;
+    if (state == CaseState.preparing) {
+      _lastOpenUrl = openUrl;
+    } else if (held) {
+      openUrl = _lastOpenUrl;
+    }
     final others = widget.others;
 
     final step = math.max(0, caseSteps.indexOf(state));
     final label = Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 15, fontWeight: FontWeight.w600, letterSpacing: 0);
     Widget buttons() {
       const doneText = '신청 완료 표시';
-      return _NowButtons(
-        key: ValueKey(('buttons', row.id)),
-        saved: state == CaseState.saved,
-        openUrl: openUrl,
-        openText: openUrl == kase?.applyUrl ? '신청 사이트 열기' : '원문 열기',
-        doneText: doneText,
-        label: label,
-        onStart: () => _act(store!.startPreparing),
-        onOpen: widget.onOpenLink,
-        onDone: () => _act(store!.markApplied, done: '신청 완료로 표시했습니다.'),
+      return IgnorePointer(
+        ignoring: held,
+        child: _NowButtons(
+          key: ValueKey(('buttons', row.id)),
+          saved: state == CaseState.saved,
+          openUrl: openUrl,
+          openText: openUrl == kase?.applyUrl ? '신청 사이트 열기' : '원문 열기',
+          doneText: doneText,
+          label: label,
+          onStart: () => _act(store!.startPreparing),
+          onOpen: widget.onOpenLink,
+          onDone: () => _act(store!.markApplied, done: '신청 완료로 표시했습니다.'),
+        ),
       );
     }
 
@@ -934,7 +947,8 @@ class CoverStrip extends StatelessWidget {
   /// 카드가 화면에 만들어졌을 때(첫 프레임 뒤) 상세 조회를 부탁한다.
   final void Function(HomeRow row) onNeedReason;
   final void Function(HomeRow row) onOpen;
-  final void Function(HomeRow row) onSave;
+  /// 저장. 끝나면 성공 여부(실패면 책갈피를 선 모양으로 되돌린다)
+  final Future<bool> Function(HomeRow row) onSave;
 
   /// 끝의 '공고 탭에서 더 보기' 카드. null이면 카드가 없다.
   final VoidCallback? onMore;
@@ -1035,17 +1049,49 @@ class CoverCard extends StatefulWidget {
   final String? sourceId;
   final VoidCallback onNeedReason;
   final VoidCallback onOpen;
-  final VoidCallback onSave;
+
+  /// 저장. 끝나면 성공 여부(실패면 책갈피를 선 모양으로 되돌린다)
+  final Future<bool> Function() onSave;
 
   @override
   State<CoverCard> createState() => _CoverCardState();
 }
 
-class _CoverCardState extends State<CoverCard> {
+class _CoverCardState extends State<CoverCard> with SingleTickerProviderStateMixin {
+  /// 책갈피를 눌러 저장 중이거나 저장함(서버 응답을 기다리지 않고 바로 채움, now-card-motion-1205-spec §2.4)
+  bool _saved = false;
+
+  /// 책갈피 크기: 0.92배(120ms) → 1 → 1.15 → 1배(300ms)
+  late final AnimationController _pop = AnimationController(vsync: this, duration: const Duration(milliseconds: 420), value: 1);
+  static final _popScale = TweenSequence<double>([
+    TweenSequenceItem(tween: Tween(begin: 1.0, end: 0.92).chain(CurveTween(curve: Curves.easeOutCubic)), weight: 120),
+    TweenSequenceItem(tween: Tween(begin: 0.92, end: 1.0).chain(CurveTween(curve: Curves.easeOutCubic)), weight: 100),
+    TweenSequenceItem(tween: Tween(begin: 1.0, end: 1.15).chain(CurveTween(curve: Curves.easeOutCubic)), weight: 100),
+    TweenSequenceItem(tween: Tween(begin: 1.15, end: 1.0).chain(CurveTween(curve: Curves.easeOutCubic)), weight: 100),
+  ]);
+
+  Future<void> _save() async {
+    if (_saved) return;
+    setState(() => _saved = true);
+    if (MediaQuery.maybeDisableAnimationsOf(context) != true) _pop.forward(from: 0);
+    final ok = await widget.onSave();
+    // 실패하면 선 모양으로(움직임 없이). 오류 알림은 홈이 띄운다
+    if (!ok && mounted) {
+      _pop.value = 1;
+      setState(() => _saved = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _request();
+  }
+
+  @override
+  void dispose() {
+    _pop.dispose();
+    super.dispose();
   }
 
   @override
@@ -1264,19 +1310,22 @@ class _CoverCardState extends State<CoverCard> {
               right: 0,
               child: IconButton(
                 tooltip: '저장',
-                onPressed: widget.onSave,
+                onPressed: _save,
                 constraints: const BoxConstraints.tightFor(width: 48, height: 48),
                 padding: EdgeInsets.zero,
-                icon: widget.poster == null
-                    ? const GwIcon(GwGlyph.saved, size: 20, color: GwColors.onCover)
-                    : Container(
-                        key: const ValueKey('cover-save-backdrop'),
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), shape: BoxShape.circle),
-                        alignment: Alignment.center,
-                        child: const GwIcon(GwGlyph.saved, size: 18, color: GwColors.onCover),
-                      ),
+                icon: ScaleTransition(
+                  scale: _popScale.animate(_pop),
+                  child: widget.poster == null
+                      ? GwIcon(GwGlyph.saved, filled: _saved, size: 20, color: GwColors.onCover)
+                      : Container(
+                          key: const ValueKey('cover-save-backdrop'),
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), shape: BoxShape.circle),
+                          alignment: Alignment.center,
+                          child: GwIcon(GwGlyph.saved, filled: _saved, size: 18, color: GwColors.onCover),
+                        ),
+                ),
               ),
             ),
           ],
