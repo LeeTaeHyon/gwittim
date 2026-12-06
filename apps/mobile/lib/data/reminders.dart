@@ -501,10 +501,12 @@ class ReminderService extends ChangeNotifier {
   }
 
   /// 저장 목록을 새로 받았을 때(CaseTrackingRepository.listSaved)
-  Future<void> onSavedList(List<SavedEntry> saved) {
+  Future<void> onSavedList(List<SavedEntry> saved) async {
     _saved = saved;
     _savedKnown = true;
-    return _schedule();
+    await _schedule();
+    // 목록을 받기 전에 연 결과 화면의 알림 줄이 다시 계산되게 알린다
+    _notify();
   }
 
   /// 저장 목록·넘긴 공고 목록을 다시 받아 맞춘다(앱을 열 때, 저장·넘김·지움 직후). 받지 못하면 지금 목록으로
@@ -528,6 +530,8 @@ class ReminderService extends ChangeNotifier {
       }
     }
     await _schedule();
+    // 목록 반영·예약 계산이 끝났음을 알린다(결과 화면 알림 줄이 다시 계산)
+    _notify();
   }
 
   /// 넘긴 공고 목록에 없는 끔 기록(지운 공고·본문을 고친 예전 공고)을 지운다

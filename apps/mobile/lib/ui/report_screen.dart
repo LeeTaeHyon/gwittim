@@ -2678,6 +2678,8 @@ class _SharedReminderLineState extends State<SharedReminderLine> {
     if (_service == null || line == null || !line.known || widget.item.isInfo || line.overlapsSaved) {
       return const SizedBox.shrink();
     }
+    // 예약할 시각이 없는 공고(날짜 없음 등)는 내 정보 끔·권한 안내보다 먼저 줄을 숨긴다(명세 §4.2 첫 줄)
+    if (!line.muted && line.times.isEmpty) return const SizedBox.shrink();
     final (String text, String? action, String? spoken, bool? mute) = switch (line) {
       ReminderLine(enabled: false) => ('마감 알림 꺼짐 · 내 정보에서 켤 수 있습니다.', null, null, null),
       ReminderLine(permissionDenied: true) => ('기기 알림 권한이 없어 알림이 오지 않습니다.', null, null, null),

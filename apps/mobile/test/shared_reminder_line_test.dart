@@ -227,6 +227,36 @@ void main() {
       expect(find.text('이 공고 알림 끄기'), findsNothing);
     });
 
+    testWidgets('결과 화면을 먼저 열고 목록을 나중에 받아도 줄이 나타난다', (tester) async {
+      await fresh();
+      service.savedLoader = () async => const [];
+      service.sharedLoader = () async => [_shared(target)];
+      await service.load();
+      await pump(tester, _shared(target), scope: service);
+      expect(line(), findsNothing);
+      await service.refresh();
+      await tester.pumpAndSettle();
+      final first = reminderTimeText(DateTime(2026, 12, 6, 9));
+      expect(findText('마감 알림 2개 · 첫 알림 $first'), findsOneWidget);
+    });
+
+    testWidgets('날짜 없는 공고는 내 정보 끔·권한 없음이어도 줄 없음', (tester) async {
+      await fresh();
+      final noDate = summaryOf('n', title: '날짜 없음');
+      await start(() => [_shared(noDate)]);
+      await service.setEnabled(false);
+      await pump(tester, _shared(noDate), scope: service);
+      expect(line(), findsNothing);
+      expect(findText('마감 알림 꺼짐 · 내 정보에서 켤 수 있습니다.'), findsNothing);
+
+      notifier.allowed = false;
+      notifier.grantOnRequest = false;
+      await service.setEnabled(true);
+      await pump(tester, _shared(noDate), scope: service);
+      expect(line(), findsNothing);
+      expect(findText('기기 알림 권한이 없어 알림이 오지 않습니다.'), findsNothing);
+    });
+
     testWidgets('날짜 안내: 날짜가 있고 본문 고치기가 있는 항목에만', (tester) async {
       const hint = "날짜가 틀리면 위 '본문 고치기'로 글을 고친 뒤 다시 분석하십시오.";
       await pump(tester, _shared(target));
