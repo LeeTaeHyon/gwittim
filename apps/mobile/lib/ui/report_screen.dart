@@ -2694,44 +2694,49 @@ class _SharedReminderLineState extends State<SharedReminderLine> {
     };
     if (text.isEmpty) return const SizedBox.shrink();
     final c = context.gw;
+    // 공고 상세의 안내 상자(_StaleBox)와 같은 모양: 폭 전체 옅은 상자, 위쪽에 맞춘 아이콘, 버튼은 글 아래
     return Container(
       key: const ValueKey('shared-reminder-line'),
+      width: double.infinity,
       margin: const EdgeInsets.only(top: 16),
-      padding: EdgeInsets.fromLTRB(14, action == null ? 12 : 4, 4, action == null ? 12 : 4),
-      decoration: BoxDecoration(color: c.cardSoft, borderRadius: BorderRadius.circular(14)),
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        alignment: WrapAlignment.spaceBetween,
-        runSpacing: 0,
+      padding: EdgeInsets.fromLTRB(16, 14, 16, action == null ? 14 : 4),
+      decoration: BoxDecoration(color: c.cardSoft, borderRadius: BorderRadius.circular(16)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Semantics(
-            container: true,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(Icons.notifications_none_rounded, size: 18, color: c.sub),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.notifications_none_rounded, size: 18, color: c.sub),
-                const SizedBox(width: 8),
-                Flexible(
+                Semantics(
+                  container: true,
                   child: Text(keepAll(text), style: TextStyle(fontSize: 14, height: 1.5, color: c.body)),
                 ),
+                if (action != null)
+                  Semantics(
+                    button: true,
+                    label: spoken,
+                    excludeSemantics: true,
+                    child: TextButton(
+                      onPressed: _busy ? null : () => _toggle(mute!),
+                      style: TextButton.styleFrom(
+                        foregroundColor: c.sub,
+                        minimumSize: const Size(48, 48),
+                        padding: EdgeInsets.zero,
+                        alignment: Alignment.centerLeft,
+                        textStyle: const TextStyle(fontFamily: 'Pretendard', fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
+                      child: Text(action),
+                    ),
+                  ),
               ],
             ),
           ),
-          if (action != null)
-            Semantics(
-              button: true,
-              label: spoken,
-              excludeSemantics: true,
-              child: TextButton(
-                onPressed: _busy ? null : () => _toggle(mute!),
-                style: TextButton.styleFrom(
-                  foregroundColor: c.sub,
-                  minimumSize: const Size(48, 48),
-                  textStyle: const TextStyle(fontFamily: 'Pretendard', fontSize: 14, fontWeight: FontWeight.w600),
-                ),
-                child: Text(action),
-              ),
-            ),
         ],
       ),
     );
