@@ -244,6 +244,8 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
           return;
         }
         await _deleteOld(api, edit.id);
+        // 결과 화면에서 끈 알림은 새 항목으로 옮긴다(shared-reminder-line-1206-spec §3.1)
+        await reminders?.moveSharedMute(edit.notice.summary.noticeId, item.notice.summary.noticeId);
         // 예전 공고 알림은 목록을 다시 받으며 거두고, 새 공고 알림을 맞춘다(D-084)
         unawaited(item.isInfo ? reminders?.refresh() : reminders?.afterShare(item.notice.summary.noticeId));
         navigator.pop(item);

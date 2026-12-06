@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import '../data/application_case.dart';
 import '../data/cached_repository.dart' show forgetCachedNotice;
 import '../data/models.dart';
+import '../data/reminders.dart';
 import '../data/repository.dart';
 import '../share/share_services.dart';
 import 'agent_data.dart';
@@ -1041,7 +1042,7 @@ class _ReportScreenState extends State<ReportScreen> {
                         arrowStart: 40,
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                       ),
-                    _Schedule(notice: notice, today: today, info: info),
+                    _Schedule(notice: notice, today: today, info: info, shared: widget.shared),
                     if (notice.posterUrl case final url?) NoticePoster(key: ValueKey(url), url: url),
                     // D-006: 원문 확인이 24시간을 넘으면 알린다. 원문은 아래 '학교 공지에서 보기'(교외 공고는 '원문에서 보기')로 연다.
                     // 알림톡은 보낸 뒤 바뀌지 않으므로 원문 재확인 안내를 하지 않는다 (D-019)
@@ -2517,10 +2518,13 @@ class _Related extends StatelessWidget {
 }
 
 class _Schedule extends StatelessWidget {
-  const _Schedule({required this.notice, required this.today, this.info = false});
+  const _Schedule({required this.notice, required this.today, this.info = false, this.shared});
 
   final Notice notice;
   final DateTime today;
+
+  /// 넘긴 공고면 마감 알림 줄·날짜 안내를 둔다(shared-reminder-line-1206-spec §4)
+  final SharedNoticeItem? shared;
 
   /// 넘긴 안내 글(D-068): '마감일이 공고에 나와 있지 않습니다' 안내를 두지 않는다
   final bool info;
@@ -2572,6 +2576,19 @@ class _Schedule extends StatelessWidget {
                 style: TextStyle(fontSize: 14, color: c.sub),
               ),
             ),
+          if (this.shared case final item?) ...[
+            SharedReminderLine(item: item),
+            // 날짜는 대부분 캡처 오탈자로 틀린다. 본문 고치기가 있는 항목에만 안내(§4.3)
+            if (item.text != null &&
+                (notice.applicationStart != null || deadline != null || notice.activityPeriod?.start != null || notice.activityPeriod?.end != null))
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  keepAll("날짜가 틀리면 위 '본문 고치기'로 글을 고친 뒤 다시 분석하십시오."),
+                  style: captionStyle(context),
+                ),
+              ),
+          ],
           const SizedBox(height: 20),
           // 오래된 정보 안내는 요약 아래 상자로 올렸다.
           if (stale == null && verified != null)
@@ -2592,6 +2609,138 @@ class _Schedule extends StatelessWidget {
     bool bold = false,
     List<String> lines = const [],
   }) => _Event(title: title, sub: sub, dot: dot, color: color, bold: bold, lines: lines);
+}
+
+/// 넘긴 공고 결과 화면 일정 칸의 마감 알림 한 줄과 '이 공고 알림 끄기'(shared-reminder-line-1206-spec §4.2).
+/// 알림 예약기(ReminderScope)가 없으면(샘플·시험) 아무것도 두지 않는다.
+class SharedReminderLine extends StatefulWidget {
+  const SharedReminderLine({super.key, required this.item});
+
+  final SharedNoticeItem item;
+
+  @override
+  State<SharedReminderLine> createState() => _SharedReminderLineState();
+}
+
+class _SharedReminderLineState extends State<SharedReminderLine> {
+  ReminderService? _service;
+  ReminderLine? _line;
+  int _ask = 0;
+  bool _busy = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 예약기가 바뀌면(끄기·켜기·내 정보 설정·목록 새로 받음) 다시 계산한다
+    _service = ReminderScope.maybeOf(context);
+    _reload();
+  }
+
+  @override
+  void didUpdateWidget(SharedReminderLine old) {
+    super.didUpdateWidget(old);
+    if (old.item.id != widget.item.id) _reload();
+  }
+
+  Future<void> _reload() async {
+    final service = _service;
+    if (service == null) return;
+    final ask = ++_ask;
+    try {
+      final line = await service.lineFor(widget.item);
+      if (mounted && ask == _ask) setState(() => _line = line);
+    } catch (_) {
+      // 계산하지 못하면 줄을 두지 않는다
+      if (mounted && ask == _ask) setState(() => _line = null);
+    }
+  }
+
+  Future<void> _toggle(bool mute) async {
+    final service = _service;
+    if (service == null || _busy) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _busy = true);
+    try {
+      await service.setSharedMuted(widget.item.notice.summary.noticeId, mute);
+    } catch (e) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(keepAll(errorMessage(e)))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    await _reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final line = _line;
+    if (_service == null || line == null || !line.known || widget.item.isInfo || line.overlapsSaved) {
+      return const SizedBox.shrink();
+    }
+    // 예약할 시각이 없는 공고(날짜 없음 등)는 내 정보 끔·권한 안내보다 먼저 줄을 숨긴다(명세 §4.2 첫 줄)
+    if (!line.muted && line.times.isEmpty) return const SizedBox.shrink();
+    final (String text, String? action, String? spoken, bool? mute) = switch (line) {
+      ReminderLine(enabled: false) => ('마감 알림 꺼짐 · 내 정보에서 켤 수 있습니다.', null, null, null),
+      ReminderLine(permissionDenied: true) => ('기기 알림 권한이 없어 알림이 오지 않습니다.', null, null, null),
+      ReminderLine(muted: true) => ('이 공고 알림 꺼짐', '다시 켜기', '이 공고 마감 알림 다시 켜기', false),
+      ReminderLine(:final times) when times.isNotEmpty => (
+        '마감 알림 ${times.length}개 · 첫 알림 ${reminderTimeText(times.first)}',
+        '이 공고 알림 끄기',
+        '이 공고 마감 알림 끄기',
+        true,
+      ),
+      _ => ('', null, null, null),
+    };
+    if (text.isEmpty) return const SizedBox.shrink();
+    final c = context.gw;
+    // 공고 상세의 안내 상자(_StaleBox)와 같은 모양: 폭 전체 옅은 상자, 위쪽에 맞춘 아이콘, 버튼은 글 아래
+    return Container(
+      key: const ValueKey('shared-reminder-line'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 16),
+      padding: EdgeInsets.fromLTRB(16, 14, 16, action == null ? 14 : 4),
+      decoration: BoxDecoration(color: c.cardSoft, borderRadius: BorderRadius.circular(16)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(Icons.notifications_none_rounded, size: 18, color: c.sub),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  container: true,
+                  child: Text(keepAll(text), style: TextStyle(fontSize: 14, height: 1.5, color: c.body)),
+                ),
+                if (action != null)
+                  Semantics(
+                    button: true,
+                    label: spoken,
+                    excludeSemantics: true,
+                    child: TextButton(
+                      onPressed: _busy ? null : () => _toggle(mute!),
+                      style: TextButton.styleFrom(
+                        foregroundColor: c.sub,
+                        minimumSize: const Size(48, 48),
+                        padding: EdgeInsets.zero,
+                        alignment: Alignment.centerLeft,
+                        textStyle: const TextStyle(fontFamily: 'Pretendard', fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
+                      child: Text(action),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 enum _Dot { past, today, main, urgent }

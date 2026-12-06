@@ -291,6 +291,10 @@ abstract class ReminderPrefs {
   /// 고른 때(D-084). 기록이 없거나 비었으면 [defaultReminderTimings]
   Future<Set<ReminderKind>> timings();
   Future<void> setTimings(Set<ReminderKind> value);
+
+  /// 알림을 끈 넘긴 공고의 notice_id(결과 화면 '이 공고 알림 끄기'). 기기에만 둔다
+  Future<Set<String>> mutedShared();
+  Future<void> setMutedShared(Set<String> value);
 }
 
 Set<ReminderKind> _timingsFrom(List<String>? names) {
@@ -304,6 +308,15 @@ class PrefsReminderPrefs implements ReminderPrefs {
   static const enabledKey = 'reminder_enabled';
   static const askedKey = 'reminder_asked';
   static const timingsKey = 'reminder_timings';
+  static const mutedSharedKey = 'reminder_muted_shared';
+
+  @override
+  Future<Set<String>> mutedShared() async =>
+      {...?(await SharedPreferences.getInstance()).getStringList(mutedSharedKey)};
+
+  @override
+  Future<void> setMutedShared(Set<String> value) async =>
+      (await SharedPreferences.getInstance()).setStringList(mutedSharedKey, value.toList()..sort());
 
   @override
   Future<Set<ReminderKind>> timings() async =>
@@ -327,11 +340,23 @@ class PrefsReminderPrefs implements ReminderPrefs {
 }
 
 class MemoryReminderPrefs implements ReminderPrefs {
-  MemoryReminderPrefs({this.enabledNow = true, this.askedNow = false, this.timingsNow = defaultReminderTimings});
+  MemoryReminderPrefs({
+    this.enabledNow = true,
+    this.askedNow = false,
+    this.timingsNow = defaultReminderTimings,
+    Set<String>? mutedNow,
+  }) : mutedNow = mutedNow ?? {};
 
   bool enabledNow;
   bool askedNow;
   Set<ReminderKind> timingsNow;
+  Set<String> mutedNow;
+
+  @override
+  Future<Set<String>> mutedShared() async => {...mutedNow};
+
+  @override
+  Future<void> setMutedShared(Set<String> value) async => mutedNow = {...value};
 
   @override
   Future<Set<ReminderKind>> timings() async => timingsNow;
@@ -350,6 +375,32 @@ class MemoryReminderPrefs implements ReminderPrefs {
 
   @override
   Future<void> setAsked() async => askedNow = true;
+}
+
+/// 넘긴 공고 결과 화면의 마감 알림 줄 상태(shared-reminder-line-1206-spec §3.2)
+class ReminderLine {
+  const ReminderLine({
+    this.times = const [],
+    this.muted = false,
+    this.overlapsSaved = false,
+    this.enabled = true,
+    this.permissionDenied = false,
+    this.known = true,
+  });
+
+  /// 실제로 예약되는(예약 상한 안) 이 공고 알림 시각, 앞날부터. 끈 공고는 계산하지 않아 빈 목록
+  final List<DateTime> times;
+
+  /// 이 공고만 끔
+  final bool muted;
+
+  /// 끝나지 않은 저장 공고와 같은 공고. 알림은 저장 목록 쪽으로 가므로 넘긴 공고 끔으로 거둘 수 없다
+  final bool overlapsSaved;
+  final bool enabled;
+  final bool permissionDenied;
+
+  /// 저장 목록을 받기 전이면 false(예약기도 아직 예약하지 않음)
+  final bool known;
 }
 
 /// 지원 건·저장 목록이 바뀔 때마다 알림 예약을 다시 맞춘다 (report-reminder-spec §5.2).
@@ -377,6 +428,9 @@ class ReminderService extends ChangeNotifier {
   bool _disposed = false;
   List<SavedEntry> _saved = const [];
   List<SharedNoticeItem> _shared = const [];
+
+  /// 알림을 끈 넘긴 공고(notice_id). load()에서 기기 기록을 읽는다
+  Set<String> _muted = {};
 
   /// 저장 목록을 한 번이라도 받았는가. 받기 전에는 예약을 건드리지 않는다(앱을 막 열어 목록이 비어 있을 때 기존 예약을 지우지 않게)
   bool _savedKnown = false;
@@ -418,6 +472,11 @@ class ReminderService extends ChangeNotifier {
     } catch (_) {
       _timings = defaultReminderTimings;
     }
+    try {
+      _muted = await prefs.mutedShared();
+    } catch (_) {
+      _muted = {};
+    }
     _notify();
     await _schedule();
   }
@@ -442,10 +501,12 @@ class ReminderService extends ChangeNotifier {
   }
 
   /// 저장 목록을 새로 받았을 때(CaseTrackingRepository.listSaved)
-  Future<void> onSavedList(List<SavedEntry> saved) {
+  Future<void> onSavedList(List<SavedEntry> saved) async {
     _saved = saved;
     _savedKnown = true;
-    return _schedule();
+    await _schedule();
+    // 목록을 받기 전에 연 결과 화면의 알림 줄이 다시 계산되게 알린다
+    _notify();
   }
 
   /// 저장 목록·넘긴 공고 목록을 다시 받아 맞춘다(앱을 열 때, 저장·넘김·지움 직후). 받지 못하면 지금 목록으로
@@ -463,11 +524,85 @@ class ReminderService extends ChangeNotifier {
     if (loadShared != null) {
       try {
         _shared = await loadShared();
+        await _pruneMuted();
       } catch (_) {
         // 넘긴 공고를 못 받으면 마지막으로 받은 목록으로
       }
     }
     await _schedule();
+    // 목록 반영·예약 계산이 끝났음을 알린다(결과 화면 알림 줄이 다시 계산)
+    _notify();
+  }
+
+  /// 넘긴 공고 목록에 없는 끔 기록(지운 공고·본문을 고친 예전 공고)을 지운다
+  Future<void> _pruneMuted() async {
+    final live = {for (final i in _shared) i.notice.summary.noticeId};
+    final kept = _muted.intersection(live);
+    if (kept.length == _muted.length) return;
+    _muted = kept;
+    try {
+      await prefs.setMutedShared(_muted);
+    } catch (_) {
+      // 기기 저장을 못 써도 이번 실행에는 따른다
+    }
+  }
+
+  /// 결과 화면 '이 공고 알림 끄기'·'다시 켜기'. 기기 기록을 먼저 쓰고(실패하면 예외, 화면은 원래대로) 예약을 다시 맞춘다
+  Future<void> setSharedMuted(String noticeId, bool muted) async {
+    final next = {..._muted};
+    muted ? next.add(noticeId) : next.remove(noticeId);
+    await prefs.setMutedShared(next);
+    _muted = next;
+    _notify();
+    await _schedule();
+  }
+
+  /// 본문 고치기(D-091)로 넘긴 공고가 새 항목이 되면 끔을 새 notice_id로 옮긴다
+  Future<void> moveSharedMute(String fromNoticeId, String toNoticeId) async {
+    if (!_muted.contains(fromNoticeId)) return;
+    final next = {..._muted}
+      ..remove(fromNoticeId)
+      ..add(toNoticeId);
+    try {
+      await prefs.setMutedShared(next);
+    } catch (_) {
+      // 기기 저장을 못 써도 이번 실행에는 따른다
+    }
+    _muted = next;
+    _notify();
+  }
+
+  /// 넘긴 공고 결과 화면의 알림 줄(shared-reminder-line-1206-spec §3.2). [item]을 직접 받아,
+  /// 예약기가 가진 넘긴 공고 목록이 아직 옛것이어도 이 공고는 넣고 계산한다.
+  /// 건수·첫 시각은 최종 예약 계획(전체 공고를 합쳐 앞의 [maxScheduled]개)에 든 시각만 센다.
+  Future<ReminderLine> lineFor(SharedNoticeItem item) async {
+    await _chain;
+    final id = item.notice.summary.noticeId;
+    final muted = _muted.contains(id);
+    final base = ReminderLine(muted: muted, enabled: _enabled, permissionDenied: _denied, known: _savedKnown);
+    if (!_savedKnown) return base;
+    final now = _clock();
+    final inputs = await _inputs(now);
+    final savedIds = {
+      for (final i in inputs)
+        if (!i.shared) i.notice.noticeId,
+    };
+    if (savedIds.contains(id)) {
+      return ReminderLine(muted: muted, overlapsSaved: true, enabled: _enabled, permissionDenied: _denied);
+    }
+    if (muted || item.isInfo) return base;
+    final mineInput = ReminderInput(notice: item.notice.summary, applicationStart: item.notice.applicationStart, shared: true);
+    final all = [
+      for (final i in inputs)
+        if (i.notice.noticeId != id) i,
+      mineInput,
+    ];
+    final planned = {for (final p in planReminders(all, now, timings: _timings)) p.at};
+    final times = [
+      for (final t in reminderTimesFor([mineInput], id, now, timings: _timings))
+        if (planned.contains(t)) t,
+    ];
+    return ReminderLine(times: times, enabled: _enabled, permissionDenied: _denied);
   }
 
   /// 지금 목록 그대로 다시 맞춘다(앱이 앞으로 나왔을 때 등)
@@ -585,7 +720,9 @@ class ReminderService extends ChangeNotifier {
     }
     final savedIds = {for (final i in inputs) i.notice.noticeId};
     for (final item in _shared) {
-      if (item.isInfo || savedIds.contains(item.notice.summary.noticeId)) continue;
+      final id = item.notice.summary.noticeId;
+      // 결과 화면에서 이 공고만 끈 넘긴 공고는 뺀다(저장 목록과 겹치면 위의 저장 공고 입력이 쓰인다)
+      if (item.isInfo || savedIds.contains(id) || _muted.contains(id)) continue;
       inputs.add(
         ReminderInput(notice: item.notice.summary, applicationStart: item.notice.applicationStart, shared: true),
       );
