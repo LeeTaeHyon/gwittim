@@ -518,3 +518,29 @@ def test_school_site_wins_and_ocr_still_has_no_link():
     assert shared_notice({"apply_url": None}, text, "share_image_ocr")["apply_url"] is None
     assert shared_notice({"apply_url": None}, "주소 없는 글", "paste")["apply_url"] is None
 
+
+
+def test_item_includes_stored_masked_text(client, deps):
+    leaked = TEXT + "\n- 문의: 010-1234-5678"
+    item = post(client, body(text=leaked)).json()
+    assert schema_errors("shared_notice_response", item) == []
+    [stored] = deps.shared.list("alice")
+    assert item["text"] == stored["text"] and "<휴대폰>" in item["text"] and "010-1234-5678" not in item["text"]
+    listed = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert schema_errors("shared_notice_list_response", listed) == []
+    assert listed["items"][0]["text"] == stored["text"]
+    again = post(client, body(text=leaked)).json()  # 같은 글 다시 넘기기는 같은 id·같은 본문
+    assert again["id"] == item["id"] and again["text"] == item["text"]
+
+
+@pytest.mark.parametrize("old_text", [None, "", "   "])
+def test_old_document_without_text_omits_field(client, deps, old_text):
+    post(client, body())
+    for doc in deps.shared.list("alice"):
+        if old_text is None:
+            doc.pop("text")  # 예전 문서 흉내: 본문 없이 저장됨
+        else:
+            doc["text"] = old_text
+    listed = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert schema_errors("shared_notice_list_response", listed) == []
+    assert "text" not in listed["items"][0]

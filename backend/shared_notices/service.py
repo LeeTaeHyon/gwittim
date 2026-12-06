@@ -216,7 +216,7 @@ def _item(doc: dict, profile: dict | None) -> dict:
     text = doc.get("text", "")
     kind = doc.get("notice_kind") or notice_kind(doc["notice"], text)
     found = doc["benefits"] if isinstance(doc.get("benefits"), list) else benefits(text)
-    return {
+    item = {
         "id": doc["id"],
         "created_at": doc["created_at"],
         "input": doc["input"],
@@ -225,6 +225,10 @@ def _item(doc: dict, profile: dict | None) -> dict:
         "notice_kind": kind,
         "benefits": found,
     }
+    # 가린 본문(본인 응답에만). 예전 문서에 없으면 빈 문자열 대신 필드를 뺀다(D-091)
+    if isinstance(text, str) and text.strip():
+        item["text"] = text
+    return item
 
 
 def submit(uid: str, body: dict, deps: Deps) -> dict:

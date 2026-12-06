@@ -8,6 +8,7 @@ import '../data/application_case.dart';
 import '../data/cached_repository.dart' show forgetCachedNotice;
 import '../data/models.dart';
 import '../data/repository.dart';
+import '../share/share_services.dart';
 import 'agent_data.dart';
 import 'agent_flow.dart';
 import 'briefing_data.dart';
@@ -21,6 +22,7 @@ import 'guest_scope.dart';
 import 'home_sections.dart' show homeReason;
 import 'icons.dart';
 import 'notice_poster.dart';
+import 'share_flow.dart' show ShareConfirmScreen;
 import 'shell_nav.dart';
 import 'skeleton.dart';
 import 'theme.dart';
@@ -299,6 +301,7 @@ class ReportScreen extends StatefulWidget {
     this.today,
     this.agentStore,
     this.shared,
+    this.share,
   });
 
   final NoticeRepository repository;
@@ -315,6 +318,9 @@ class ReportScreen extends StatefulWidget {
 
   /// 카카오톡에서 넘긴 공고(D-058). 있으면 서버에서 다시 받지 않고 이 값을 보이며, 저장·상세 분석·추천 이유·원문 링크는 없다.
   final SharedNoticeItem? shared;
+
+  /// 넘기기 기기 기능(글자 인식·동의 등). 넘긴 공고에서 이 값이 있으면 '본문 고치기'로 확인 화면을 다시 연다(D-091)
+  final ShareServices? share;
 
   @override
   State<ReportScreen> createState() => _ReportScreenState();
@@ -648,6 +654,46 @@ class _ReportScreenState extends State<ReportScreen> {
         ),
       );
 
+  /// 본문 고치기(D-091): 확인 화면을 고치기 모드로 열고, 새 항목으로 다시 분석됐으면 이 화면을 새 항목으로 바꾼다.
+  /// 같은 글이라 그대로 닫혔거나(null) 거절·오류로 돌아오지 않으면 이 화면은 그대로다.
+  Future<void> _editShared(SharedNoticeItem old, ShareServices share) async {
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final fresh = await navigator.push<SharedNoticeItem>(
+      gwRoute(
+        context,
+        (_) => ShareConfirmScreen(
+          repository: widget.repository,
+          openUrl: widget.openUrl,
+          share: share,
+          input: old.input,
+          initialText: old.text ?? '',
+          today: widget.today,
+          editing: old,
+        ),
+      ),
+    );
+    if (fresh == null || !mounted) return;
+    unawaited(
+      navigator.pushReplacement(
+        gwRoute(
+          context,
+          (_) => ReportScreen(
+            repository: widget.repository,
+            noticeId: fresh.notice.summary.noticeId,
+            openUrl: widget.openUrl,
+            today: widget.today,
+            shared: fresh,
+            share: share,
+          ),
+        ),
+      ),
+    );
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(keepAll('고친 글로 다시 분석했습니다.'))));
+  }
+
   Future<void> _openCredits() async {
     await Navigator.of(context).push(gwRoute(context, (_) => CreditsScreen(repository: widget.repository)));
     if (mounted) _refreshAgent();
@@ -923,6 +969,16 @@ class _ReportScreenState extends State<ReportScreen> {
                     enabled: !info && n.lifecycleStatus != 'closed' && n.lifecycleStatus != 'removed',
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
                   ),
+                  // 넘긴 글 본문(D-091): 결론 카드 바로 아래, 시연 첫 화면에 보이도록. 본문 없는 예전 응답이면 칸 없음
+                  if (widget.shared case final SharedNoticeItem item? when item.text != null)
+                    SharedBodySection(
+                      text: item.text!,
+                      fromCapture: item.input == ShareInput.imageOcr,
+                      onEdit: switch (widget.share) {
+                        final share? => () => _editShared(item, share),
+                        null => null,
+                      },
+                    ),
                 ],
               ),
               // 저장·저장 취소로 카드가 생기거나 사라져도 보던 줄이 밀리지 않게, 카드 자리는 늘 두고
@@ -1778,6 +1834,128 @@ class _SummaryBubbleState extends State<_SummaryBubble> {
 }
 
 /// 오래된 정보 안내 (D-006). 오류처럼 보이지 않게 빨간 글자 대신 옅은 상자로 둔다.
+/// 넘긴 공고 결과 화면의 '넘긴 글' 칸(D-091). 서버에 저장된 가린 본문을 앞 [sharedBodyPreviewLines]줄만 보이고
+/// 넘치면 '전체 보기'로 펼친다. 캡처 글자 인식 글이면 오탈자 안내를 붙인다. [onEdit]이 있으면 '본문 고치기' 버튼.
+class SharedBodySection extends StatefulWidget {
+  const SharedBodySection({super.key, required this.text, required this.fromCapture, this.onEdit});
+
+  final String text;
+  final bool fromCapture;
+  final VoidCallback? onEdit;
+
+  @override
+  State<SharedBodySection> createState() => _SharedBodySectionState();
+}
+
+/// 넘긴 글 칸이 접혀 있을 때 보이는 줄 수
+const sharedBodyPreviewLines = 6;
+
+class _SharedBodySectionState extends State<SharedBodySection> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    final style = TextStyle(fontSize: 15, height: 1.6, color: c.body);
+    final text = widget.text.trim();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: SectionTitle('넘긴 글')),
+              ),
+              if (widget.onEdit != null)
+                TextButton(
+                  onPressed: widget.onEdit,
+                  style: TextButton.styleFrom(
+                    foregroundColor: c.sub,
+                    minimumSize: const Size(48, 44),
+                    textStyle: const TextStyle(fontFamily: 'Pretendard', fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  child: const Text('본문 고치기'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          GwCard(
+            padding: const EdgeInsets.fromLTRB(20, 18, 12, 6),
+            child: LayoutBuilder(
+              builder: (context, box) {
+                // 실제 Text처럼 테마 기본 글 스타일(글꼴·자간)을 합쳐 잰다. 빠지면 측정 6줄·화면 7줄로 끝이 잘린다
+                final inherited = DefaultTextStyle.of(context);
+                final painter = TextPainter(
+                  text: TextSpan(text: text, style: inherited.style.merge(style)),
+                  textHeightBehavior: inherited.textHeightBehavior,
+                  textDirection: Directionality.of(context),
+                  textScaler: MediaQuery.textScalerOf(context),
+                  maxLines: sharedBodyPreviewLines,
+                )..layout(maxWidth: box.maxWidth - 8);
+                final overflows = painter.didExceedMaxLines;
+                painter.dispose();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: AnimatedSize(
+                        // 애니메이션 줄이기면 바로 펼친다
+                        duration: MediaQuery.maybeDisableAnimationsOf(context) == true
+                            ? Duration.zero
+                            : const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        alignment: Alignment.topCenter,
+                        child: Text(
+                          text,
+                          style: style,
+                          maxLines: _expanded ? null : sharedBodyPreviewLines,
+                          overflow: _expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    if (overflows)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: () => setState(() => _expanded = !_expanded),
+                          style: TextButton.styleFrom(
+                            foregroundColor: c.sub,
+                            minimumSize: const Size(48, 44),
+                            padding: const EdgeInsets.only(left: 8, right: 4),
+                            textStyle: const TextStyle(fontFamily: 'Pretendard', fontSize: 14, fontWeight: FontWeight.w600),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(_expanded ? '접기' : '전체 보기'),
+                              Icon(_expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      const SizedBox(height: 12),
+                  ],
+                );
+              },
+            ),
+          ),
+          if (widget.fromCapture) ...[
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(keepAll('캡처에서 읽은 글자라 틀린 곳이 있을 수 있습니다.'), style: captionStyle(context)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _StaleBox extends StatelessWidget {
   const _StaleBox({required this.text});
 

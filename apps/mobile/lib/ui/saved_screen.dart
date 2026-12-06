@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../data/application_case.dart';
@@ -267,9 +269,12 @@ class SavedScreenState extends State<SavedScreen> {
           openUrl: widget.openUrl,
           today: widget.today,
           shared: item,
+          share: widget.share,
         ),
       ),
     );
+    // 본문 고치기로 항목이 바뀌었을 수 있다(D-091). 돌아오면 넘긴 공고 목록을 다시 읽는다
+    if (mounted) unawaited(reload());
   }
 
   Future<void> _deleteShared(SharedNoticeItem item) async {

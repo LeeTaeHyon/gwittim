@@ -694,6 +694,7 @@ class SharedNoticeItem {
     required this.conditionResults,
     this.noticeKind,
     this.benefits = const [],
+    this.text,
   });
 
   final String id;
@@ -715,6 +716,9 @@ class SharedNoticeItem {
   /// 서버가 가린 본문에서 뽑은 혜택(D-068, 최대 3개). 예전 서버는 값을 주지 않는다(빈 목록 → 혜택 줄 없음).
   final List<String> benefits;
 
+  /// 서버에 저장된 가린 본문(D-091). 예전 서버·본문 없는 예전 문서는 null → 결과 화면 본문 칸을 숨긴다.
+  final String? text;
+
   factory SharedNoticeItem.fromJson(Map<String, dynamic> m) {
     final e = m['eligibility'] as Map<String, dynamic>;
     return SharedNoticeItem(
@@ -731,6 +735,10 @@ class SharedNoticeItem {
         for (final b in (m['benefits'] as List?) ?? const [])
           if (b is String && b.trim().isNotEmpty) b.trim(),
       ],
+      text: switch (m['text']) {
+        final String t when t.trim().isNotEmpty => t,
+        _ => null,
+      },
     );
   }
 

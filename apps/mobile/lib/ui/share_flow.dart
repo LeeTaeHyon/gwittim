@@ -118,6 +118,7 @@ class ShareConfirmScreen extends StatefulWidget {
     this.initialText = '',
     this.imagePath,
     this.today,
+    this.editing,
   });
 
   final NoticeRepository repository;
@@ -129,6 +130,10 @@ class ShareConfirmScreen extends StatefulWidget {
   /// 캡처 이미지 경로. 있으면 글자 인식 뒤 파일을 지운다.
   final String? imagePath;
   final DateTime? today;
+
+  /// 본문 고치기(D-091): 고칠 넘긴 공고. 있으면 제목·버튼이 고치기용이고, 보내면 결과 화면을 새로 열지 않고
+  /// 새 항목으로 닫는다(예전 항목은 지움). 서버가 같은 글로 보고 같은 id를 주면 지우지 않고 null로 닫는다.
+  final SharedNoticeItem? editing;
 
   @override
   State<ShareConfirmScreen> createState() => _ShareConfirmScreenState();
@@ -218,15 +223,30 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
         if (agreed != true) return;
         await widget.share.consent.writeVersion(shareConsentVersion);
       }
+      final edit = widget.editing;
+      final ocr = widget.input == ShareInput.imageOcr;
       final result = await api.submitShared(
         text: prep.masked,
         input: widget.input,
-        ocrEdited: widget.input == ShareInput.imageOcr ? _ocrEdited : null,
+        // 고치기는 사람이 글을 다시 본 것이므로 캡처 글이면 고친 것으로 기록한다
+        ocrEdited: ocr ? (edit != null || _ocrEdited) : null,
       );
       if (!mounted) return;
       final item = result.item;
       if (item == null) {
         setState(() => _notice = '개인 알림이라 분류하지 않습니다.');
+        return;
+      }
+      if (edit != null) {
+        // 같은 글(공백만 바뀜 등)이면 서버가 기존 항목을 돌려준다. 지우지 않고 닫는다
+        if (item.id == edit.id) {
+          navigator.pop();
+          return;
+        }
+        await _deleteOld(api, edit.id);
+        // 예전 공고 알림은 목록을 다시 받으며 거두고, 새 공고 알림을 맞춘다(D-084)
+        unawaited(item.isInfo ? reminders?.refresh() : reminders?.afterShare(item.notice.summary.noticeId));
+        navigator.pop(item);
         return;
       }
       // 확인 화면을 부른 쪽에는 '전송 성공'(true)이 돌아간다
@@ -240,6 +260,7 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
             openUrl: widget.openUrl,
             today: widget.today,
             shared: item,
+            share: widget.share,
           ),
         ),
       );
@@ -258,6 +279,18 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
       }
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  /// 새 항목을 저장한 뒤 예전 항목 지우기. 한 번 다시 시도하고, 그래도 안 되면 둘 다 남긴다(알려진 한계, 저장함에서 지울 수 있음)
+  Future<void> _deleteOld(SharedNoticeApi api, String id) async {
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        await api.deleteShared(id);
+        return;
+      } catch (_) {
+        // 다시 시도
+      }
     }
   }
 
@@ -286,7 +319,7 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(0, 8, 0, 14),
               child: Text(
-                '넘길 공고 확인',
+                widget.editing != null ? '넘긴 글 고치기' : '넘길 공고 확인',
                 style: TextStyle(
                   fontSize: 22,
                   fontWeight: FontWeight.w700,
@@ -431,7 +464,7 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
               onPressed: _sending || empty || !prep.sendable
                   ? null
                   : () => _send(prep),
-              child: Text(_sending ? '분석 중' : '보내기'),
+              child: Text(_sending ? '분석 중' : widget.editing != null ? '고쳐서 다시 분석' : '보내기'),
             ),
             Padding(
               padding: const EdgeInsets.only(top: 12),
