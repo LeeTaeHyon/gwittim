@@ -4,7 +4,7 @@
 
 ## 넘긴 공고 결과 화면 마감 알림 한 줄·이 공고 알림 끄기 (2026-12-06, feat/shared-reminder-line)
 
-- 명세: `docs/shared-reminder-line-1206-spec.md`. 앱만, 서버 배포 없음. SPEC.md D-061 한 줄은 공통 계약 변경이라 PR에서 승인받은 뒤 기록(아직 안 고침)
+- 명세: `docs/shared-reminder-line-1206-spec.md`. 앱만, 서버 배포 없음. 공통 계약 변경은 PR #250에서 팀장 승인 → SPEC 0.35(D-061 문단 한 줄)·D-092 기록
 - 예약기(`reminders.dart`): 기기 기록 `reminder_muted_shared`, 끈 넘긴 공고는 예약 입력에서 뺌, 목록에 없는 id는 refresh 때 정리, 본문 고치기로 id가 바뀌면 끔을 옮김(`moveSharedMute`), `lineFor(item)`은 최종 예약 계획(상한 60) 안 시각만 셈, 끝나지 않은 저장 공고와 겹치면 겹침으로 알림
 - 화면: 일정 칸 아래 `SharedReminderLine`(마감 알림 N개·첫 알림 / 이 공고 알림 꺼짐·다시 켜기 / 내 정보 끔·권한 없음 안내, 안내 글·예약 0개·저장 겹침·예약기 없음이면 없음), 날짜가 있고 본문 고치기가 있으면 '본문 고치기' 안내 캡션
 - 검증: `flutter analyze` 0건, `flutter test` 1163 통과(2 건너뜀, 새 시험 15). 폰 확인 미실행
