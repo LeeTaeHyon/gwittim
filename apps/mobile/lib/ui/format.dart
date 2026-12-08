@@ -173,7 +173,10 @@ const personalReasons = {
 };
 
 const _wordJoiner = '\u2060'; // 보이지 않고, 이 자리에서는 줄을 바꾸지 않는다
-const _noBreakSpace = '\u00A0';
+const _noBreakSpace = nbsp;
+
+/// 줄바꿈 없는 공백. 안내 글에서 떨어지면 어색한 두 어절('지원${nbsp}조건을')을 묶을 때 쓴다
+const nbsp = '\u00A0';
 final _sentenceEnd = RegExp(r'[.!?]$');
 
 /// 문장을 어절 단위로만 줄바꿈한다(CSS `word-break: keep-all`).

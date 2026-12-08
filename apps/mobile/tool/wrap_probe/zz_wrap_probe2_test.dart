@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+// ignore_for_file: use_build_context_synchronously
 import 'package:gwittim/ui/components.dart';
+import 'package:gwittim/ui/format.dart' show nbsp;
 import 'package:gwittim/ui/theme.dart';
 
 Future<void> loadFonts() async {
@@ -61,7 +63,7 @@ void main() {
                       padding: const EdgeInsets.symmetric(horizontal: 24),
                       child: GuideText(
                         key: const ValueKey('intro'),
-                        '입력한 정보에 맞는 공고가 먼저 나오고, 공고마다 지원 조건을 내 정보와 비교한 결과를 확인할 수 있습니다.',
+                        '입력한 정보에 맞는 공고가 먼저 나오고, 공고마다 지원$nbsp조건을 내 정보와 비교한 결과를 확인할 수 있습니다.',
                         style: TextStyle(fontSize: 15, height: 1.6, color: c.sub),
                       ),
                     ),

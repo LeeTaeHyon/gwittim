@@ -491,7 +491,7 @@ class GuideText extends StatelessWidget {
     final align = textAlign ?? DefaultTextStyle.of(context).textAlign ?? TextAlign.start;
     final centered = align == TextAlign.center;
     return Semantics(
-      label: text,
+      label: text.replaceAll(nbsp, ' '),
       excludeSemantics: true,
       child: LayoutBuilder(
         builder: (context, box) {
