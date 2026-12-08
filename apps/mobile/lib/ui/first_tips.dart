@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'format.dart' show keepAll;
+import 'components.dart' show GuideText;
 import 'theme.dart';
 
 /// 기능 첫 1회 말풍선 (D-085).
@@ -29,7 +29,7 @@ abstract final class FirstTipId {
   static const introScene = 'intro_scene';
 }
 
-/// 말풍선 문구(명사형·합쇼체, D-020). 앱에 실제로 있는 동작만 쓴다
+/// 말풍선 문구(명사형·합쇼체, D-020). 앱에 실제로 있는 동작만 쓴다. 문장 나누기·줄 고르기는 [GuideText]가 한다
 const firstTipTexts = {
   FirstTipId.homeShare: '카톡에서 받은 공고를 여기로 넘기면 조건과 마감을 한눈에 볼 수 있습니다.',
   FirstTipId.homeNow: '저장한 공고는 신청할 때까지 여기에 남습니다. 준비 시작이나 신청 완료 표시를 누르면 단계가 바뀝니다.',
@@ -209,8 +209,8 @@ class _Bubble extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Text(
-                    keepAll(text),
+                  child: GuideText(
+                    text,
                     style: TextStyle(fontSize: 14, height: 1.5, fontWeight: FontWeight.w500, color: c.onCta),
                   ),
                 ),

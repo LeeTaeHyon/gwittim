@@ -120,8 +120,8 @@ class _BriefingScreenState extends State<BriefingScreen> {
             ],
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-              child: Text(
-                keepAll('추천 순서는 관심사·희망 직무·전공·졸업생 진로·마감 시기 기준입니다. 합격 가능성과는 관계없습니다.'),
+              child: GuideText(
+                '추천 순서는 관심사·희망 직무·전공·졸업생 진로·마감 시기 기준입니다. 합격 가능성과는 관계없습니다.',
                 style: TextStyle(fontSize: 13, height: 1.6, color: c.muted),
               ),
             ),
@@ -225,8 +225,8 @@ class _MajorPickBubbleState extends State<_MajorPickBubble> {
             style: _title(c).copyWith(color: c.urgent),
           ),
           const SizedBox(height: 6),
-          Text(
-            keepAll('직접 고른 분야는 아니지만, 같은 학과 졸업생이 많이 가는 분야의 공고입니다.'),
+          GuideText(
+            '직접 고른 분야는 아니지만, 같은 학과 졸업생이 많이 가는 분야의 공고입니다.',
             style: TextStyle(fontSize: 14, height: 1.5, color: c.sub),
           ),
           const SizedBox(height: 4),

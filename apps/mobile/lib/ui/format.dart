@@ -183,6 +183,13 @@ final _sentenceEnd = RegExp(r'[.!?]$');
 /// 공고 제목에는 [keepTitle]을 쓴다.
 String keepAll(String text) => text.split('\n').map((l) => _keepAllLine(l)).join('\n');
 
+/// 안내 글을 문장마다 한 줄로 나눈다([GuideText]). 문장 끝(. ! ?) 뒤 띄어쓰기에서만 나누고, 이미 있는 줄바꿈은 그대로 둔다.
+List<String> guideSentences(String text) => [
+  for (final line in text.split('\n')) ...line.split(_sentenceGap),
+];
+
+final _sentenceGap = RegExp(r'(?<=[.!?]) +');
+
 /// 공고 제목용 [keepAll]. 끝 묶음이 [_maxTitleBindChars]자를 넘으면 묶지 않는다.
 /// 제목은 끝 어절이 길어(영문 약칭·괄호 등) 묶음이 줄 폭보다 길어지면 글자 엔진이 어절 중간에서 자르기 때문이다.
 /// 안내 문장은 끝 어절이 짧고 마지막 줄 한 어절이 더 거슬려 [keepAll]을 그대로 쓴다.

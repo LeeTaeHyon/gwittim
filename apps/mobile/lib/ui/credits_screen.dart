@@ -234,7 +234,7 @@ class _CreditsScreenState extends State<CreditsScreen> {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(26, 12, 26, 0),
-          child: Text(keepAll('실패해서 차감하지 않은 요청은 내역에 없습니다. 광고·유료 충전은 제공하지 않습니다.'), style: captionStyle(context)),
+          child: GuideText('실패해서 차감하지 않은 요청은 내역에 없습니다. 광고·유료 충전은 제공하지 않습니다.', style: captionStyle(context)),
         ),
       ],
     );

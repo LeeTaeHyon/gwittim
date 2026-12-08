@@ -276,7 +276,7 @@ class TipBubble extends StatelessWidget {
                     ),
                     if (detail != null) ...[
                       const SizedBox(height: 6),
-                      Text(keepAll(detail!), style: TextStyle(fontSize: 13, height: 1.55, color: c.sub)),
+                      GuideText(detail!, style: TextStyle(fontSize: 13, height: 1.55, color: c.sub)),
                     ],
                   ],
                 ),
@@ -471,6 +471,75 @@ class SchoolHint extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 2),
     child: Text(keepAll(text), style: captionStyle(context)),
   );
+}
+
+/// 안내 문장(캡션·말풍선·설정 설명). 두 문장 이상이거나 두 줄 이상이 될 수 있는 안내 글에 쓴다.
+/// - 문장마다 새 줄에서 시작한다(문장이 줄 중간에서 시작하지 않게).
+/// - 한 문장이 여러 줄이면 줄 길이를 고르게 맞춘다(끝 줄에 한두 어절만 남거나 '할 / 일까지'처럼 끊기지 않게).
+/// - 줄바꿈은 어절 단위([keepAll]).
+/// 화면 읽기는 전체 글을 한 번에 읽는다. 테스트에서는 문장 단위로 찾는다(`findText`).
+class GuideText extends StatelessWidget {
+  const GuideText(this.text, {super.key, this.style, this.textAlign});
+
+  final String text;
+  final TextStyle? style;
+  final TextAlign? textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    final sentences = guideSentences(text).map(keepAll).toList();
+    final align = textAlign ?? DefaultTextStyle.of(context).textAlign ?? TextAlign.start;
+    final centered = align == TextAlign.center;
+    return Semantics(
+      label: text,
+      excludeSemantics: true,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final effective = DefaultTextStyle.of(context).style.merge(style);
+          final scaler = MediaQuery.textScalerOf(context);
+          final direction = Directionality.of(context);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+            children: [
+              for (final s in sentences)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: _balancedWidth(s, effective, scaler, direction, box.maxWidth)),
+                  child: Text(s, style: style, textAlign: align),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// 줄 수가 늘지 않는 가장 좁은 폭. 한 줄이거나 폭이 정해지지 않았으면 그대로.
+  static double _balancedWidth(String s, TextStyle style, TextScaler scaler, TextDirection direction, double maxWidth) {
+    if (!maxWidth.isFinite || maxWidth <= 0) return maxWidth;
+    final painter = TextPainter(text: TextSpan(text: s, style: style), textDirection: direction, textScaler: scaler);
+    int linesAt(double w) {
+      painter.layout(maxWidth: w);
+      return painter.computeLineMetrics().length;
+    }
+
+    final lines = linesAt(maxWidth);
+    if (lines < 2) {
+      painter.dispose();
+      return maxWidth;
+    }
+    var lo = maxWidth / lines, hi = maxWidth;
+    while (hi - lo > 1) {
+      final mid = (lo + hi) / 2;
+      if (linesAt(mid) <= lines) {
+        hi = mid;
+      } else {
+        lo = mid;
+      }
+    }
+    painter.dispose();
+    return hi.ceilToDouble().clamp(0, maxWidth).toDouble();
+  }
 }
 
 TextStyle captionStyle(BuildContext context) => TextStyle(fontSize: 13, height: 1.6, color: context.gw.muted);
