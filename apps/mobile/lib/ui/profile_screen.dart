@@ -1030,8 +1030,8 @@ class _SetupIntro extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 10),
-        Text(
-          keepAll('입력한 정보에 맞는 공고가 먼저 나오고, 공고마다 지원 조건을 내 정보와 비교한 결과를 확인할 수 있습니다.'),
+        GuideText(
+          '입력한 정보에 맞는 공고가 먼저 나오고, 공고마다 지원 조건을 내 정보와 비교한 결과를 확인할 수 있습니다.',
           style: TextStyle(fontSize: 15, height: 1.6, color: c.sub),
         ),
         const SizedBox(height: 28),
