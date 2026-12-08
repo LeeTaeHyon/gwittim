@@ -173,7 +173,10 @@ const personalReasons = {
 };
 
 const _wordJoiner = '\u2060'; // 보이지 않고, 이 자리에서는 줄을 바꾸지 않는다
-const _noBreakSpace = '\u00A0';
+const _noBreakSpace = nbsp;
+
+/// 줄바꿈 없는 공백. 안내 글에서 떨어지면 어색한 두 어절('지원${nbsp}조건을')을 묶을 때 쓴다
+const nbsp = '\u00A0';
 final _sentenceEnd = RegExp(r'[.!?]$');
 
 /// 문장을 어절 단위로만 줄바꿈한다(CSS `word-break: keep-all`).
@@ -182,6 +185,13 @@ final _sentenceEnd = RegExp(r'[.!?]$');
 /// - 끝 문장이 짧으면(14자 이하) 통째로, 아니면 끝 두 어절을 묶어 다음 줄에 한 어절만 남지 않게 한다.
 /// 공고 제목에는 [keepTitle]을 쓴다.
 String keepAll(String text) => text.split('\n').map((l) => _keepAllLine(l)).join('\n');
+
+/// 안내 글을 문장마다 한 줄로 나눈다([GuideText]). 문장 끝(. ! ?) 뒤 띄어쓰기에서만 나누고, 이미 있는 줄바꿈은 그대로 둔다.
+List<String> guideSentences(String text) => [
+  for (final line in text.split('\n')) ...line.split(_sentenceGap),
+];
+
+final _sentenceGap = RegExp(r'(?<=[.!?]) +');
 
 /// 공고 제목용 [keepAll]. 끝 묶음이 [_maxTitleBindChars]자를 넘으면 묶지 않는다.
 /// 제목은 끝 어절이 길어(영문 약칭·괄호 등) 묶음이 줄 폭보다 길어지면 글자 엔진이 어절 중간에서 자르기 때문이다.

@@ -1488,7 +1488,7 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen> {
             builder: (context) {
               final note = Padding(
                 padding: const EdgeInsets.fromLTRB(2, 4, 2, 0),
-                child: Text(keepAll('AI가 공고와 내 정보로 정리한 내용입니다. 합격 가능성과는 관계없습니다.'), style: captionStyle(context)),
+                child: GuideText('AI가 공고와 내 정보로 정리한 내용입니다. 합격 가능성과는 관계없습니다.', style: captionStyle(context)),
               );
               return reveal ? GwRise(delay: delayOf(cards.length - 1), started: _started, child: note) : note;
             },

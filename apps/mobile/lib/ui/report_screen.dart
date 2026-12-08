@@ -2114,7 +2114,7 @@ class _ChecklistState extends State<_Checklist> {
           if (!notice.eligibility.extractionComplete && !rows.any((r) => r.label == notFoundLabel || r.label == notFoundOtherLabel))
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: Text(keepAll('지원 자격을 모두 확인하지 못했습니다. 자세한 자격은 원문에서 확인해 주세요.'), style: captionStyle(context)),
+              child: GuideText('지원 자격을 모두 확인하지 못했습니다. 자세한 자격은 원문에서 확인해 주세요.', style: captionStyle(context)),
             ),
         ],
       ),
@@ -2389,7 +2389,7 @@ class _CheckLineState extends State<_CheckLine> {
                   bottomLeft: Radius.circular(5),
                 ),
               ),
-              child: Text(keepAll(row.note!), style: TextStyle(fontSize: 14, height: 1.55, color: c.body)),
+              child: GuideText(row.note!, style: TextStyle(fontSize: 14, height: 1.55, color: c.body)),
             ),
         ],
       ),

@@ -370,7 +370,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Text(keepAll('시스템 설정을 선택하면 기기 화면 모드를 따릅니다.'), style: caption),
+                GuideText('시스템 설정을 선택하면 기기 화면 모드를 따릅니다.', style: caption),
                 if (ReminderScope.maybeOf(context) case final reminders?) ...[
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 20),
@@ -457,7 +457,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  Text(keepAll('탈퇴하면 프로필과 저장한 공고가 삭제됩니다. 공고 자체는 그대로 남습니다.'), style: caption),
+                  GuideText('탈퇴하면 프로필과 저장한 공고가 삭제됩니다. 공고 자체는 그대로 남습니다.', style: caption),
                 ],
                 Padding(
                   padding: const EdgeInsets.only(top: 20, bottom: 4),
@@ -568,8 +568,8 @@ class _SummaryCard extends StatelessWidget {
             style: TextStyle(fontSize: 17, height: 1.45, fontWeight: FontWeight.w700, color: c.ink),
           ),
           const SizedBox(height: 4),
-          Text(
-            keepAll(empty ? '학적과 관심 분야를 입력하면 맞춤 추천을 받을 수 있습니다.' : '추천과 지원 조건 비교에 쓰는 정보입니다.'),
+          GuideText(
+            empty ? '학적과 관심 분야를 입력하면 맞춤 추천을 받을 수 있습니다.' : '추천과 지원 조건 비교에 쓰는 정보입니다.',
             style: TextStyle(fontSize: 14, height: 1.5, color: c.sub),
           ),
           if (!empty) ...[
@@ -1030,8 +1030,8 @@ class _SetupIntro extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 10),
-        Text(
-          keepAll('입력한 정보에 맞는 공고가 먼저 나오고, 공고마다 지원 조건을 내 정보와 비교한 결과를 확인할 수 있습니다.'),
+        GuideText(
+          '입력한 정보에 맞는 공고가 먼저 나오고, 공고마다 지원$nbsp조건을 내 정보와 비교한 결과를 확인할 수 있습니다.',
           style: TextStyle(fontSize: 15, height: 1.6, color: c.sub),
         ),
         const SizedBox(height: 28),
@@ -1168,12 +1168,10 @@ class _ReminderRow extends StatelessWidget {
                   children: [
                     Text('마감 알림', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink)),
                     const SizedBox(height: 2),
-                    Text(
-                      keepAll(
-                        denied
-                            ? '기기 설정에서 귀띔 알림을 허용해야 알림이 옵니다.'
-                            : '저장하거나 넘긴 공고의 신청 시작·마감 전에 알림이 옵니다. 알림 예약은 이 기기에만 저장됩니다.',
-                      ),
+                    GuideText(
+                      denied
+                          ? '기기 설정에서 귀띔 알림을 허용해야 알림이 옵니다.'
+                          : '저장하거나 넘긴 공고에 알림이 옵니다. 알림 예약은 이 기기에만 저장됩니다.',
                       style: TextStyle(fontSize: 13, height: 1.5, color: denied ? c.urgent : c.muted),
                     ),
                   ],
@@ -1235,8 +1233,8 @@ class _ReminderTimings extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          Text(
-            keepAll('알림은 모두 오전 9시에 옵니다. 오전 10시 전에 마감하는 공고는 마감 당일 알림이 전날 저녁 8시에 옵니다. 준비 중인 공고는 할 일이 남아 있으면 7일·3일 전 알림이 더 있습니다.'),
+          GuideText(
+            "알림은 모두 오전 9시에 옵니다. 오전 10시 전 마감은 전날 저녁 8시에 옵니다. 할 일이 남은 '준비 중' 공고는 7·3일 전에도 옵니다.",
             style: TextStyle(fontSize: 13, height: 1.5, color: c.muted),
           ),
         ],

@@ -411,8 +411,8 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
                       ),
                       Padding(
                         padding: const EdgeInsets.fromLTRB(4, 2, 4, 0),
-                        child: Text(
-                          keepAll('적은 문장은 AI(DeepSeek)에 보내집니다. 이름·연락처 같은 개인정보는 적지 마십시오.'),
+                        child: GuideText(
+                          '적은 문장은 AI(DeepSeek)에 보내집니다. 이름·연락처 같은 개인정보는 적지 마십시오.',
                           style: captionStyle(context),
                         ),
                       ),
