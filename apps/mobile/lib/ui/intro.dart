@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'booth.dart';
 import 'intro_scene.dart';
 import 'logo.dart';
 import 'theme.dart';
@@ -10,9 +11,19 @@ import 'theme.dart';
 /// [scene]이면(첫 실행) 로고가 흐려지지 않고 시작 장면(intro-scene-1205-spec)으로 이어진다. 장면이 끝나거나
 /// 건너뛰면 [onSceneSeen]을 부른다. 다시 보기는 [IntroScope.replay].
 class Intro extends StatefulWidget {
-  const Intro({super.key, required this.child, this.scene = false, this.onSceneSeen, this.toLogin = false});
+  const Intro({
+    super.key,
+    required this.child,
+    this.scene = false,
+    this.onSceneSeen,
+    this.toLogin = false,
+    this.booth,
+  });
 
   final Widget child;
+
+  /// 시연 설정(시연용 빌드만). '시작 장면 반복'이 켜져 있고 로그인 전이면 장면을 계속 튼다(booth-kiosk-build-1218-spec §6)
+  final BoothSettings? booth;
 
   /// 시작 장면을 보일지(본 기록이 없을 때)
   final bool scene;
@@ -74,6 +85,61 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin, WidgetsBin
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.booth?.addListener(_onBooth);
+  }
+
+  // ───────── 시연 설정의 반복 (booth-kiosk-build-1218-spec §6) ─────────
+
+  /// 지금 덮고 있는 장면이 반복 모양인가(네이비 바탕 위, 로그인 자리로 가지 않음, 언제 눌러도 멈춤)
+  var _loopStyle = false;
+
+  /// 반복이 도는 중인가
+  var _looping = false;
+
+  /// 눌러서 로그인 화면으로 넘어가면 다음 로그아웃 전까지 다시 틀지 않는다
+  var _loopArmed = true;
+
+  /// 도는 반복을 끊는 표. 바뀌면 앞의 반복은 멈춘다
+  var _loopRun = 0;
+
+  /// 장면 끝에서 다음 반복까지 머무는 시간
+  static const loopHold = Duration(seconds: 1);
+
+  void _onBooth() {
+    final booth = widget.booth!;
+    if (booth.signedOut == false) _loopArmed = true;
+    if (_started && mounted && booth.loopActive && _loopArmed && !_looping) _startLoop();
+  }
+
+  bool get _loopWanted => widget.booth?.loopActive == true && _loopArmed;
+
+  void _startLoop() {
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return;
+    _scene ??= AnimationController(vsync: this, duration: Intro.sceneDuration);
+    _skipFade.value = 0;
+    setState(() {
+      _done = false;
+      _loopStyle = true;
+      _looping = true;
+    });
+    _runLoop(++_loopRun);
+  }
+
+  Future<void> _runLoop(int run) async {
+    final scene = _scene!;
+    bool live() => mounted && _looping && run == _loopRun;
+    try {
+      while (live()) {
+        scene.value = 0;
+        await scene.animateTo(SceneTime.end / SceneTime.total).orCancel;
+        await Future<void>.delayed(loopHold);
+        if (!live()) return;
+        // 끝까지 틀면 내용이 흐려지고 밑의 네이비 바탕만 남는다. 거기서 로고부터 다시
+        await scene.forward().orCancel;
+      }
+    } on TickerCanceled {
+      // 눌러서 멈춤
+    }
   }
 
   @override
@@ -91,7 +157,10 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin, WidgetsBin
     // 그려지는 프레임 없이 인트로가 끝나 버린다.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (widget.scene) {
+      if (_loopWanted) {
+        // 시연 설정의 반복이 첫 실행 장면보다 먼저다. 반복은 본 기록을 남기지 않는다
+        _startLoop();
+      } else if (widget.scene) {
         _playScene();
       } else {
         _controller.forward().whenComplete(() {
@@ -110,7 +179,7 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin, WidgetsBin
 
   var _seenCalled = false;
   void _sceneEnded() {
-    if (!mounted) return;
+    if (!mounted || _loopStyle) return; // 반복이 이어받은 경우
     if (_scene?.value != 1) return; // 멈춘 경우(다시 보기 등)
     setState(() => _done = true);
     _markSeen();
@@ -126,6 +195,17 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin, WidgetsBin
   void _skip() {
     final scene = _scene;
     if (scene == null || _done || _skipFade.isAnimating) return;
+    if (_looping) {
+      // 반복은 언제 눌러도 그 자리에서 흐려지며 로그인 화면으로
+      _looping = false;
+      _loopArmed = false;
+      _loopRun++;
+      scene.stop();
+      _skipFade.forward(from: 0).whenComplete(() {
+        if (mounted) setState(() => _done = true);
+      });
+      return;
+    }
     final t = scene.value * SceneTime.total;
     if (t < SceneTime.skippableFrom || t >= SceneTime.end) return;
     _markSeen();
@@ -146,6 +226,7 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin, WidgetsBin
     setState(() {
       _done = false;
       _replaying = true;
+      _loopStyle = false;
     });
     _playScene();
   }
@@ -165,6 +246,8 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin, WidgetsBin
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.booth?.removeListener(_onBooth);
+    _loopRun++;
     _pop.dispose();
     _popOpacity.dispose();
     _reveal.dispose();
@@ -191,12 +274,21 @@ class _IntroState extends State<Intro> with TickerProviderStateMixin, WidgetsBin
               value: statusBarStyle(Brightness.dark),
               child: FadeTransition(
                 opacity: ReverseAnimation(_skipFade),
-                child: IntroScene(
-                  progress: scene,
-                  // 다시 보기는 앱 안에서 트는 것이라 로그인 화면으로 가지 않는다
-                  toLogin: widget.toLogin && !_replaying,
-                  onSkip: _skip,
-                ),
+                child: _loopStyle
+                    ? Stack(
+                        fit: StackFit.expand,
+                        textDirection: TextDirection.ltr, // MaterialApp 바깥이라 방향을 직접 준다
+                        children: [
+                          ColoredBox(color: GwColors.light.loginBg),
+                          IntroScene(progress: scene, toLogin: false, onSkip: _skip, skipAnytime: true),
+                        ],
+                      )
+                    : IntroScene(
+                        progress: scene,
+                        // 다시 보기는 앱 안에서 트는 것이라 로그인 화면으로 가지 않는다
+                        toLogin: widget.toLogin && !_replaying,
+                        onSkip: _skip,
+                      ),
               ),
             )
           else if (!_done && widget.scene)

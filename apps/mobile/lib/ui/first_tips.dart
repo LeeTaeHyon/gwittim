@@ -99,6 +99,16 @@ class FirstTips extends ChangeNotifier {
       // 기기 저장을 못 써도 이번 실행에는 다시 띄우지 않는다
     }
   }
+
+  /// 본 기록을 모두 지운다(시연 초기화, booth-kiosk-build-1218-spec §5)
+  Future<void> resetAll() async {
+    if (_seen.isEmpty) return;
+    _seen.clear();
+    notifyListeners();
+    try {
+      await store?.save(_seen);
+    } catch (_) {}
+  }
 }
 
 class FirstTipScope extends InheritedNotifier<FirstTips> {

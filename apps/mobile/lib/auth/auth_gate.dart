@@ -6,6 +6,7 @@ import '../data/reminders.dart';
 import '../data/repository.dart';
 import '../main.dart';
 import '../share/share_services.dart';
+import '../ui/booth.dart';
 import '../ui/briefing_data.dart';
 import '../ui/common.dart';
 import '../ui/format.dart';
@@ -70,6 +71,13 @@ class _AuthGateState extends State<AuthGate> {
     return done;
   }
 
+  NoticeRepository _newRepository() {
+    final repository = widget.repositoryFor(widget.auth.idToken);
+    // 시연 빌드의 게스트는 들어오자마자 크레딧을 5까지 채운다(booth-kiosk-build-1218-spec §4)
+    if (boothUi && widget.auth.isGuest) boothRefill(repository, BoothSettings.instance);
+    return repository;
+  }
+
   ThemeController get _theme => widget.themeController ?? (_ownTheme ??= ThemeController());
 
   @override
@@ -90,9 +98,14 @@ class _AuthGateState extends State<AuthGate> {
             home: const Scaffold(body: Center(child: GwLoadingLogo())),
           );
         }
-        if (!snapshot.data!) _repository = null;
-        if (snapshot.data!) {
-          final repository = _repository ??= widget.repositoryFor(widget.auth.idToken);
+        final signedIn = snapshot.data!;
+        // 시연 설정의 시작 장면 반복은 로그인 전에만 돈다(booth-kiosk-build-1218-spec §6). 그리는 중에 알리지 않는다
+        if (boothUi) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => BoothSettings.instance.signedOut = !signedIn);
+        }
+        if (!signedIn) _repository = null;
+        if (signedIn) {
+          final repository = _repository ??= _newRepository();
           return GwittimApp(
             repository: repository,
             openUrl: widget.openUrl,
@@ -256,9 +269,18 @@ class _SignInScreenState extends State<SignInScreen> {
     }
   }
 
+  void _googleBlocked() {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(keepAll('시연 모드라 Google 로그인을 쓸 수 없습니다. 로그인 없이 둘러보기로 시작합니다.'))),
+      );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
+    final guestOnly = boothUi && BoothSettings.instance.guestOnly;
     return AnnotatedRegion(
       value: statusBarStyle(Brightness.dark), // 로그인 바탕은 라이트·다크 모두 어둡다
       child: Scaffold(
@@ -336,19 +358,41 @@ class _SignInScreenState extends State<SignInScreen> {
                     },
                   ),
                 ),
-                GoogleSignInButton(label: 'Google 계정으로 시작하기', onPressed: _busy ? null : _signIn),
-                const SizedBox(height: 2),
+                // 시연 설정 '게스트로만 시작'(booth-kiosk-build-1218-spec §3): 버튼은 자리에 두고 회색으로, 누르면 안내만
+                if (guestOnly)
+                  GoogleSignInButton(
+                    label: 'Google 계정으로 시작하기',
+                    onPressed: _busy ? null : _googleBlocked,
+                    blockedLook: true,
+                  )
+                else
+                  GoogleSignInButton(label: 'Google 계정으로 시작하기', onPressed: _busy ? null : _signIn),
+                SizedBox(height: guestOnly ? 10 : 2),
                 // 게스트(익명 계정, D-054): 크레딧 3개, 30일 뒤 삭제
-                TextButton(
-                  onPressed: _busy ? null : _signInAsGuest,
-                  style: TextButton.styleFrom(
-                    foregroundColor: c.loginInk,
-                    minimumSize: const Size.fromHeight(40),
-                    padding: EdgeInsets.zero,
-                    textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                if (guestOnly)
+                  OutlinedButton(
+                    onPressed: _busy ? null : _signInAsGuest,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: c.loginInk,
+                      side: BorderSide(color: c.loginInk, width: 1.5),
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size.fromHeight(48),
+                      textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                    ),
+                    child: const Text('로그인 없이 둘러보기'),
+                  )
+                else
+                  TextButton(
+                    onPressed: _busy ? null : _signInAsGuest,
+                    style: TextButton.styleFrom(
+                      foregroundColor: c.loginInk,
+                      minimumSize: const Size.fromHeight(40),
+                      padding: EdgeInsets.zero,
+                      textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    ),
+                    child: const Text('로그인 없이 둘러보기'),
                   ),
-                  child: const Text('로그인 없이 둘러보기'),
-                ),
+                if (guestOnly) const SizedBox(height: 6),
                 Text(
                   '게스트 정보는 30일 뒤 삭제됩니다.',
                   textAlign: TextAlign.center,

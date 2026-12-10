@@ -481,6 +481,25 @@ class ReminderService extends ChangeNotifier {
     await _schedule();
   }
 
+  /// 시연 초기화(booth-kiosk-build-1218-spec §5): 예약을 모두 거두고 기본 설정(켬·기본 시점)으로 돌아간다.
+  /// 기기 기록은 부른 쪽이 지운다. 다음 로그인에서 목록을 받을 때까지 예약을 건드리지 않는다.
+  Future<void> resetForDemo() async {
+    _enabled = true;
+    _timings = defaultReminderTimings;
+    _muted = {};
+    _saved = const [];
+    _shared = const [];
+    _savedKnown = false;
+    _lastSignature = null;
+    await _chain;
+    try {
+      await notifier.replaceAll(const []);
+    } catch (_) {
+      // 거두지 못해도 초기화는 이어 간다
+    }
+    _notify();
+  }
+
   /// 지원 건 기록이 바뀔 때마다 다시 맞춘다.
   void attach(ApplicationCaseStore cases) {
     _cases?.removeListener(_onCases);
