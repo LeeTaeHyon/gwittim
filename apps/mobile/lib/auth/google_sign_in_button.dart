@@ -5,12 +5,15 @@ import 'package:flutter/material.dart';
 /// 흰 바탕, #747775 1px 안쪽 테두리, #1F1F1F 글자, 표준 'G' 로고(크기·색 변경 금지), 왼쪽 12 / 로고 뒤 10 / 글자 뒤 12.
 /// 글꼴은 가이드의 Google Sans 대신 Android 기본 글꼴(Roboto)을 쓴다.
 class GoogleSignInButton extends StatelessWidget {
-  const GoogleSignInButton({super.key, required this.label, required this.onPressed});
+  const GoogleSignInButton({super.key, required this.label, required this.onPressed, this.blockedLook = false});
 
   final String label;
 
   /// null이면 비활성 (가이드: 내용 38% 불투명)
   final VoidCallback? onPressed;
+
+  /// 시연 모드에서 막힌 모양(비활성과 같은 회색). 누름은 받아 [onPressed]로 안내를 띄운다
+  final bool blockedLook;
 
   static const _fill = Color(0xFFFFFFFF);
   static const _stroke = Color(0xFF747775);
@@ -21,9 +24,10 @@ class GoogleSignInButton extends StatelessWidget {
     const shape = StadiumBorder(side: BorderSide(color: _stroke));
     return Semantics(
       button: true,
-      enabled: onPressed != null,
+      enabled: onPressed != null && !blockedLook,
+      label: blockedLook ? '사용할 수 없음' : null,
       child: Material(
-        color: _fill,
+        color: blockedLook ? const Color(0xFFE3E3E3) : _fill,
         shape: shape,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -32,7 +36,7 @@ class GoogleSignInButton extends StatelessWidget {
           child: SizedBox(
             height: 56,
             child: Opacity(
-              opacity: onPressed == null ? 0.38 : 1,
+              opacity: onPressed == null || blockedLook ? 0.38 : 1,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(

@@ -103,7 +103,7 @@ const _categoryNames = {
 /// 첫 실행 시작 장면(§2). 로고 인트로부터 끝 전환까지 [progress](0~1, 11.5초) 한 줄로 그린다.
 /// 장면 안의 저장·준비·신청은 기기에 쓰지 않는 예시 저장소에만 남는다.
 class IntroScene extends StatefulWidget {
-  const IntroScene({super.key, required this.progress, required this.toLogin, required this.onSkip});
+  const IntroScene({super.key, required this.progress, required this.toLogin, required this.onSkip, this.skipAnytime = false});
 
   final Animation<double> progress;
 
@@ -112,6 +112,9 @@ class IntroScene extends StatefulWidget {
 
   /// 로고 구간 뒤 화면을 누름
   final VoidCallback onSkip;
+
+  /// 언제 눌러도 [onSkip]을 부른다(시연 설정의 반복, booth-kiosk-build-1218-spec §6)
+  final bool skipAnytime;
 
   @override
   State<IntroScene> createState() => _IntroSceneState();
@@ -279,7 +282,7 @@ class _IntroSceneState extends State<IntroScene> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () {
-              if (t >= SceneTime.skippableFrom && t < SceneTime.end) widget.onSkip();
+              if (widget.skipAnytime || (t >= SceneTime.skippableFrom && t < SceneTime.end)) widget.onSkip();
             },
             child: ExcludeSemantics(
               child: IgnorePointer(

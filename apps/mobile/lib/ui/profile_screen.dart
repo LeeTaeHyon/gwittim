@@ -4,9 +4,11 @@ import '../data/models.dart';
 import '../data/reminders.dart';
 import '../data/repository.dart';
 import 'app_info.dart';
+import 'booth.dart';
 import 'common.dart';
 import 'components.dart';
 import 'credits_screen.dart';
+import 'first_tips.dart' show FirstTipScope;
 import 'format.dart';
 import 'guest_scope.dart';
 import 'intro.dart' show IntroScope;
@@ -485,7 +487,179 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ),
           ),
         ),
+        // 부스 전시용 시연 설정(booth-kiosk-build-1218-spec §2). 시연용 빌드에만
+        if (boothUi) ...[
+          const SizedBox(height: 32),
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 24), child: SectionTitle('시연 설정')),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: GwCard(
+              child: ListenableBuilder(
+                listenable: BoothSettings.instance,
+                builder: (context, _) => _boothSection(BoothSettings.instance),
+              ),
+            ),
+          ),
+        ],
       ],
+    );
+  }
+
+  Widget _boothSection(BoothSettings booth) {
+    final c = context.gw;
+    final caption = captionStyle(context);
+    final guest = GuestScope.of(context);
+    // 로그인 화면 없이 도는 실행(샘플 자료 등)은 계정이 없어 기기만 지운다
+    final canReset = guest || widget.onSignOut == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SwitchRow(
+          title: '게스트로만 시작',
+          detail: '로그인 화면의 Google 버튼을 막습니다.',
+          value: booth.guestOnly,
+          onChanged: booth.setGuestOnly,
+        ),
+        _SwitchRow(
+          title: '시작 장면 반복',
+          detail: '로그인 전에는 시작 장면을 계속 틉니다.',
+          value: booth.loop,
+          onChanged: booth.setLoop,
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Divider(height: 1, color: c.line),
+        ),
+        _RoundButton(
+          label: '시연 초기화',
+          background: canReset ? c.urgentSoft : c.chip,
+          foreground: canReset ? c.urgent : c.muted,
+          onPressed: canReset ? _boothReset : _boothResetBlocked,
+        ),
+        const SizedBox(height: 10),
+        GuideText(
+          canReset ? '게스트 기록과 이 기기의 저장·알림을 지웁니다.' : '게스트로 시작한 뒤 씁니다.',
+          style: caption,
+        ),
+        if (booth.refillOff) ...[
+          const SizedBox(height: 8),
+          GuideText('서버 시연 채우기 꺼짐', style: caption.copyWith(color: c.urgent)),
+        ],
+      ],
+    );
+  }
+
+  void _boothResetBlocked() {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('게스트로 시작한 뒤 씁니다.')));
+  }
+
+  /// 시연 초기화(§5): 확인 → 게스트 서버 기록·익명 계정 삭제 → 기기 알림·저장값 지우기.
+  /// 서버 삭제가 실패해도 기기 쪽은 지운다. 계정이 지워지면 로그인 화면(반복이 켜져 있으면 시작 장면)으로 바뀐다.
+  Future<void> _boothReset() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final reminders = context.getInheritedWidgetOfExactType<ReminderScope>()?.notifier;
+    final tips = FirstTipScope.read(context);
+    final delete = widget.onDeleteAccount;
+    if (_withdrawing || await _confirmBoothReset() != true || !mounted) return;
+    setState(() => _withdrawing = true);
+    var serverOk = true;
+    try {
+      if (delete != null) serverOk = await delete();
+    } catch (_) {
+      serverOk = false;
+    }
+    await resetBoothDevice(reminders: reminders, tips: tips);
+    if (!serverOk) {
+      // 상세 오류는 화면에 보여주지 않는다 (SPEC §10)
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(keepAll('게스트 기록을 지우지 못했습니다. 잠시 후 다시 시도해 주세요.'))));
+    }
+    if (mounted) setState(() => _withdrawing = false);
+  }
+
+  Future<bool?> _confirmBoothReset() {
+    final c = context.gw;
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: c.card,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(
+          '처음 상태로 되돌리시겠습니까?',
+          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.ink),
+        ),
+        content: Text(
+          keepAll('이 게스트의 저장·넘긴 공고·알림이 지워집니다.'),
+          style: TextStyle(fontSize: 15, height: 1.5, color: c.body),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('취소')),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: TextButton.styleFrom(foregroundColor: c.urgent),
+            child: const Text('되돌리기'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 시연 설정의 켬끔 줄. 마감 알림 줄과 같은 모양
+class _SwitchRow extends StatelessWidget {
+  const _SwitchRow({required this.title, required this.detail, required this.value, required this.onChanged});
+
+  final String title;
+  final String detail;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    return Semantics(
+      container: true,
+      toggled: value,
+      label: title,
+      onTap: () => onChanged(!value),
+      excludeSemantics: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => onChanged(!value),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 52),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink)),
+                    const SizedBox(height: 2),
+                    GuideText(detail, style: TextStyle(fontSize: 13, height: 1.5, color: c.muted)),
+                  ],
+                ),
+              ),
+              ExcludeSemantics(
+                child: Switch(
+                  value: value,
+                  onChanged: onChanged,
+                  activeTrackColor: c.cta,
+                  activeThumbColor: c.onCta,
+                  inactiveTrackColor: c.line,
+                  inactiveThumbColor: c.card,
+                  trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

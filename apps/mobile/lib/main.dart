@@ -15,6 +15,7 @@ import 'data/reminders.dart';
 import 'data/repository.dart';
 import 'data/shared_notices.dart';
 import 'ui/app_info.dart';
+import 'ui/booth.dart';
 import 'ui/briefing_data.dart';
 import 'ui/calendar_screen.dart';
 import 'ui/common.dart';
@@ -103,8 +104,14 @@ Future<void> main() async {
   }
   await Firebase.initializeApp();
   await FirebaseAuthService.initializeGoogle();
+  final signedOut = FirebaseAuthService.signedOut();
+  // 부스 전시용 시연 설정(booth-kiosk-build-1218-spec). 시연용 빌드에서만 읽는다
+  if (boothUi) {
+    _booth = BoothSettings.instance = await BoothSettings.load();
+    _booth!.signedOut = signedOut;
+  }
   _run(
-    toLogin: FirebaseAuthService.signedOut(),
+    toLogin: signedOut,
     AuthGate(
       auth: FirebaseAuthService(),
       repositoryFor: (tokenProvider) =>
@@ -120,6 +127,7 @@ Future<void> main() async {
 /// 시작 인트로를 씌워 실행한다 (D-011).
 /// [source]가 있으면 dev 서버가 아닌 자료로 도는 실행이라 왼쪽 위에 띠로 표시한다.
 late final FirstTips _tips;
+BoothSettings? _booth;
 
 void _run(Widget app, {String? source, bool toLogin = false}) {
   // 첫 실행이면 로고 인트로가 시작 장면으로 이어진다(intro-scene-1205-spec). 본 기록은 말풍선 기록과 같은 곳에 둔다
@@ -127,6 +135,7 @@ void _run(Widget app, {String? source, bool toLogin = false}) {
     scene: !_tips.seen(FirstTipId.introScene),
     onSceneSeen: () => _tips.markSeen(FirstTipId.introScene),
     toLogin: toLogin,
+    booth: _booth,
     child: FirstTipScope(notifier: _tips, child: app),
   );
   runApp(source == null ? child : DataSourceBanner(label: source, child: child));
