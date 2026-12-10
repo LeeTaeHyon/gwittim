@@ -278,7 +278,6 @@ class _Balance extends StatelessWidget {
                     // 채우면 숫자·'최대 보유'·칸 색이 220ms에 바뀐다
                     GwSwap(
                       id: credits.balance,
-                      fadeOutOnly: true,
                       child: Text(
                         '${credits.balance} / ${Credits.max}',
                         style: TextStyle(

@@ -1175,7 +1175,6 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                 child: ExcludeSemantics(
                   child: GwSwap(
                     id: count,
-                    fadeOutOnly: true,
                     alignment: AlignmentDirectional.centerEnd,
                     child: Text('$count/$_maxPicks개 선택', style: caption),
                   ),

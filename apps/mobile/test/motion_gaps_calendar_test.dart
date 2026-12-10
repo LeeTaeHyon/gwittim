@@ -37,7 +37,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('day-10-30')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
-    // 중간: 새 목록 줄은 반쯤 투명, 제목은 옛것과 새것이 함께 보임
+    // 중간: 새 목록 줄은 반쯤 투명, 제목은 옛것이 사라지는 중(새것은 뒤 절반에 나타남)
     final fades = find
         .ancestor(of: findText(projectTitle), matching: find.byType(FadeTransition))
         .evaluate()
@@ -60,7 +60,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     expect(find.byKey(const ValueKey('day-10-30')), findsNothing);
     final during = tester.getCenter(find.byKey(const ValueKey('day-11-14'))).dx;
-    expect(find.text('2026년 10월'), findsOneWidget); // 달 이름은 옛것이 흐려지는 중
+    expect(find.text('2026년 10월'), findsOneWidget); // 달 이름은 옛것이 사라지는 중
     expect(find.text('2026년 11월'), findsOneWidget);
 
     await tester.pumpAndSettle();
@@ -75,6 +75,34 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     expect(tester.getCenter(find.byKey(const ValueKey('day-10-17'))).dx, lessThan(before - 5));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('옆으로 밀어 달을 넘길 때 오른쪽 위 \'N월 마감\' 글과 달 이름이 겹쳐 보이지 않는다', (tester) async {
+    await openCalendar(tester);
+    double opacity(Finder f) => f.evaluate().isEmpty
+        ? 0
+        : tester.widget<Opacity>(find.ancestor(of: f, matching: find.byType(Opacity)).first).opacity;
+    final oldHead = findTextContaining('10월 마감');
+    final newHead = findTextContaining('11월 마감');
+    final oldMonth = find.text('2026년 10월');
+    final newMonth = find.text('2026년 11월');
+    expect(oldHead, findsOneWidget);
+
+    await tester.fling(find.byKey(const ValueKey('day-10-14')), const Offset(-300, 0), 1500);
+    await tester.pump();
+    var sawNew = false;
+    for (var ms = 0; ms < 400; ms += 20) {
+      await tester.pump(const Duration(milliseconds: 20));
+      final (a, b) = (opacity(oldHead), opacity(newHead));
+      final (m, n) = (opacity(oldMonth), opacity(newMonth));
+      expect(a == 0 || b == 0, isTrue, reason: '$ms ms 머리: $a / $b');
+      expect(m == 0 || n == 0, isTrue, reason: '$ms ms 달 이름: $m / $n');
+      sawNew = sawNew || b > 0;
+    }
+    expect(sawNew, isTrue);
+    await tester.pumpAndSettle();
+    expect(oldHead, findsNothing);
+    expect(newHead, findsOneWidget);
   });
 
   testWidgets('애니메이션 줄이기: 달·날짜가 바로 바뀜', (tester) async {

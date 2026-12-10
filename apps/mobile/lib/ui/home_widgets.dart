@@ -204,9 +204,9 @@ class HomeBriefCapsule extends StatelessWidget {
             children: [
               badge,
               const SizedBox(width: 8),
-              // 수가 바뀌면 옛 글만 흐려지고 새 글은 바로 보인다
+              // 수가 바뀌면 옛 글이 사라진 뒤 새 글이 나타난다
               Expanded(
-                child: GwSwap(id: (due, news), fadeOutOnly: true, child: text),
+                child: GwSwap(id: (due, news), child: text),
               ),
               // 브리핑이 비면 › 가 폭을 접으며 흐려진다
               GwReveal(

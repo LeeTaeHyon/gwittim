@@ -882,7 +882,6 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     padding: const EdgeInsets.only(top: 2),
                     child: GwSwap(
                       id: (common, n, rows.length),
-                      fadeOutOnly: true,
                       child: Text(
                         keepAll(n == rows.length ? '$common 관련' : '$common 관련 $n건'),
                         style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w500, color: c.accent),

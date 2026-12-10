@@ -655,12 +655,8 @@ class CalendarScreenState extends State<CalendarScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          // 달·건수가 바뀌면 옛 글자만 흐려진다(제목 '달력'은 같은 글자라 그대로 보임)
-          GwSwap(
-            id: '${_month.month}-$inMonth',
-            fadeOutOnly: true,
-            child: ScreenHeader('달력', trailing: '${_month.month}월 마감 $inMonth건'),
-          ),
+          // 달·건수가 바뀌면 오른쪽 글만 바뀐다(ScreenHeader 안의 GwSwap). 제목 '달력'은 그대로
+          ScreenHeader('달력', trailing: '${_month.month}월 마감 $inMonth건'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: GwCard(

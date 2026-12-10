@@ -146,12 +146,19 @@ void main() {
       still: still,
     );
 
-    testWidgets('글자가 바뀌면 잠깐 둘 다 보이며 서로 흐려진다', (tester) async {
+    testWidgets('글자가 바뀌면 옛 글이 사라진 뒤 새 글이 나타나고, 둘이 함께 보이는 때가 없다', (tester) async {
+      double opacity(String text) =>
+          tester.widget<Opacity>(find.ancestor(of: find.text(text), matching: find.byType(Opacity)).first).opacity;
       await tester.pumpWidget(swap(false));
       await tester.pumpWidget(swap(true));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('알림이 옵니다'), findsOneWidget);
-      expect(find.text('허용해야 합니다'), findsOneWidget);
+      for (var ms = 0; ms < 220; ms += 20) {
+        await tester.pump(const Duration(milliseconds: 20));
+        final before = opacity('알림이 옵니다');
+        final after = opacity('허용해야 합니다');
+        expect(before == 0 || after == 0, isTrue, reason: '$ms ms: $before / $after');
+        if (ms == 40) expect(before, greaterThan(0));
+        if (ms == 160) expect(after, greaterThan(0));
+      }
       await tester.pumpAndSettle();
       expect(find.text('알림이 옵니다'), findsNothing);
       expect(find.text('허용해야 합니다'), findsOneWidget);

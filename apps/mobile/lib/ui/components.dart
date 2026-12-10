@@ -210,7 +210,7 @@ abstract final class GwMotion {
   /// 켜고 끄면 생기는 칸이 펼쳐지고 접힘
   static const reveal = Duration(milliseconds: 220);
 
-  /// 같은 자리 글자·내용이 서로 흐려지며 바뀜
+  /// 같은 자리 글자·내용이 바뀜(옛 글이 사라진 뒤 새 글이 나타남)
   static const swap = Duration(milliseconds: 220);
 
   /// 고른 칩·줄의 바탕·글자 색
@@ -486,23 +486,23 @@ class GwSize extends StatelessWidget {
   }
 }
 
-/// 같은 자리 글자·내용이 바뀔 때 서로 흐려지고(220ms) 크기가 따라 바뀐다. [id]가 바뀌어야 움직인다.
-/// [fadeOutOnly]면 새 내용은 바로 그리고 옛 내용만 그 위에서 흐려진다. 제목 옆 건수처럼 대부분이 같은 글이면
-/// 같은 글자가 반쯤 흐려 보이지 않는다.
-/// 처음 그릴 때는 움직이지 않고, 애니메이션 줄이기 설정이면 바로 바뀐다.
+/// 같은 자리 글자·내용이 바뀔 때(220ms) 옛 글이 앞 절반에 흐려져 사라지고, 새 글이 뒤 절반에 나타난다.
+/// 두 글이 겹쳐 보이지 않는다(12/11 팀장: 달력을 넘길 때 오른쪽 위 글자가 겹침). 크기는 따라 바뀐다.
+/// [id]가 바뀌어야 움직인다. 처음 그릴 때는 움직이지 않고, 애니메이션 줄이기 설정이면 바로 바뀐다.
 class GwSwap extends StatelessWidget {
   const GwSwap({
     super.key,
     required this.id,
     required this.child,
     this.alignment = AlignmentDirectional.topStart,
-    this.fadeOutOnly = false,
   });
 
   final Object? id;
   final Widget child;
   final AlignmentGeometry alignment;
-  final bool fadeOutOnly;
+
+  /// 들어오는 쪽은 0→1, 나가는 쪽은 1→0으로 같은 값이 흐르므로 0.5 위에서만 보이게 하면 차례로 바뀐다
+  static double _through(double t) => t <= 0.5 ? 0 : Curves.easeOutCubic.transform((t - 0.5) * 2);
 
   @override
   Widget build(BuildContext context) {
@@ -514,27 +514,13 @@ class GwSwap extends StatelessWidget {
       alignment: alignment,
       child: AnimatedSwitcher(
         duration: GwMotion.swap,
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeOutCubic,
-        // 들어올 때 만든 전환이 나갈 때도 그대로 쓰이므로, fadeOutOnly는 같은 전환 안에서 나갈 때만 흐린다
-        transitionBuilder: (child, animation) => fadeOutOnly
-            ? AnimatedBuilder(
-                animation: animation,
-                builder: (_, child) => Opacity(
-                  opacity: switch (animation.status) {
-                    AnimationStatus.reverse || AnimationStatus.dismissed => animation.value,
-                    _ => 1,
-                  },
-                  child: child,
-                ),
-                child: child,
-              )
-            : FadeTransition(opacity: animation, child: child),
-        layoutBuilder: (current, previous) => Stack(
-          alignment: alignment,
-          fit: StackFit.passthrough,
-          children: fadeOutOnly ? [?current, ...previous] : [...previous, ?current],
+        transitionBuilder: (child, animation) => AnimatedBuilder(
+          animation: animation,
+          builder: (_, child) => Opacity(opacity: _through(animation.value), child: child),
+          child: child,
         ),
+        layoutBuilder: (current, previous) =>
+            Stack(alignment: alignment, fit: StackFit.passthrough, children: [...previous, ?current]),
         child: KeyedSubtree(key: key, child: child),
       ),
     );
@@ -829,7 +815,7 @@ class SectionTitle extends StatelessWidget {
       style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.ink, letterSpacing: -0.4),
     );
     // 건수가 바뀌면(저장·신청 완료) 옛 숫자가 흐려지며 바뀐다
-    final title = GwSwap(id: count, fadeOutOnly: true, child: text);
+    final title = GwSwap(id: count, child: text);
     if (trailing == null) return Row(children: [Expanded(child: title)]);
     // 큰 글꼴에서 제목과 오른쪽 글이 한 줄에 안 들어가면 오른쪽 글을 아랫줄로 보낸다.
     // Row + Expanded면 제목 칸이 좁아져 '다가오는 마/감'처럼 어절 중간에서 끊긴다.
@@ -873,11 +859,10 @@ class ScreenHeader extends StatelessWidget {
                 ),
               ),
             ),
-            // 건수가 바뀌면(지우기·저장 취소) 옛 글이 흐려지며 바뀐다
+            // 건수·달이 바뀌면(지우기·저장 취소·달 넘김) 옛 글이 사라진 뒤 새 글이 나타난다
             if (trailing != null)
               GwSwap(
                 id: trailing,
-                fadeOutOnly: true,
                 alignment: AlignmentDirectional.centerEnd,
                 child: Text(trailing!, style: TextStyle(fontSize: 14, color: c.muted)),
               ),
