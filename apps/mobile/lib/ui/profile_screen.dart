@@ -379,7 +379,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     child: Divider(height: 1, color: c.line),
                   ),
                   _ReminderRow(service: reminders),
-                  if (reminders.enabled) _ReminderTimings(service: reminders),
+                  GwReveal(child: reminders.enabled ? _ReminderTimings(service: reminders) : null),
                 ],
                 if (widget.onSignOut != null && GuestScope.of(context)) ...[
                   Padding(
@@ -465,10 +465,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   padding: const EdgeInsets.only(top: 20, bottom: 4),
                   child: Divider(height: 1, color: c.line),
                 ),
-                if (data.profile?.agentConsent != null) ...[
-                  _InfoRow(label: 'AI 상세 분석 동의 철회', onTap: () => _withdrawConsent(data)),
-                  Divider(height: 1, color: c.line),
-                ],
+                // 동의를 거두면 줄이 접히며 사라진다
+                GwReveal(
+                  child: data.profile?.agentConsent != null
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _InfoRow(label: 'AI 상세 분석 동의 철회', onTap: () => _withdrawConsent(data)),
+                            Divider(height: 1, color: c.line),
+                          ],
+                        )
+                      : null,
+                ),
                 const _InfoRow(label: '버전', value: appVersion),
                 Divider(height: 1, color: c.line),
                 // 시연 영상을 다시 찍을 때 앱을 지우지 않고 첫 실행 장면을 다시 본다(intro-scene-1205-spec §8-2).
@@ -690,10 +698,16 @@ class _CreditRow extends StatelessWidget {
               future: future,
               builder: (context, snapshot) {
                 final credits = snapshot.data;
-                if (credits == null) return const SizedBox.shrink();
-                return Text(
-                  '${credits.balance} / ${Credits.max}',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.sub),
+                // 숫자가 오거나 바뀌면 흐려지며 나타난다
+                return GwSwap(
+                  id: credits?.balance,
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: credits == null
+                      ? const SizedBox.shrink()
+                      : Text(
+                          '${credits.balance} / ${Credits.max}',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.sub),
+                        ),
                 );
               },
             ),
@@ -873,6 +887,7 @@ const _suggestedPicks = 3;
 class _ProfileEditScreenState extends State<ProfileEditScreen> {
   late String? _universityId = widget.profile?.universityId;
   late String? _majorId = widget.profile?.majorId;
+
   /// 학교를 바꿔 학과 선택을 지웠을 때 학과 칸 아래 안내를 보인다
   bool _majorCleared = false;
   late int? _grade = widget.profile?.grade;
@@ -975,11 +990,15 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!intro)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
-                child: _StepDots(step: _step, count: _steps.length),
-              ),
+            // '시작하기'를 누르면 단계 점 줄이 펼쳐진다
+            GwReveal(
+              child: intro
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
+                      child: _StepDots(step: _step, count: _steps.length),
+                    ),
+            ),
             Expanded(
               child: AnimatedSwitcher(
                 duration: still ? Duration.zero : const Duration(milliseconds: 320),
@@ -999,24 +1018,28 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
         bottomNavigationBar: SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-            child: intro
-                ? Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      FilledButton(onPressed: () => _go(0), child: const Text('시작하기')),
-                      const SizedBox(height: 4),
-                      TextButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        style: TextButton.styleFrom(foregroundColor: c.sub),
-                        child: const Text('나중에 입력'),
-                      ),
-                    ],
-                  )
-                : FilledButton(
-                    onPressed: _saving || _overLimit ? null : (last ? _save : () => _go(_step + 1)),
-                    child: Text(last ? '저장하기' : '다음'),
-                  ),
+            child: GwSwap(
+              id: intro,
+              alignment: Alignment.bottomCenter,
+              child: intro
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        FilledButton(onPressed: () => _go(0), child: const Text('시작하기')),
+                        const SizedBox(height: 4),
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          style: TextButton.styleFrom(foregroundColor: c.sub),
+                          child: const Text('나중에 입력'),
+                        ),
+                      ],
+                    )
+                  : FilledButton(
+                      onPressed: _saving || _overLimit ? null : (last ? _save : () => _go(_step + 1)),
+                      child: GwSwap(id: last, alignment: Alignment.center, child: Text(last ? '저장하기' : '다음')),
+                    ),
+            ),
           ),
         ),
       ),
@@ -1064,31 +1087,36 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                 },
               ),
             ),
-            if (unlisted)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text('학교 공지는 지원 학교 학생에게만 보입니다. 교외 공모전은 그대로 추천됩니다.', style: caption),
-              )
-            else
-              _PickRow(
-                label: '학과',
-                value: names[_majorId],
-                onTap: () => _pick(
-                  title: '학과',
-                  items: majors,
-                  selected: _majorId,
-                  allowNone: true,
-                  onPicked: (id) {
-                    _majorId = id;
-                    _majorCleared = false;
-                  },
-                ),
-              ),
-            if (!unlisted && _majorCleared)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text('학교가 바뀌어 학과 선택을 지웠습니다. 학과를 다시 골라 주세요.', style: caption),
-              ),
+            GwSwap(
+              id: unlisted,
+              child: unlisted
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text('학교 공지는 지원 학교 학생에게만 보입니다. 교외 공모전은 그대로 추천됩니다.', style: caption),
+                    )
+                  : _PickRow(
+                      label: '학과',
+                      value: names[_majorId],
+                      onTap: () => _pick(
+                        title: '학과',
+                        items: majors,
+                        selected: _majorId,
+                        allowNone: true,
+                        onPicked: (id) {
+                          _majorId = id;
+                          _majorCleared = false;
+                        },
+                      ),
+                    ),
+            ),
+            GwReveal(
+              child: !unlisted && _majorCleared
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text('학교가 바뀌어 학과 선택을 지웠습니다. 학과를 다시 골라 주세요.', style: caption),
+                    )
+                  : null,
+            ),
             const SizedBox(height: 18),
             const _FieldLabel('학년'),
             const SizedBox(height: 8),
@@ -1144,13 +1172,20 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
             if (count != null)
               Semantics(
                 label: '$_maxPicks개 중 $count개 선택',
-                child: ExcludeSemantics(child: Text('$count/$_maxPicks개 선택', style: caption)),
+                child: ExcludeSemantics(
+                  child: GwSwap(
+                    id: count,
+                    fadeOutOnly: true,
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: Text('$count/$_maxPicks개 선택', style: caption),
+                  ),
+                ),
               ),
           ],
         ),
         const SizedBox(height: 6),
         Text(keepAll(detail), style: caption),
-        if (count != null && count > _suggestedPicks) _PickLimitNote(count: count),
+        GwReveal(child: count != null && count > _suggestedPicks ? _PickLimitNote(count: count) : null),
         const SizedBox(height: 16),
         body,
       ],
@@ -1342,11 +1377,14 @@ class _ReminderRow extends StatelessWidget {
                   children: [
                     Text('마감 알림', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.ink)),
                     const SizedBox(height: 2),
-                    GuideText(
-                      denied
-                          ? '기기 설정에서 귀띔 알림을 허용해야 알림이 옵니다.'
-                          : '저장하거나 넘긴 공고에 알림이 옵니다. 알림 예약은 이 기기에만 저장됩니다.',
-                      style: TextStyle(fontSize: 13, height: 1.5, color: denied ? c.urgent : c.muted),
+                    GwSwap(
+                      id: denied,
+                      child: GuideText(
+                        denied
+                            ? '기기 설정에서 귀띔 알림을 허용해야 알림이 옵니다.'
+                            : '저장하거나 넘긴 공고에 알림이 옵니다. 알림 예약은 이 기기에만 저장됩니다.',
+                        style: TextStyle(fontSize: 13, height: 1.5, color: denied ? c.urgent : c.muted),
+                      ),
                     ),
                   ],
                 ),
@@ -1471,14 +1509,19 @@ class _PickRow extends StatelessWidget {
             Text(label, style: TextStyle(fontSize: 15, color: c.muted)),
             const SizedBox(width: 16),
             Expanded(
-              child: Text(
-                value ?? '선택 안 함',
-                textAlign: TextAlign.end,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: value == null ? FontWeight.w400 : FontWeight.w600,
-                  color: value == null ? c.muted : c.body,
+              // 고르면 '선택 안 함'과 이름이 서로 흐려지며 바뀐다
+              child: GwSwap(
+                id: value,
+                alignment: AlignmentDirectional.centerEnd,
+                child: Text(
+                  value ?? '선택 안 함',
+                  textAlign: TextAlign.end,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: value == null ? FontWeight.w400 : FontWeight.w600,
+                    color: value == null ? c.muted : c.body,
+                  ),
                 ),
               ),
             ),

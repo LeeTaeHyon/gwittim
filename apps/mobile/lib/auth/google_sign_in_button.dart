@@ -35,8 +35,13 @@ class GoogleSignInButton extends StatelessWidget {
           customBorder: shape,
           child: SizedBox(
             height: 56,
-            child: Opacity(
+            // 누르면(처리 중) 220ms에 흐려진다
+            child: AnimatedOpacity(
               opacity: onPressed == null || blockedLook ? 0.38 : 1,
+              duration: MediaQuery.maybeDisableAnimationsOf(context) == true
+                  ? Duration.zero
+                  : const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(

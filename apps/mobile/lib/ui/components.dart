@@ -45,7 +45,10 @@ class Pill extends StatelessWidget {
         c.category('scholarship'),
       ),
     };
-    return Container(
+    // 상태가 바뀌어 색이 달라지면 220ms에 바뀐다(처음 그릴 때는 그대로)
+    return AnimatedContainer(
+      duration: GwMotion.of(context, GwMotion.color),
+      curve: Curves.easeOutCubic,
       height: 26,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(13)),
@@ -200,6 +203,410 @@ class GwRise extends StatelessWidget {
   }
 }
 
+/// 화면 안에서 그 자리에 생기고 없어지는 것의 움직임 값(motion-gaps-1211). 시간은 ui-style §4 표의
+/// 비슷한 줄과 같다: 펼침·접힘은 목록 높이 변화(220ms), 글자 바뀜은 카드 안 내용 바뀜(220ms),
+/// 고른 칩 색은 지금 단계 이름 색(220ms).
+abstract final class GwMotion {
+  /// 켜고 끄면 생기는 칸이 펼쳐지고 접힘
+  static const reveal = Duration(milliseconds: 220);
+
+  /// 같은 자리 글자·내용이 서로 흐려지며 바뀜
+  static const swap = Duration(milliseconds: 220);
+
+  /// 고른 칩·줄의 바탕·글자 색
+  static const color = Duration(milliseconds: 220);
+
+  /// 애니메이션 줄이기 설정이면 0
+  static Duration of(BuildContext context, Duration d) =>
+      MediaQuery.maybeDisableAnimationsOf(context) == true ? Duration.zero : d;
+}
+
+/// 켜고 끄면 그 자리에서 펼쳐지고 접히는 칸. [child]가 null이면 접힌다.
+/// 펼칠 때는 높이(가로 [axis]면 폭)가 열리며 내용이 따라 나타나고, 접을 때는 내용이 흐려지며 닫힌다(아래·옆 내용은
+/// 밀려나고 돌아온다). 접히는 동안은 마지막 내용을 그리되 누를 수 없고 화면 읽기에서도 빠진다.
+/// 처음 그릴 때는 움직이지 않는다([appear]면 처음에도 펼쳐지며 나타남). 애니메이션 줄이기 설정이면 바로 바뀐다.
+class GwReveal extends StatefulWidget {
+  const GwReveal({
+    super.key,
+    required this.child,
+    this.duration = GwMotion.reveal,
+    this.axis = Axis.vertical,
+    this.appear = false,
+    this.onHidden,
+  });
+
+  final Widget? child;
+  final Duration duration;
+  final Axis axis;
+
+  /// 처음 그릴 때도 접힌 데서 펼쳐지며 나타날지(목록에 새로 생긴 줄)
+  final bool appear;
+
+  /// 움직여서 다 접힌 뒤 한 번 부른다(애니메이션 줄이기로 바로 접힌 때는 부르지 않음)
+  final VoidCallback? onHidden;
+
+  @override
+  State<GwReveal> createState() => _GwRevealState();
+}
+
+class _GwRevealState extends State<GwReveal> with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+  late final CurvedAnimation _size;
+  late final CurvedAnimation _fade;
+  Widget? _last;
+  bool _silent = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _last = widget.child;
+    _c = AnimationController(vsync: this, duration: widget.duration, value: widget.child == null ? 0 : 1)
+      ..addStatusListener((s) {
+        if (s != AnimationStatus.dismissed || !mounted) return;
+        // 다 접히면 마지막 내용을 트리에서 뺀다
+        setState(() => _last = null);
+        if (!_silent) widget.onHidden?.call();
+      });
+    _size = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+    _fade = CurvedAnimation(parent: _c, curve: const Interval(0.3, 1, curve: Curves.easeOutCubic));
+    _appearPending = widget.appear && widget.child != null;
+    if (_appearPending) _c.value = 0;
+  }
+
+  bool _appearPending = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // MediaQuery는 initState에서 읽을 수 없어 여기서 시작한다
+    if (!_appearPending) return;
+    _appearPending = false;
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      _c.value = 1;
+    } else {
+      _c.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(GwReveal old) {
+    super.didUpdateWidget(old);
+    _c.duration = widget.duration;
+    final show = widget.child != null;
+    if (show) _last = widget.child;
+    if (show == (old.child != null)) return;
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      _silent = true;
+      _c.value = show ? 1 : 0;
+      _silent = false;
+      if (!show) _last = null;
+    } else if (show) {
+      _c.forward();
+    } else {
+      _c.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _size.dispose();
+    _fade.dispose();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final child = widget.child ?? _last;
+    if (child == null) return const SizedBox.shrink();
+    final leaving = widget.child == null;
+    final vertical = widget.axis == Axis.vertical;
+    return IgnorePointer(
+      ignoring: leaving,
+      child: ExcludeSemantics(
+        excluding: leaving,
+        child: SizeTransition(
+          sizeFactor: _size,
+          axis: widget.axis,
+          // 시작 쪽에 붙인다(가운데 정렬이면 좁은 내용이 펼치는 동안 가운데로 밀려 보임)
+          alignment: vertical ? AlignmentDirectional.topStart : AlignmentDirectional.centerStart,
+          child: FadeTransition(opacity: _fade, child: child),
+        ),
+      ),
+    );
+  }
+}
+
+/// 열쇠(Key)가 있는 줄들의 목록. 사용자가 지우거나 저장해 줄이 빠지면 그 줄이 접히며 흐려지고(220ms) 아래 줄이
+/// 올라오며, 새로 생긴 줄은 펼쳐지며 나타난다. 처음 그릴 때와, 한 번에 4줄 이상 바뀔 때(새로 고침으로 목록이 크게
+/// 바뀜)는 움직이지 않고 바로 바꾼다. 애니메이션 줄이기 설정이면 바로 바뀐다.
+/// [children]은 모두 서로 다른 key를 가져야 한다. 줄 사이 간격은 [gap]으로 준다(빠지는 줄은 제 간격과 함께 접힘).
+class GwKeyedFlex extends StatefulWidget {
+  const GwKeyedFlex({
+    super.key,
+    required this.children,
+    this.direction = Axis.vertical,
+    this.gap = 0,
+    this.crossAxisAlignment = CrossAxisAlignment.stretch,
+  });
+
+  final List<Widget> children;
+  final Axis direction;
+  final double gap;
+  final CrossAxisAlignment crossAxisAlignment;
+
+  /// 이보다 많이 바뀌면 움직이지 않는다
+  static const maxAnimatedChanges = 3;
+
+  @override
+  State<GwKeyedFlex> createState() => _GwKeyedFlexState();
+}
+
+class _KeyedEntry {
+  _KeyedEntry(this.key, this.child, {this.appear = false});
+
+  final Key key;
+  Widget child;
+  bool leaving = false;
+  final bool appear;
+}
+
+class _GwKeyedFlexState extends State<GwKeyedFlex> {
+  late List<_KeyedEntry> _entries = _fresh();
+
+  List<_KeyedEntry> _fresh() => [for (final c in widget.children) _KeyedEntry(c.key!, c)];
+
+  @override
+  void didUpdateWidget(GwKeyedFlex old) {
+    super.didUpdateWidget(old);
+    assert(widget.children.every((c) => c.key != null), 'GwKeyedFlex의 줄에는 key가 있어야 합니다');
+    final next = widget.children;
+    final nextKeys = {for (final c in next) c.key!};
+    final shown = {for (final e in _entries) if (!e.leaving) e.key};
+    final changes = shown.where((k) => !nextKeys.contains(k)).length + nextKeys.where((k) => !shown.contains(k)).length;
+    if (changes == 0) {
+      // 줄은 그대로: 내용만 새로
+      final byKey = {for (final c in next) c.key!: c};
+      for (final e in _entries) {
+        if (byKey[e.key] case final c?) e.child = c;
+      }
+      final order = [for (final e in _entries) if (!e.leaving) e.key];
+      if (order.length == next.length && List.generate(order.length, (i) => order[i] == next[i].key).every((x) => x)) {
+        return;
+      }
+    }
+    if (changes > GwKeyedFlex.maxAnimatedChanges || MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      _entries = _fresh();
+      return;
+    }
+    // 새 순서대로 늘어놓되, 빠지는 줄은 원래 자리에 남겨 접는다
+    final prev = {for (final e in _entries) e.key: e};
+    final emitted = <Key>{};
+    final out = <_KeyedEntry>[];
+    var ni = 0;
+    void emitUntil(Key? stop) {
+      while (ni < next.length) {
+        final c = next[ni];
+        final k = c.key!;
+        if (k == stop) return;
+        ni++;
+        if (!emitted.add(k)) continue;
+        final e = prev[k];
+        out.add(e == null ? _KeyedEntry(k, c, appear: true) : (e..child = c..leaving = false));
+      }
+    }
+
+    for (final e in _entries) {
+      if (!nextKeys.contains(e.key)) {
+        out.add(e..leaving = true);
+        continue;
+      }
+      if (emitted.contains(e.key)) continue;
+      emitUntil(e.key);
+      if (ni < next.length) {
+        e
+          ..child = next[ni]
+          ..leaving = false;
+        ni++;
+        emitted.add(e.key);
+        out.add(e);
+      }
+    }
+    emitUntil(null);
+    _entries = out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vertical = widget.direction == Axis.vertical;
+    final lastShown = _entries.lastIndexWhere((e) => !e.leaving);
+    final d = GwMotion.of(context, GwMotion.reveal);
+    return Flex(
+      direction: widget.direction,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: widget.crossAxisAlignment,
+      children: [
+        for (final (i, e) in _entries.indexed)
+          GwReveal(
+            // 줄의 key를 그대로 쓰면 find.byKey 등에서 줄과 겹쳐 잡히므로 감싼 key를 쓴다
+            key: ValueKey<Key>(e.key),
+            axis: widget.direction,
+            appear: e.appear,
+            onHidden: () {
+              if (mounted) setState(() => _entries.remove(e));
+            },
+            child: e.leaving
+                ? null
+                : AnimatedPadding(
+                    duration: d,
+                    curve: Curves.easeOutCubic,
+                    padding: i < lastShown
+                        ? (vertical ? EdgeInsets.only(bottom: widget.gap) : EdgeInsetsDirectional.only(end: widget.gap))
+                        : EdgeInsets.zero,
+                    child: e.child,
+                  ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 크기가 바뀌면 220ms에 따라 바뀐다(아래·옆 내용이 툭 튀지 않게). 애니메이션 줄이기면 그대로 그린다.
+/// 0초 AnimatedSize는 레이아웃 중에 자기를 다시 더럽혀 단언에 걸리므로, 시간을 0으로 두지 않고 아예 빼고 그린다.
+class GwSize extends StatelessWidget {
+  const GwSize({super.key, required this.child, this.alignment = AlignmentDirectional.topStart});
+
+  final Widget child;
+  final AlignmentGeometry alignment;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return child;
+    return AnimatedSize(duration: GwMotion.reveal, curve: Curves.easeOutCubic, alignment: alignment, child: child);
+  }
+}
+
+/// 같은 자리 글자·내용이 바뀔 때 서로 흐려지고(220ms) 크기가 따라 바뀐다. [id]가 바뀌어야 움직인다.
+/// [fadeOutOnly]면 새 내용은 바로 그리고 옛 내용만 그 위에서 흐려진다. 제목 옆 건수처럼 대부분이 같은 글이면
+/// 같은 글자가 반쯤 흐려 보이지 않는다.
+/// 처음 그릴 때는 움직이지 않고, 애니메이션 줄이기 설정이면 바로 바뀐다.
+class GwSwap extends StatelessWidget {
+  const GwSwap({
+    super.key,
+    required this.id,
+    required this.child,
+    this.alignment = AlignmentDirectional.topStart,
+    this.fadeOutOnly = false,
+  });
+
+  final Object? id;
+  final Widget child;
+  final AlignmentGeometry alignment;
+  final bool fadeOutOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    final key = ValueKey(id);
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return KeyedSubtree(key: key, child: child);
+    return AnimatedSize(
+      duration: GwMotion.swap,
+      curve: Curves.easeOutCubic,
+      alignment: alignment,
+      child: AnimatedSwitcher(
+        duration: GwMotion.swap,
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeOutCubic,
+        // 들어올 때 만든 전환이 나갈 때도 그대로 쓰이므로, fadeOutOnly는 같은 전환 안에서 나갈 때만 흐린다
+        transitionBuilder: (child, animation) => fadeOutOnly
+            ? AnimatedBuilder(
+                animation: animation,
+                builder: (_, child) => Opacity(
+                  opacity: switch (animation.status) {
+                    AnimationStatus.reverse || AnimationStatus.dismissed => animation.value,
+                    _ => 1,
+                  },
+                  child: child,
+                ),
+                child: child,
+              )
+            : FadeTransition(opacity: animation, child: child),
+        layoutBuilder: (current, previous) => Stack(
+          alignment: alignment,
+          fit: StackFit.passthrough,
+          children: fadeOutOnly ? [?current, ...previous] : [...previous, ?current],
+        ),
+        child: KeyedSubtree(key: key, child: child),
+      ),
+    );
+  }
+}
+
+/// 내용이 통째로 바뀔 때(불러오는 중 → 결과, 오류 → 다시 불러오기, 고른 날의 목록) 새 내용만 220ms에 흐려진 상태로
+/// 나타난다. 옛 내용은 바로 감춘다(두 장을 겹쳐 흐리면 큰 화면에서 프레임이 끊김, ui-style §4 탭 화면 전환).
+/// 높이는 바로 바뀐다. [id]가 바뀌어야 움직인다. 애니메이션 줄이기면 바로 바뀐다.
+class GwFade extends StatelessWidget {
+  const GwFade({super.key, required this.id, required this.child});
+
+  final Object? id;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final keyed = KeyedSubtree(key: ValueKey(id), child: child);
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return keyed;
+    return AnimatedSwitcher(
+      duration: GwMotion.swap,
+      switchInCurve: Curves.easeOutCubic,
+      layoutBuilder: (current, previous) => current ?? const SizedBox.shrink(),
+      child: keyed,
+    );
+  }
+}
+
+/// 같은 자리 아이콘이 바뀔 때(빈 책갈피 ↔ 채운 책갈피, ⌄ ↔ 체크) 새 아이콘이 0.6배에서 커지며 나타나고 옛 아이콘은
+/// 작아지며 흐려진다(220ms, 튀지 않음). [id]가 바뀌어야 움직인다. 애니메이션 줄이기면 바로 바뀐다.
+class GwIconSwap extends StatelessWidget {
+  const GwIconSwap({super.key, required this.id, required this.child});
+
+  final Object? id;
+  final Widget child;
+
+  static final _scale = Tween<double>(begin: 0.6, end: 1);
+
+  @override
+  Widget build(BuildContext context) {
+    final keyed = KeyedSubtree(key: ValueKey(id), child: child);
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return keyed;
+    return AnimatedSwitcher(
+      duration: GwMotion.swap,
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeOutCubic,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(scale: _scale.animate(animation), child: child),
+      ),
+      child: keyed,
+    );
+  }
+}
+
+/// 펼침 화살표(⌄). 펼치면 반 바퀴 돌아 ⌃가 된다(220ms). 애니메이션 줄이기면 바로 바뀐다.
+class GwChevron extends StatelessWidget {
+  const GwChevron({super.key, required this.open, this.size = 18, this.color});
+
+  final bool open;
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => AnimatedRotation(
+    turns: open ? 0.5 : 0,
+    duration: GwMotion.of(context, GwMotion.swap),
+    curve: Curves.easeOutCubic,
+    child: Icon(Icons.expand_more_rounded, size: size, color: color),
+  );
+}
+
 /// 카드. bubble이면 말풍선 모양.
 class GwCard extends StatelessWidget {
   const GwCard({
@@ -317,7 +724,8 @@ class SoftButton extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(label),
+          // 글이 바뀌면('입력하기' → '고치기') 서로 흐려지며 폭이 따라 바뀐다
+          GwSwap(id: label, alignment: Alignment.center, child: Text(label)),
           if (icon != null) ...[const SizedBox(width: 2), Icon(icon, size: 18)],
         ],
       ),
@@ -339,7 +747,6 @@ class AnswerChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
-    final shape = StadiumBorder(side: BorderSide(color: selected ? c.cta : c.line));
     return Semantics(
       button: true,
       selected: selected,
@@ -350,25 +757,39 @@ class AnswerChip extends StatelessWidget {
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Material(
-            color: selected ? c.cta : c.card,
-            shape: shape,
-            child: InkWell(
-              customBorder: shape,
-              onTap: onTap,
-              // 글자 폭만큼만 차지한다(Container에 alignment를 주면 Wrap 안에서 한 줄을 다 채워 칩이 세로로 쌓였음)
-              child: Container(
-                height: 36,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Center(
-                  widthFactor: 1,
-                  child: Text(
-                    label,
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: selected ? c.onCta : c.body),
+          // 고르고 풀 때 바탕·테두리·글자 색이 220ms에 바뀐다(처음 그릴 때는 그대로)
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: selected ? 1 : 0),
+            duration: GwMotion.of(context, GwMotion.color),
+            curve: Curves.easeOutCubic,
+            builder: (context, t, _) {
+              final shape = StadiumBorder(side: BorderSide(color: Color.lerp(c.line, c.cta, t)!));
+              return Material(
+                color: Color.lerp(c.card, c.cta, t),
+                shape: shape,
+                animationDuration: Duration.zero,
+                child: InkWell(
+                  customBorder: shape,
+                  onTap: onTap,
+                  // 글자 폭만큼만 차지한다(Container에 alignment를 주면 Wrap 안에서 한 줄을 다 채워 칩이 세로로 쌓였음)
+                  child: Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Center(
+                      widthFactor: 1,
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Color.lerp(c.body, c.onCta, t),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),
@@ -398,15 +819,17 @@ class SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
-    final title = Text.rich(
+    final text = Text.rich(
       TextSpan(
-        text: text,
+        text: this.text,
         children: [
           if (count case final n?) TextSpan(text: ' $n', style: TextStyle(color: c.onChip)),
         ],
       ),
       style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.ink, letterSpacing: -0.4),
     );
+    // 건수가 바뀌면(저장·신청 완료) 옛 숫자가 흐려지며 바뀐다
+    final title = GwSwap(id: count, fadeOutOnly: true, child: text);
     if (trailing == null) return Row(children: [Expanded(child: title)]);
     // 큰 글꼴에서 제목과 오른쪽 글이 한 줄에 안 들어가면 오른쪽 글을 아랫줄로 보낸다.
     // Row + Expanded면 제목 칸이 좁아져 '다가오는 마/감'처럼 어절 중간에서 끊긴다.
@@ -450,7 +873,14 @@ class ScreenHeader extends StatelessWidget {
                 ),
               ),
             ),
-            if (trailing != null) Text(trailing!, style: TextStyle(fontSize: 14, color: c.muted)),
+            // 건수가 바뀌면(지우기·저장 취소) 옛 글이 흐려지며 바뀐다
+            if (trailing != null)
+              GwSwap(
+                id: trailing,
+                fadeOutOnly: true,
+                alignment: AlignmentDirectional.centerEnd,
+                child: Text(trailing!, style: TextStyle(fontSize: 14, color: c.muted)),
+              ),
             if (action case final a?) ...[const SizedBox(width: 4), a],
           ],
         ),

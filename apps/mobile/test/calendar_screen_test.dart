@@ -109,7 +109,7 @@ void main() {
     expect(find.bySemanticsLabel(RegExp(r'^10월 17일 토요일, 오늘')), findsOneWidget);
     final todayButton = find.widgetWithText(TextButton, '오늘');
     bool todayShown() =>
-        tester.widget<Visibility>(find.ancestor(of: todayButton, matching: find.byType(Visibility)).first).visible;
+        tester.widget<AnimatedOpacity>(find.ancestor(of: todayButton, matching: find.byType(AnimatedOpacity)).first).opacity == 1;
     expect(todayShown(), isFalse); // 이번 달이면 '오늘' 버튼은 자리만 차지한다
 
     // 10/30에는 맞춤 공고(발표회)가 있다

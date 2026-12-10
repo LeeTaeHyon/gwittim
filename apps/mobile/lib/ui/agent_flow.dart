@@ -14,9 +14,9 @@ import 'format.dart';
 import 'guest_scope.dart';
 import 'report_marks.dart';
 import 'intro_motion.dart';
-import 'logo.dart';
 import 'skeleton.dart';
 import 'theme.dart';
+import 'wait_steps.dart';
 
 // 상세 분석 흐름 (docs/agent-privacy-spec.md §5, §11):
 // 버튼 → (처음만) 동의 화면 → 질문 화면 → 기다리는 화면 → 리포트.
@@ -196,7 +196,10 @@ class _AgentConsentScreenState extends State<AgentConsentScreen> {
       appBar: GwTopBar(onClose: () => Navigator.of(context).pop(false)),
       body: FutureBuilder(
         future: _future,
-        builder: (context, snapshot) {
+        // 빈 화면 → 내용, 오류 → 다시 불러오기가 바뀔 때 새 내용만 흐려지며 나타난다
+        builder: (context, snapshot) => GwFade(
+          id: _loadStage(snapshot),
+          child: Builder(builder: (context) {
           if (snapshot.connectionState != ConnectionState.done) return const SizedBox.shrink();
           if (snapshot.hasError) {
             return MessageView.error(snapshot.error!, onRetry: () => setState(() => _future = _load()));
@@ -297,7 +300,8 @@ class _AgentConsentScreenState extends State<AgentConsentScreen> {
               ),
             ],
           );
-        },
+          }),
+        ),
       ),
     );
   }
@@ -426,7 +430,10 @@ class _AgentQuestionScreenState extends State<AgentQuestionScreen> {
       appBar: const GwTopBar(),
       body: FutureBuilder(
         future: _future,
-        builder: (context, snapshot) {
+        // 빈 화면 → 내용, 오류 → 다시 불러오기가 바뀔 때 새 내용만 흐려지며 나타난다
+        builder: (context, snapshot) => GwFade(
+          id: _loadStage(snapshot),
+          child: Builder(builder: (context) {
           if (snapshot.connectionState != ConnectionState.done) return const SizedBox.shrink();
           if (snapshot.hasError) {
             return MessageView.error(snapshot.error!, onRetry: () => setState(() => _future = _load()));
@@ -505,11 +512,16 @@ class _AgentQuestionScreenState extends State<AgentQuestionScreen> {
               ),
             ],
           );
-        },
+          }),
+        ),
       ),
     );
   }
 }
+
+/// 불러오는 중·오류·내용 단계(바뀔 때 [GwFade]가 새 내용을 흐리며 보임)
+Object _loadStage(AsyncSnapshot<Object?> s) =>
+    s.connectionState != ConnectionState.done ? 'wait' : (s.hasError ? 'error' : 'data');
 
 class _Question extends StatelessWidget {
   const _Question({
@@ -874,69 +886,17 @@ class _AgentWaitScreenState extends State<AgentWaitScreen> with TickerProviderSt
   /// '내 정보와 비교 중'에 보일 칩. 고른 답이 모두 비었으면 '공고 요구 사항 기준' 하나
   List<String> get _answers => widget.chips.isEmpty ? const ['공고 요구 사항 기준'] : (_answerNames ?? const []);
 
-  Widget _head(BuildContext context, bool still) {
-    final c = context.gw;
-    final text = _complete ? '분석 완료' : _steps[math.min(_step, _steps.length - 1)];
-    final style = TextStyle(fontSize: 21, height: 1.4, fontWeight: FontWeight.w700, letterSpacing: -0.5, color: c.ink);
-    final head = Padding(
-      padding: const EdgeInsets.fromLTRB(8, 8, 8, 14),
-      child: Row(
-        children: [
-          GwBubbleMark(height: 34, color: c.lime, dotColor: c.limeInk, dots: still ? null : _dots),
-          const SizedBox(width: 14),
-          Expanded(
-            child: AnimatedSwitcher(
-              duration: still ? Duration.zero : const Duration(milliseconds: 320),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeOutCubic,
-              layoutBuilder: (current, previous) =>
-                  Stack(alignment: Alignment.centerLeft, children: [...previous, ?current]),
-              transitionBuilder: (child, animation) {
-                final incoming = child.key == ValueKey(text);
-                return AnimatedBuilder(
-                  animation: animation,
-                  builder: (_, child) => Opacity(
-                    opacity: animation.value,
-                    // 새 글자는 아래에서 올라오고, 앞 글자는 위로 올라가며 사라진다
-                    child: Transform.translate(
-                      offset: Offset(0, (incoming ? 8 : -8) * (1 - animation.value)),
-                      child: child,
-                    ),
-                  ),
-                  child: child,
-                );
-              },
-              child: Text(text, key: ValueKey(text), style: style),
-            ),
-          ),
-        ],
-      ),
-    );
-    // 단계 줄과 같은 말을 두 번 읽지 않는다. 완료 때만 '분석 완료'를 한 번 읽는다.
-    return _complete
-        ? Semantics(liveRegion: true, container: true, label: '분석 완료', excludeSemantics: true, child: head)
-        : ExcludeSemantics(child: head);
-  }
+  Widget _head(BuildContext context, bool still) => WaitHead(
+    text: _complete ? '분석 완료' : _steps[math.min(_step, _steps.length - 1)],
+    complete: _complete,
+    dots: still ? null : _dots,
+  );
 
-  Widget _bar(BuildContext context) {
-    final c = context.gw;
-    return ExcludeSemantics(
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(2),
-        child: Container(
-          key: const ValueKey('analysis-progress'),
-          height: 4,
-          color: c.neutral,
-          alignment: Alignment.centerLeft,
-          child: AnimatedBuilder(
-            animation: Listenable.merge([_clock, _fill]),
-            builder: (_, _) =>
-                FractionallySizedBox(widthFactor: _progress.clamp(0.0, 1.0), child: ColoredBox(color: c.cta)),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _bar(BuildContext context) => WaitBar(
+    key: const ValueKey('analysis-progress'),
+    animation: Listenable.merge([_clock, _fill]),
+    progress: () => _progress,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -944,7 +904,10 @@ class _AgentWaitScreenState extends State<AgentWaitScreen> with TickerProviderSt
     final still = _still(context);
     return Scaffold(
       appBar: GwTopBar(title: widget.title),
-      body: switch (_error) {
+      // 실패 ↔ '다시 시도'로 진행 화면이 돌아올 때 새 화면만 흐려지며 나타난다
+      body: GwFade(
+        id: _error != null,
+        child: switch (_error) {
         final error? => _failure(error),
         _ => GestureDetector(
           // 마무리 장면 중에 누르면 바로 넘어간다
@@ -966,20 +929,20 @@ class _AgentWaitScreenState extends State<AgentWaitScreen> with TickerProviderSt
                   child: Column(
                     children: [
                       for (final (i, label) in _steps.indexed)
-                        _StepLine(
+                        WaitStepLine(
                           index: i,
                           label: label,
                           step: _step,
                           last: i == _steps.length - 1,
                           // 애니메이션 줄이기에서는 칩을 보이지 않는다(움직임으로만 나타나는 정보)
                           chips: switch (i) {
-                            0 when !still && _hints.isNotEmpty => _StepChips(
+                            0 when !still && _hints.isNotEmpty => WaitStepChips(
                               labels: _hints,
                               interval: const Duration(milliseconds: 1200),
                               marked: true,
                               passed: _step > 0,
                             ),
-                            1 when !still && _step >= 1 && _answers.isNotEmpty => _StepChips(
+                            1 when !still && _step >= 1 && _answers.isNotEmpty => WaitStepChips(
                               labels: _answers,
                               interval: const Duration(milliseconds: 400),
                               marked: false,
@@ -1014,143 +977,6 @@ class _AgentWaitScreenState extends State<AgentWaitScreen> with TickerProviderSt
           ),
         ),
       },
-    );
-  }
-}
-
-class _StepLine extends StatelessWidget {
-  const _StepLine({required this.index, required this.label, required this.step, required this.last, this.chips});
-
-  final int index;
-  final String label;
-  final int step;
-  final bool last;
-
-  /// 이 단계에서 읽는 것(꾸밈). 줄 아래에 붙고, 줄 높이가 늘면 부드럽게 밀린다.
-  final Widget? chips;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.gw;
-    final done = index < step;
-    final now = index == step;
-    final still = _still(context);
-    final change = still ? Duration.zero : const Duration(milliseconds: 320);
-    return Container(
-      decoration: BoxDecoration(
-        border: last ? null : Border(bottom: BorderSide(color: c.line)),
-      ),
-      child: AnimatedSize(
-        duration: still ? Duration.zero : const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        alignment: Alignment.topCenter,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 52),
-              child: Row(
-                children: [
-                  AnimatedContainer(
-                    duration: change,
-                    curve: Curves.easeOutCubic,
-                    width: 26,
-                    height: 26,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(shape: BoxShape.circle, color: now ? c.cta : (done ? c.chip : c.neutral)),
-                    child: done
-                        ? Icon(Icons.check_rounded, size: 17, color: c.onChip)
-                        : Text(
-                            '${index + 1}',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: now ? c.onCta : c.muted),
-                          ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: now ? FontWeight.w700 : FontWeight.w400,
-                        color: now ? c.ink : (done ? c.sub : c.muted),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (chips != null) Padding(padding: const EdgeInsets.only(left: 38, bottom: 12), child: chips),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 단계가 읽는 것을 칩으로 하나씩 보인다. 이 위젯이 만들어질 때(단계에 들어갈 때)부터 [interval] 간격으로 나타나고,
-/// 지난 단계의 칩은 흐리게 남는다. 글자는 공고·사용자 자료에서 온 말이라 그대로 보이고, 화면 읽기에서는 뺀다(꾸밈).
-class _StepChips extends StatefulWidget {
-  const _StepChips({required this.labels, required this.interval, required this.marked, required this.passed});
-
-  final List<String> labels;
-  final Duration interval;
-
-  /// 칩마다 형광펜이 그어지는지(공고 조건 이름)
-  final bool marked;
-  final bool passed;
-
-  @override
-  State<_StepChips> createState() => _StepChipsState();
-}
-
-class _StepChipsState extends State<_StepChips> {
-  int _shown = 1;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _timer = Timer.periodic(widget.interval, (t) {
-      if (!mounted) return;
-      if (_shown >= widget.labels.length) {
-        t.cancel();
-        return;
-      }
-      setState(() => _shown++);
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.gw;
-    final style = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: widget.passed ? c.muted : c.sub);
-    return ExcludeSemantics(
-      child: Wrap(
-        spacing: 6,
-        runSpacing: 6,
-        children: [
-          for (final label in widget.labels.take(_shown))
-            TweenAnimationBuilder<double>(
-              key: ValueKey(label),
-              tween: Tween(begin: 0, end: 1),
-              duration: const Duration(milliseconds: 240),
-              curve: Curves.easeOutCubic,
-              builder: (_, t, child) => Opacity(opacity: t, child: child),
-              child: Container(
-                height: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(color: c.neutral, borderRadius: BorderRadius.circular(14)),
-                child: widget.marked ? Marker(label, style: style, animate: !widget.passed) : Text(label, style: style),
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -1446,16 +1272,23 @@ class _AnalysisReportScreenState extends State<AnalysisReportScreen> {
               style: captionStyle(context),
             ),
           ),
-          if (caseLine != null)
-            Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(color: c.summary, borderRadius: BorderRadius.circular(16)),
-              child: Text(
-                keepAll(caseLine),
-                style: TextStyle(fontSize: 14, height: 1.5, fontWeight: FontWeight.w600, color: c.body),
-              ),
-            ),
+          // 저장하지 않은 공고에서 할 일을 처음 체크하면 '내 지원' 상자가 펼쳐지며 생기고, 글이 바뀌면 같은 자리에서 바뀐다
+          GwReveal(
+            child: caseLine == null
+                ? null
+                : Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(color: c.summary, borderRadius: BorderRadius.circular(16)),
+                    child: GwSwap(
+                      id: caseLine,
+                      child: Text(
+                        keepAll(caseLine),
+                        style: TextStyle(fontSize: 14, height: 1.5, fontWeight: FontWeight.w600, color: c.body),
+                      ),
+                    ),
+                  ),
+          ),
           if (widget.skippedExperience)
             Container(
               margin: const EdgeInsets.only(bottom: 12),
@@ -1816,9 +1649,21 @@ class _TodoLine extends StatelessWidget {
                     borderRadius: BorderRadius.circular(7),
                     border: Border.all(color: checked ? c.point : c.faint, width: 1.5),
                   ),
-                  child: checked ? Icon(Icons.check_rounded, size: 16, color: c.onPoint) : null,
+                  // 체크 표시는 0.6배에서 커지며 나타나고 작아지며 사라진다
+                  child: GwIconSwap(
+                    id: checked,
+                    child: checked ? Icon(Icons.check_rounded, size: 16, color: c.onPoint) : const SizedBox(width: 16, height: 16),
+                  ),
                 ),
-                Expanded(child: _TaggedLine(line: line, style: text, names: names)),
+                Expanded(
+                  // 체크하면 글자가 220ms에 따라 흐려진다
+                  child: TweenAnimationBuilder<Color?>(
+                    tween: ColorTween(end: text.color),
+                    duration: GwMotion.of(context, GwMotion.color),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, color, _) => _TaggedLine(line: line, style: style.copyWith(color: color), names: names),
+                  ),
+                ),
               ],
             ),
           ),
@@ -2018,9 +1863,12 @@ class _AnalysisActionState extends State<AnalysisAction> with TickerProviderStat
     final c = context.gw;
     final Widget child;
     var padding = const EdgeInsets.fromLTRB(24, 32, 24, 0);
+    // 뼈대·카드는 같은 단계(카드 등장 장면은 그대로), 받은 분석·크레딧 없음으로 바뀔 때만 새 내용이 흐려진다
+    var stage = 'start';
     if (!widget.loaded) {
       child = const GwSkeleton(child: SkeletonBox(height: 56, radius: 28));
     } else if (widget.analysis != null) {
+      stage = 'result';
       child = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2039,6 +1887,7 @@ class _AnalysisActionState extends State<AnalysisAction> with TickerProviderStat
         ],
       );
     } else if (widget.credits != null && widget.credits!.balance < 1) {
+      stage = 'none';
       child = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -2067,7 +1916,13 @@ class _AnalysisActionState extends State<AnalysisAction> with TickerProviderStat
       padding = const EdgeInsets.fromLTRB(16, 24, 16, 0);
       child = _card(context);
     }
-    return Padding(padding: padding, child: child);
+    // 높이는 220ms에 따라 바뀐다(큰 카드가 받은 분석 버튼으로 바뀔 때 아래가 툭 올라오지 않게)
+    return GwSize(
+      child: Padding(
+        padding: padding,
+        child: GwFade(id: stage, child: child),
+      ),
+    );
   }
 
   /// 크레딧 있음: 무엇을 받는지 안내와 함께 버튼을 카드로 감싼다. 카드 전체는 눌리지 않고 버튼만 눌린다.

@@ -338,17 +338,20 @@ class SavedScreenState extends State<SavedScreen> {
                   : null,
             ),
           ),
-          if (changed.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: TipBubble(
-                  title: '마감일이 바뀐 공고 ${changed.length}개',
-                  detail: _changeDetail(changed),
-                  onTap: () => _open(changed.first),
-                ),
-              ),
+          SliverToBoxAdapter(
+            child: GwReveal(
+              child: changed.isEmpty
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: TipBubble(
+                        title: '마감일이 바뀐 공고 ${changed.length}개',
+                        detail: _changeDetail(changed),
+                        onTap: () => _open(changed.first),
+                      ),
+                    ),
             ),
+          ),
           if (entries.isEmpty && shared.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
@@ -358,96 +361,116 @@ class SavedScreenState extends State<SavedScreen> {
                 action: widget.onBrowse == null ? null : (label: '공고 둘러보기', onPressed: widget.onBrowse!),
               ),
             )
-          else if (entries.isEmpty)
-            // 넘긴 공고만 있으면 빈 화면을 남은 높이로 펴지 않고, 저장 카드 자리에 같은 안내를 담은 흰 카드
-            SliverToBoxAdapter(
-              child: Container(
-                key: const ValueKey('saved-empty-card'),
-                margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
-                decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(20)),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(_emptyTitle, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.ink)),
-                    const SizedBox(height: 6),
-                    Text(keepAll(_emptyDetail), style: TextStyle(fontSize: 14, height: 1.5, color: c.sub)),
-                    if (widget.onBrowse != null) ...[
-                      const SizedBox(height: 14),
-                      SoftButton(label: '공고 둘러보기', onPressed: widget.onBrowse!),
-                    ],
-                  ],
-                ),
-              ),
-            )
           else
-            // 위 '카톡에서 넘긴 공고' 묶음과 같은 흰 카드(11/30 팀장: 바닥까지 붙은 시트는 위아래 무게가 달라 보임)
+            // 저장 카드 자리: 넘긴 공고만 있으면(저장 목록이 비면) 같은 안내를 담은 흰 카드로 바뀐다. 바뀔 때 서로 흐려진다
             SliverToBoxAdapter(
-              child: Container(
-                margin: EdgeInsets.fromLTRB(12, 12, 12, shared.isEmpty ? 32 : 0),
-                padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
-                decoration: BoxDecoration(
-                  color: c.card,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final (i, (group, list)) in groupSaved(entries, _today, cases: cases).indexed) ...[
-                      Padding(
-                        padding: EdgeInsets.only(top: i == 0 ? 0 : 18),
-                        child: Semantics(
-                          header: true,
-                          child: Text(
-                            group.title,
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.muted),
-                          ),
+              child: GwSwap(
+                id: entries.isEmpty,
+                child: entries.isEmpty
+                    ? Container(
+                        key: const ValueKey('saved-empty-card'),
+                        margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                        padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+                        decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(20)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _emptyTitle,
+                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.ink),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(keepAll(_emptyDetail), style: TextStyle(fontSize: 14, height: 1.5, color: c.sub)),
+                            if (widget.onBrowse != null) ...[
+                              const SizedBox(height: 14),
+                              SoftButton(label: '공고 둘러보기', onPressed: widget.onBrowse!),
+                            ],
+                          ],
+                        ),
+                      )
+                    // 위 '카톡에서 넘긴 공고' 묶음과 같은 흰 카드(11/30 팀장: 바닥까지 붙은 시트는 위아래 무게가 달라 보임)
+                    : Container(
+                        margin: EdgeInsets.fromLTRB(12, 12, 12, shared.isEmpty ? 32 : 0),
+                        padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+                        decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(20)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            GwKeyedFlex(
+                              children: [
+                                for (final (i, (group, list)) in groupSaved(entries, _today, cases: cases).indexed) ...[
+                                  Padding(
+                                    key: ValueKey('saved-group-${group.name}'),
+                                    padding: EdgeInsets.only(top: i == 0 ? 0 : 18),
+                                    child: Semantics(
+                                      header: true,
+                                      child: Text(
+                                        group.title,
+                                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.muted),
+                                      ),
+                                    ),
+                                  ),
+                                  for (final e in list)
+                                    KeyedSubtree(
+                                      key: ValueKey('saved-row-${e.notice.noticeId}'),
+                                      child: _SavedRow(
+                                        key: ValueKey(e.notice.noticeId),
+                                        entry: e,
+                                        group: group,
+                                        view: caseView(
+                                          e.notice,
+                                          store == null ? null : cases[e.notice.noticeId],
+                                          now: _today,
+                                        ),
+                                        todoLeft: todoLeftText(
+                                          store,
+                                          e.notice.noticeId,
+                                          caseView(
+                                            e.notice,
+                                            store == null ? null : cases[e.notice.noticeId],
+                                            now: _today,
+                                          ),
+                                        ),
+                                        changeSeen: changeSeen(e, cases[e.notice.noticeId]),
+                                        category: _categories[e.notice.category] ?? e.notice.category,
+                                        today: _today,
+                                        saved: !_unsaved.contains(e.notice.noticeId),
+                                        onTap: e.notice.lifecycleStatus == 'removed' ? null : () => _open(e),
+                                        onToggle: () => _toggle(e),
+                                        onDismiss: () => _dismiss(e),
+                                      ),
+                                    ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 20),
+                            // 저장 목록 요약에는 출처가 없어 학교·교외를 가르지 않고 둘 다 맞는 말로 (ux-feedback-1201-spec §D)
+                            Text(keepAll(savedRefreshNote), style: captionStyle(context)),
+                          ],
                         ),
                       ),
-                      for (final e in list)
-                        _SavedRow(
-                          key: ValueKey(e.notice.noticeId),
-                          entry: e,
-                          group: group,
-                          view: caseView(e.notice, store == null ? null : cases[e.notice.noticeId], now: _today),
-                          todoLeft: todoLeftText(
-                            store,
-                            e.notice.noticeId,
-                            caseView(e.notice, store == null ? null : cases[e.notice.noticeId], now: _today),
+              ),
+            ),
+          SliverToBoxAdapter(
+            child: GwReveal(
+              child: shared.isEmpty
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: 32),
+                      child: Column(
+                        children: [
+                          // '카톡에서 넘긴 공고' 묶음을 가리키는 첫 1회 말풍선(D-085)
+                          FirstTip(
+                            id: FirstTipId.savedShared,
+                            pointsUp: false,
+                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
                           ),
-                          changeSeen: changeSeen(e, cases[e.notice.noticeId]),
-                          category: _categories[e.notice.category] ?? e.notice.category,
-                          today: _today,
-                          saved: !_unsaved.contains(e.notice.noticeId),
-                          onTap: e.notice.lifecycleStatus == 'removed' ? null : () => _open(e),
-                          onToggle: () => _toggle(e),
-                          onDismiss: () => _dismiss(e),
-                        ),
-                    ],
-                    const SizedBox(height: 20),
-                    // 저장 목록 요약에는 출처가 없어 학교·교외를 가르지 않고 둘 다 맞는 말로 (ux-feedback-1201-spec §D)
-                    Text(keepAll(savedRefreshNote), style: captionStyle(context)),
-                  ],
-                ),
-              ),
-            ),
-          if (shared.isNotEmpty)
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 32),
-                child: Column(
-                  children: [
-                    // '카톡에서 넘긴 공고' 묶음을 가리키는 첫 1회 말풍선(D-085)
-                    FirstTip(
-                      id: FirstTipId.savedShared,
-                      pointsUp: false,
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                          SharedNoticesSection(items: shared, onOpen: _openShared, onDelete: _deleteShared),
+                        ],
+                      ),
                     ),
-                    SharedNoticesSection(items: shared, onOpen: _openShared, onDelete: _deleteShared),
-                  ],
-                ),
-              ),
             ),
+          ),
         ],
       ),
     );
@@ -599,8 +622,12 @@ class _SavedRow extends StatelessWidget {
                 tooltip: saved ? '저장 취소' : '저장',
                 isSelected: saved,
                 onPressed: onToggle,
-                icon: GwIcon(GwGlyph.saved, color: c.muted),
-                selectedIcon: GwIcon(GwGlyph.saved, filled: true, color: c.point),
+                icon: GwIconSwap(
+                  id: saved,
+                  child: saved
+                      ? GwIcon(GwGlyph.saved, filled: true, color: c.point)
+                      : GwIcon(GwGlyph.saved, color: c.muted),
+                ),
               ),
           ],
         ),

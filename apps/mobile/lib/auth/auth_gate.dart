@@ -86,49 +86,88 @@ class _AuthGateState extends State<AuthGate> {
     super.dispose();
   }
 
+  /// 불러오는 중·로그인 화면·앱 사이를 오갈 때 새 화면이 위에서 320ms에 흐려진 상태로 나타난다. 옛 화면은 그 밑에
+  /// 그대로 있다가 빠진다(둘 다 흐리면 사이로 검은 바탕이 비침). 애니메이션 줄이기면 바로 바뀐다.
+  static Widget _fadeIn(Widget child, Animation<double> animation) => AnimatedBuilder(
+    animation: animation,
+    builder: (_, child) => Opacity(
+      opacity: switch (animation.status) {
+        AnimationStatus.forward => animation.value,
+        _ => 1,
+      },
+      child: child,
+    ),
+    child: child,
+  );
+
   @override
   Widget build(BuildContext context) {
+    // 앱(MaterialApp) 바깥이라 MediaQuery가 없을 수 있어 기기 설정을 직접 읽는다
+    final still =
+        MediaQuery.maybeDisableAnimationsOf(context) ??
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations;
     return StreamBuilder<bool>(
       stream: widget.auth.signedIn,
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
-          // 로그인 화면과 같은 테마를 써야 테마 전환 애니메이션이 깨지지 않는다.
-          return GwMaterialApp(
-            themeController: _theme,
-            home: const Scaffold(body: Center(child: GwLoadingLogo())),
-          );
-        }
-        final signedIn = snapshot.data!;
-        // 시연 설정의 시작 장면 반복은 로그인 전에만 돈다(booth-kiosk-build-1218-spec §6). 그리는 중에 알리지 않는다
-        if (boothUi) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => BoothSettings.instance.signedOut = !signedIn);
-        }
-        if (!signedIn) _repository = null;
-        if (signedIn) {
-          final repository = _repository ??= _newRepository();
-          return GwittimApp(
-            repository: repository,
-            openUrl: widget.openUrl,
-            onSignOut: widget.auth.signOut,
-            onDeleteAccount: () => _deleteAccount(repository),
-            guest: widget.auth.isGuest,
-            displayName: widget.auth.displayName,
-            briefingStore: widget.briefingStore,
-            themeController: _theme,
-            share: widget.share,
-            reminders: widget.reminders,
-          );
-        }
-        return GwMaterialApp(
-          themeController: _theme,
-          home: SignInScreen(
-            auth: widget.auth,
-            openUrl: widget.openUrl,
-            accountDeleted: _deleted,
-            onDeletedShown: () => _deleted = false,
-          ),
+        final (id, app) = _screen(snapshot);
+        final keyed = KeyedSubtree(key: ValueKey(id), child: app);
+        if (still) return keyed;
+        return AnimatedSwitcher(
+          duration: const Duration(milliseconds: 320),
+          switchInCurve: Curves.easeOutCubic,
+          transitionBuilder: _fadeIn,
+          child: keyed,
         );
       },
+    );
+  }
+
+  (String, Widget) _screen(AsyncSnapshot<bool> snapshot) {
+    if (!snapshot.hasData) {
+      // 로그인 화면과 같은 테마를 써야 테마 전환 애니메이션이 깨지지 않는다.
+      return (
+        'loading',
+        GwMaterialApp(
+          themeController: _theme,
+          home: const Scaffold(body: Center(child: GwLoadingLogo())),
+        ),
+      );
+    }
+    final signedIn = snapshot.data!;
+    // 시연 설정의 시작 장면 반복은 로그인 전에만 돈다(booth-kiosk-build-1218-spec §6). 그리는 중에 알리지 않는다
+    if (boothUi) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => BoothSettings.instance.signedOut = !signedIn);
+    }
+    if (!signedIn) _repository = null;
+    if (signedIn) {
+      final repository = _repository ??= _newRepository();
+      return (
+        'in',
+        GwittimApp(
+          repository: repository,
+          openUrl: widget.openUrl,
+          onSignOut: widget.auth.signOut,
+          onDeleteAccount: () => _deleteAccount(repository),
+          guest: widget.auth.isGuest,
+          displayName: widget.auth.displayName,
+          briefingStore: widget.briefingStore,
+          themeController: _theme,
+          share: widget.share,
+          reminders: widget.reminders,
+        ),
+      );
+    }
+    return (
+      'out',
+      GwMaterialApp(
+        themeController: _theme,
+        home: SignInScreen(
+          auth: widget.auth,
+          openUrl: widget.openUrl,
+          accountDeleted: _deleted,
+          onDeletedShown: () => _deleted = false,
+        ),
+      ),
     );
   }
 }

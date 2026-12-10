@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -187,52 +188,65 @@ class HomeBriefCapsule extends StatelessWidget {
         style: TextStyle(fontSize: 12, height: 1.2, fontWeight: FontWeight.w700, color: c.limeInk),
       ),
     );
+    final open = onOpen != null;
     final capsule = Material(
       color: c.card,
       shape: const StadiumBorder(),
       child: Container(
         constraints: const BoxConstraints(minHeight: 40),
-        padding: EdgeInsets.only(left: 10, right: onOpen == null ? 14 : 12),
+        padding: const EdgeInsets.only(left: 10),
         // 폭은 화면 가득(11/30 팀장: 내용만큼이면 오른쪽 빈 곳이 어색함), › 는 오른쪽 끝
-        child: Row(
-          children: [
-            badge,
-            const SizedBox(width: 8),
-            Expanded(child: text),
-            if (onOpen != null) ...[
-              const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, size: 18, color: c.sub),
+        child: AnimatedPadding(
+          duration: GwMotion.of(context, GwMotion.reveal),
+          curve: Curves.easeOutCubic,
+          padding: EdgeInsets.only(right: open ? 12 : 14),
+          child: Row(
+            children: [
+              badge,
+              const SizedBox(width: 8),
+              // 수가 바뀌면 옛 글만 흐려지고 새 글은 바로 보인다
+              Expanded(
+                child: GwSwap(id: (due, news), fadeOutOnly: true, child: text),
+              ),
+              // 브리핑이 비면 › 가 폭을 접으며 흐려진다
+              GwReveal(
+                axis: Axis.horizontal,
+                child: open
+                    ? Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: Icon(Icons.chevron_right_rounded, size: 18, color: c.sub),
+                      )
+                    : null,
+              ),
             ],
-          ],
+          ),
         ),
       ),
     );
-    final label = ['오늘의 귀띔', dueSpoken, newsSpoken, if (onOpen != null) '브리핑 열기'].join(', ');
-    if (onOpen == null) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: Semantics(label: label, excludeSemantics: true, child: capsule),
-      );
-    }
-    // 보이는 높이는 40이고 누르는 영역은 48이다(위아래 4씩)
+    final label = ['오늘의 귀띔', dueSpoken, newsSpoken, if (open) '브리핑 열기'].join(', ');
+    // 보이는 높이는 40이고, 열 수 있을 때 누르는 영역은 48이다(위아래 4씩). 열 수 없게 되면 여백이 접힌다.
+    // 두 경우가 같은 위젯 구조라 글자·› 움직임이 끊기지 않는다
     return Align(
       alignment: Alignment.centerLeft,
       child: Semantics(
         label: label,
-        button: true,
+        button: open,
         onTap: onOpen,
         excludeSemantics: true,
         child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
+          behavior: open ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
           onTap: onOpen,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+          child: AnimatedPadding(
+            duration: GwMotion.of(context, GwMotion.reveal),
+            curve: Curves.easeOutCubic,
+            padding: EdgeInsets.symmetric(vertical: open ? 4 : 0),
             child: Stack(
               children: [
                 capsule,
-                Positioned.fill(
-                  child: InkWell(customBorder: const StadiumBorder(), onTap: onOpen),
-                ),
+                if (open)
+                  Positioned.fill(
+                    child: InkWell(customBorder: const StadiumBorder(), onTap: onOpen),
+                  ),
               ],
             ),
           ),
@@ -320,7 +334,6 @@ class _NowCardState extends State<NowCard> {
     final urgent = _soon(n, widget.today);
     final remaining = view?.remaining ?? remainingText(n, widget.today);
     final changed = row.deadlineChanged ? ' · ${deadlineChangeText(row.saved!)}' : '';
-    final still = MediaQuery.maybeDisableAnimationsOf(context) == true;
     final next = view?.next;
     // 오늘 마감인데 시각을 모르면 다음 할 일로 시각 확인을 안내한다(시각을 지어내지 않음, 11/30 팀장)
     final deadline = n.applicationDeadline;
@@ -377,25 +390,29 @@ class _NowCardState extends State<NowCard> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text.rich(
-                      TextSpan(
-                        style: sub,
-                        children: [
-                          TextSpan(text: keepAll('그 외 저장한 공고 ${others.length}건')),
-                          if (_expanded)
-                            const TextSpan(text: ' · 접기')
-                          else if (d != null) ...[
-                            const TextSpan(text: ' · 다음 마감 '),
-                            TextSpan(
-                              text: '${d.month}월 ${d.day}일',
-                              style: TextStyle(color: _soon(nextOther!.notice, widget.today) ? c.urgent : c.sub),
-                            ),
+                    // '· 다음 마감 12월 2일' ↔ '· 접기'가 서로 흐려지며 바뀐다
+                    child: GwSwap(
+                      id: (others.length, _expanded, d?.month, d?.day),
+                      child: Text.rich(
+                        TextSpan(
+                          style: sub,
+                          children: [
+                            TextSpan(text: keepAll('그 외 저장한 공고 ${others.length}건')),
+                            if (_expanded)
+                              const TextSpan(text: ' · 접기')
+                            else if (d != null) ...[
+                              const TextSpan(text: ' · 다음 마감 '),
+                              TextSpan(
+                                text: '${d.month}월 ${d.day}일',
+                                style: TextStyle(color: _soon(nextOther!.notice, widget.today) ? c.urgent : c.sub),
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
-                  Icon(_expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: c.sub),
+                  GwChevron(open: _expanded, size: 18, color: c.sub),
                 ],
               ),
             ),
@@ -404,9 +421,8 @@ class _NowCardState extends State<NowCard> {
       );
     }
 
-    return AnimatedSize(
-      duration: still ? Duration.zero : CaseMotion.swap,
-      curve: Curves.easeOutCubic,
+    // 크기 변화 220ms(CaseMotion.swap과 같음). 애니메이션 줄이기면 AnimatedSize를 빼고 바로 그린다(0초 AnimatedSize는 단언에 걸림)
+    return GwSize(
       alignment: Alignment.topCenter,
       child: Material(
         color: c.card,
@@ -486,9 +502,12 @@ class _NowCardState extends State<NowCard> {
                           ExcludeSemantics(child: Icon(Icons.schedule_rounded, size: 18, color: c.ink)),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text(
-                              keepAll('다음: $nextText'),
-                              style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w600, color: c.ink),
+                            child: GwSwap(
+                              id: nextText,
+                              child: Text(
+                                keepAll('다음: $nextText'),
+                                style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w600, color: c.ink),
+                              ),
                             ),
                           ),
                         ],
@@ -721,7 +740,9 @@ class FirstStepCard extends StatefulWidget {
   final HomeRow row;
   final DateTime today;
   final VoidCallback onOpen;
-  final VoidCallback onSave;
+
+  /// 저장. 끝나면 성공 여부. 누르면 바로 '저장 중'이 되고, 실패하면 원래 버튼으로 돌아온다
+  final Future<bool> Function() onSave;
 
   /// 실제로 맞은 프로필 정보. 받기 전·없으면 서버 이유 줄임말 대신 줄을 비운다
   final String? reason;
@@ -732,6 +753,23 @@ class FirstStepCard extends StatefulWidget {
 }
 
 class _FirstStepCardState extends State<FirstStepCard> {
+  bool _saving = false;
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final ok = await widget.onSave();
+    if (!mounted) return;
+    if (!ok) {
+      setState(() => _saving = false);
+      return;
+    }
+    // 성공하면 홈이 이 자리를 지금 할 일 카드로 바꾼다. 다시 받기가 실패해 카드가 그대로 남은 때만 버튼을 되돌린다
+    Future<void>.delayed(const Duration(milliseconds: 400), () {
+      if (mounted) setState(() => _saving = false);
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -820,25 +858,33 @@ class _FirstStepCardState extends State<FirstStepCard> {
                 ),
               ),
             ),
-            if (look != null || reason != null) ...[
-              const SizedBox(height: 8),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    if (look != null)
-                      TextSpan(
-                        text: look.label,
-                        style: TextStyle(fontWeight: FontWeight.w600, color: look.fg),
+            // 이유는 상세를 받은 뒤에 생기거나 프로필이 바뀌면 지워졌다 다시 생긴다: 줄이 펼쳐지고 글은 서로 흐려진다
+            GwReveal(
+              child: look != null || reason != null
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: GwSwap(
+                        id: reason,
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              if (look != null)
+                                TextSpan(
+                                  text: look.label,
+                                  style: TextStyle(fontWeight: FontWeight.w600, color: look.fg),
+                                ),
+                              if (look != null && reason != null) const TextSpan(text: ' · '),
+                              if (reason != null) TextSpan(text: keepAll(reason), style: TextStyle(color: c.accent)),
+                            ],
+                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w500, color: c.muted),
+                        ),
                       ),
-                    if (look != null && reason != null) const TextSpan(text: ' · '),
-                    if (reason != null) TextSpan(text: keepAll(reason), style: TextStyle(color: c.accent)),
-                  ],
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w500, color: c.muted),
-              ),
-            ],
+                    )
+                  : null,
+            ),
             const SizedBox(height: 12),
             // '다음:' 칸과 같은 연라임 칸: 저장하면 이 자리에서 무엇을 하는지(알림은 권한·상태에 따라 달라 약속하지 않음)
             Container(
@@ -859,13 +905,13 @@ class _FirstStepCardState extends State<FirstStepCard> {
             ),
             const SizedBox(height: 10),
             FilledButton(
-              onPressed: widget.onSave,
+              onPressed: _saving ? null : _save,
               style: FilledButton.styleFrom(
                 minimumSize: const Size(double.infinity, 44),
                 padding: const EdgeInsets.symmetric(horizontal: 18),
                 textStyle: label,
               ),
-              child: const Text('저장'),
+              child: GwSwap(id: _saving, alignment: Alignment.center, child: Text(_saving ? '저장 중' : '저장')),
             ),
           ],
         ),
@@ -956,38 +1002,157 @@ class CoverStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final height = coverCardHeight(MediaQuery.textScalerOf(context));
-    final count = rows.length + (onMore == null ? 0 : 1);
+    // 저장해 카드가 빠지면 그 카드가 폭을 접으며 흐려지고 뒤 카드가 미끄러져 온다
     return SizedBox(
       height: height,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        itemCount: count,
-        separatorBuilder: (_, _) => const SizedBox(width: 12),
-        itemBuilder: (context, i) {
-          if (i >= rows.length) return _MoreCard(onTap: onMore!);
-          final r = rows[i];
-          return CoverCard(
-            key: ValueKey('cover-${r.id}'),
-            row: r,
-            today: today,
-            categories: categories,
-            personalized: personalized,
-            reason: reasonOf(r),
-            poster: posterOf(r),
-            sourceId: sourceOf(r),
-            onNeedReason: () => onNeedReason(r),
-            onOpen: () => onOpen(r),
-            onSave: () => onSave(r),
-          );
-        },
+      child: _LazyKeyedStrip(
+        children: [
+          for (final r in rows)
+            CoverCard(
+              key: ValueKey('cover-${r.id}'),
+              row: r,
+              today: today,
+              categories: categories,
+              personalized: personalized,
+              reason: reasonOf(r),
+              poster: posterOf(r),
+              sourceId: sourceOf(r),
+              onNeedReason: () => onNeedReason(r),
+              onOpen: () => onOpen(r),
+              onSave: () => onSave(r),
+            ),
+          if (onMore != null) _MoreCard(key: const ValueKey('cover-more'), onTap: onMore!),
+        ],
       ),
     );
   }
 }
 
+class _StripEntry {
+  _StripEntry(this.key, this.child, {this.appear = false});
+
+  final Key key;
+  Widget child;
+  bool leaving = false;
+  bool appear;
+}
+
+/// key 있는 카드의 가로 목록. [GwKeyedFlex]와 같은 규칙(빠지는 카드는 폭이 접히며 흐려지고, 새 카드는 펼쳐지며 나타남, 처음 그릴
+/// 때·4장 이상 한꺼번에 바뀔 때·애니메이션 줄이기면 바로)이지만 ListView.builder라 화면 밖 카드는 그려지지 않는다.
+/// 화면 밖 카드가 처음 그려질 때 상세 조회를 부탁하는 동작(새로 고침 도중 처음 물음 등)을 그대로 지키려고 따로 둔다.
+class _LazyKeyedStrip extends StatefulWidget {
+  const _LazyKeyedStrip({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  State<_LazyKeyedStrip> createState() => _LazyKeyedStripState();
+}
+
+class _LazyKeyedStripState extends State<_LazyKeyedStrip> {
+  static const _gap = 12.0;
+
+  late List<_StripEntry> _entries = _fresh();
+  Timer? _purge;
+
+  List<_StripEntry> _fresh() => [for (final c in widget.children) _StripEntry(c.key!, c)];
+
+  @override
+  void dispose() {
+    _purge?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(_LazyKeyedStrip old) {
+    super.didUpdateWidget(old);
+    final next = widget.children;
+    final nextKeys = {for (final c in next) c.key!};
+    final shown = {for (final e in _entries) if (!e.leaving) e.key};
+    final changes = shown.where((k) => !nextKeys.contains(k)).length + nextKeys.where((k) => !shown.contains(k)).length;
+    final byKey = {for (final e in _entries) e.key: e};
+    final sameOrder = _entries.length == next.length && [for (var i = 0; i < next.length; i++) _entries[i].key == next[i].key].every((x) => x);
+    if (changes == 0 && _entries.every((e) => !e.leaving) && sameOrder) {
+      // 카드는 그대로: 내용만 새로
+      for (final c in next) {
+        byKey[c.key!]!.child = c;
+      }
+      return;
+    }
+    if (changes > GwKeyedFlex.maxAnimatedChanges || MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      _entries = _fresh();
+      return;
+    }
+    // 새 순서대로 늘어놓고, 빠지는 카드는 바로 앞 카드 뒤(원래 자리)에 남겨 접는다
+    final out = [
+      for (final c in next)
+        (byKey[c.key!] ?? _StripEntry(c.key!, c, appear: true))
+          ..child = c
+          ..leaving = false,
+    ];
+    for (var i = 0; i < _entries.length; i++) {
+      final e = _entries[i];
+      if (nextKeys.contains(e.key)) continue;
+      e.leaving = true;
+      var at = 0;
+      for (var j = i - 1; j >= 0; j--) {
+        final k = out.indexOf(_entries[j]);
+        if (k >= 0) {
+          at = k + 1;
+          break;
+        }
+      }
+      out.insert(at, e);
+    }
+    _entries = out;
+    // 접힘이 끝나면(화면 밖이라 그려지지 않은 것도) 빠진 카드를 지우고 새 카드 표시를 거둔다
+    _purge?.cancel();
+    _purge = Timer(GwMotion.reveal + const Duration(milliseconds: 30), () {
+      if (!mounted) return;
+      setState(() {
+        _entries.removeWhere((e) => e.leaving);
+        for (final e in _entries) {
+          e.appear = false;
+        }
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = _entries;
+    final lastShown = entries.lastIndexWhere((e) => !e.leaving);
+    final d = GwMotion.of(context, GwMotion.reveal);
+    return ListView.builder(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      itemCount: entries.length,
+      findChildIndexCallback: (key) {
+        final i = entries.indexWhere((e) => e.key == key);
+        return i < 0 ? null : i;
+      },
+      itemBuilder: (context, i) {
+        final e = entries[i];
+        return GwReveal(
+          key: e.key,
+          axis: Axis.horizontal,
+          appear: e.appear,
+          child: e.leaving
+              ? null
+              : AnimatedPadding(
+                  duration: d,
+                  curve: Curves.easeOutCubic,
+                  padding: EdgeInsetsDirectional.only(end: i < lastShown ? _gap : 0),
+                  child: e.child,
+                ),
+        );
+      },
+    );
+  }
+}
+
 class _MoreCard extends StatelessWidget {
-  const _MoreCard({required this.onTap});
+  const _MoreCard({super.key, required this.onTap});
 
   final VoidCallback onTap;
 
@@ -1338,16 +1503,23 @@ class _CoverCardState extends State<CoverCard> with SingleTickerProviderStateMix
 // ───────────────────────── 색 썸네일 줄 (§7) ─────────────────────────
 
 /// 흰 카드 안에 줄을 쌓는 묶음 (반지름 20, 안쪽 여백 가로 14·세로 6)
+/// 줄에 key가 모두 있고 서로 다르면 저장·새로 고침으로 줄이 빠질 때 접히고 새 줄은 펼쳐진다(GwKeyedFlex).
 class HomeThumbCard extends StatelessWidget {
   const HomeThumbCard({super.key, required this.children});
 
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => GwCard(
-    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
-  );
+  Widget build(BuildContext context) {
+    final keys = [for (final c in children) c.key];
+    final keyed = keys.every((k) => k != null) && keys.toSet().length == keys.length;
+    return GwCard(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      child: keyed
+          ? GwKeyedFlex(children: children)
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+    );
+  }
 }
 
 /// 색 썸네일 줄. 누르면 리포트가 열린다.
@@ -1512,15 +1684,23 @@ class _HomeThumbRowState extends State<HomeThumbRow> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 13, height: 1.35, color: c.muted),
                     ),
-                    if (!caseMeta && widget.reason != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        keepAll(widget.reason!),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, height: 1.35, fontWeight: FontWeight.w500, color: c.accent),
-                      ),
-                    ],
+                    // 추천 이유 줄: 상세를 받은 뒤에 생기고 프로필이 바뀌면 지워진다(줄이 펼쳐지고 접힘)
+                    GwReveal(
+                      child: !caseMeta && widget.reason != null
+                          ? Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: GwSwap(
+                                id: widget.reason,
+                                child: Text(
+                                  keepAll(widget.reason!),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 13, height: 1.35, fontWeight: FontWeight.w500, color: c.accent),
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
                   ],
                 ),
               ),
