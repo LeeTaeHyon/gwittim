@@ -237,23 +237,31 @@ class _MajorPickBubbleState extends State<_MajorPickBubble> {
             const SizedBox(height: 16),
             Divider(height: 1, thickness: 1, color: c.line),
             const SizedBox(height: 14),
-            if (_answered case final text?)
-              Text(keepAll(text), style: TextStyle(fontSize: 14, height: 1.5, color: c.sub))
-            else ...[
-              Text(
-                '이런 추천을 계속 받으시겠습니까?',
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.body),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  SoftButton(label: '관심 있음', icon: null, onPressed: () => _answer(true)),
-                  SoftButton(label: '관심 없음', icon: null, onPressed: () => _answer(false)),
-                ],
-              ),
-            ],
+            // 답하면 질문·버튼이 답 한 줄로 서로 흐려지며 바뀌고 카드 높이가 따라 줄어든다
+            GwSwap(
+              id: _answered,
+              child: switch (_answered) {
+                final text? => Text(keepAll(text), style: TextStyle(fontSize: 14, height: 1.5, color: c.sub)),
+                null => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '이런 추천을 계속 받으시겠습니까?',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.body),
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        SoftButton(label: '관심 있음', icon: null, onPressed: () => _answer(true)),
+                        SoftButton(label: '관심 없음', icon: null, onPressed: () => _answer(false)),
+                      ],
+                    ),
+                  ],
+                ),
+              },
+            ),
           ],
         ],
       ),

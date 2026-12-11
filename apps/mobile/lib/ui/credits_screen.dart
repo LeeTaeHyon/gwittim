@@ -123,7 +123,11 @@ class _CreditsScreenState extends State<CreditsScreen> {
       body: FutureBuilder(
         future: _future,
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) return const _CreditsSkeleton();
+          if (snapshot.connectionState != ConnectionState.done) {
+            // 시연 채우기 뒤 다시 읽는 동안은 보던 화면을 그대로 둔다(뼈대로 깜빡이지 않게)
+            if (snapshot.data case final data?) return _body(data);
+            return const _CreditsSkeleton();
+          }
           if (snapshot.hasError) {
             return MessageView.error(snapshot.error!, onRetry: () => setState(() => _future = _load()));
           }
@@ -271,22 +275,31 @@ class _Balance extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.baseline,
                   textBaseline: TextBaseline.alphabetic,
                   children: [
-                    Text(
-                      '${credits.balance} / ${Credits.max}',
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.5,
-                        color: c.loginInk,
+                    // 채우면 숫자·'최대 보유'·칸 색이 220ms에 바뀐다
+                    GwSwap(
+                      id: credits.balance,
+                      child: Text(
+                        '${credits.balance} / ${Credits.max}',
+                        style: TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.5,
+                          color: c.loginInk,
+                        ),
                       ),
                     ),
-                    if (full) ...[
-                      const SizedBox(width: 6),
-                      Text(
-                        '최대 보유',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.loginSub),
-                      ),
-                    ],
+                    GwSwap(
+                      id: full,
+                      child: full
+                          ? Padding(
+                              padding: const EdgeInsets.only(left: 6),
+                              child: Text(
+                                '최대 보유',
+                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.loginSub),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
                   ],
                 ),
               ),
@@ -295,7 +308,9 @@ class _Balance extends StatelessWidget {
                   for (var i = 0; i < Credits.max; i++) ...[
                     if (i > 0) const SizedBox(width: 8),
                     Expanded(
-                      child: Container(
+                      child: AnimatedContainer(
+                        duration: GwMotion.of(context, GwMotion.color),
+                        curve: Curves.easeOutCubic,
                         height: 40,
                         decoration: BoxDecoration(
                           color: i < credits.balance ? c.lime : c.loginInk.withValues(alpha: 0.12),
@@ -399,14 +414,18 @@ class _EntryRow extends StatelessWidget {
                     : Text(label, style: titleStyle),
                 const SizedBox(height: 2),
                 Text(shortDateTime(entry.at), style: captionStyle(context)),
-                if (gone)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Semantics(
-                      liveRegion: true,
-                      child: Text('보관 기간이 지나 삭제된 분석입니다.', style: TextStyle(fontSize: 13, color: c.check)),
-                    ),
-                  ),
+                // 지워진 분석을 누르면 안내 줄이 펼쳐진다
+                GwReveal(
+                  child: gone
+                      ? Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text('보관 기간이 지나 삭제된 분석입니다.', style: TextStyle(fontSize: 13, color: c.check)),
+                          ),
+                        )
+                      : null,
+                ),
               ],
             ),
           ),

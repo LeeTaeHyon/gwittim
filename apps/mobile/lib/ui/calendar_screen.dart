@@ -621,16 +621,19 @@ class CalendarScreenState extends State<CalendarScreen> {
   Widget build(BuildContext context) {
     final items = _items;
     if (items == null) {
-      if (_error != null) {
-        return MessageView.error(
-          _error!,
-          onRetry: () {
-            setState(() => _error = null);
-            reload();
-          },
-        );
-      }
-      return const ListSkeleton(header: true);
+      // 오류 ↔ '다시 시도'로 불러오는 중이 바뀔 때 새 내용만 흐려지며 나타난다
+      return GwFade(
+        id: _error != null,
+        child: _error != null
+            ? MessageView.error(
+                _error!,
+                onRetry: () {
+                  setState(() => _error = null);
+                  reload();
+                },
+              )
+            : const ListSkeleton(header: true),
+      );
     }
     final c = context.gw;
     final inMonth = items.entries
@@ -652,6 +655,7 @@ class CalendarScreenState extends State<CalendarScreen> {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 32),
         children: [
+          // 달·건수가 바뀌면 오른쪽 글만 바뀐다(ScreenHeader 안의 GwSwap). 제목 '달력'은 그대로
           ScreenHeader('달력', trailing: '${_month.month}월 마감 $inMonth건'),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -676,16 +680,19 @@ class CalendarScreenState extends State<CalendarScreen> {
                       final v = d.primaryVelocity ?? 0;
                       if (v.abs() > 300) _moveMonth(v < 0 ? 1 : -1);
                     },
-                    child: _MonthGrid(
+                    child: _MonthSlide(
                       month: _month,
-                      today: _day(_today),
-                      selected: _selected,
-                      items: items,
-                      fresh: fresh,
-                      band: band,
-                      pulseDay: _pulseDay,
-                      onSelect: (d) => setState(() => _selected = d),
-                      footer: const [SizedBox(height: 10), _Legend(), SizedBox(height: 14)],
+                      child: _MonthGrid(
+                        month: _month,
+                        today: _day(_today),
+                        selected: _selected,
+                        items: items,
+                        fresh: fresh,
+                        band: band,
+                        pulseDay: _pulseDay,
+                        onSelect: (d) => setState(() => _selected = d),
+                        footer: const [SizedBox(height: 10), _Legend(), SizedBox(height: 14)],
+                      ),
                     ),
                   ),
                 ],
@@ -695,9 +702,13 @@ class CalendarScreenState extends State<CalendarScreen> {
           const SizedBox(height: 24),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SectionTitle(
-              dayTitle(_selected, day),
-              trailing: Text(day.isEmpty ? '' : '${day.length}건', style: captionStyle(context)),
+            // 날짜·건수가 바뀌면 제목 줄이 같은 자리에서 바뀐다
+            child: GwSwap(
+              id: '${dayTitle(_selected, day)}|${day.length}',
+              child: SectionTitle(
+                dayTitle(_selected, day),
+                trailing: Text(day.isEmpty ? '' : '${day.length}건', style: captionStyle(context)),
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -705,26 +716,41 @@ class CalendarScreenState extends State<CalendarScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: GwCard(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (day.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: Text(keepAll('이 날 마감되는 공고가 없습니다.'), style: TextStyle(fontSize: 15, color: c.sub)),
-                    ),
-                  for (final item in day)
-                    _DayRow(
-                      item: item,
-                      category: _categories[item.notice.category] ?? item.notice.category,
-                      today: _today,
-                      freshDelayMs: fresh != null && fresh.ids.contains(item.notice.noticeId) && !item.start
-                          ? 200 + (fresh.order[_selected] ?? 0) * _freshGap
-                          : null,
-                      freshOn: _freshOn,
-                      onTap: () => _open(item),
-                    ),
-                ],
+              // 날짜를 바꾸면 새 줄들만 흐려지며 나타나고 높이는 220ms에 따라 바뀐다(아래 '마감일 미정'이 튀지 않게).
+              // 같은 날 안에서 줄이 빠지면 그 줄이 접힌다.
+              child: GwSize(
+                child: GwFade(
+                  id: _selected,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      GwReveal(
+                        child: day.isEmpty
+                            ? Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                                child: Text(keepAll('이 날 마감되는 공고가 없습니다.'), style: TextStyle(fontSize: 15, color: c.sub)),
+                              )
+                            : null,
+                      ),
+                      GwKeyedFlex(
+                        children: [
+                          for (final item in day)
+                            _DayRow(
+                              key: ValueKey('${item.notice.noticeId}-${item.start ? 'start' : 'due'}'),
+                              item: item,
+                              category: _categories[item.notice.category] ?? item.notice.category,
+                              today: _today,
+                              freshDelayMs: fresh != null && fresh.ids.contains(item.notice.noticeId) && !item.start
+                                  ? 200 + (fresh.order[_selected] ?? 0) * _freshGap
+                                  : null,
+                              freshOn: _freshOn,
+                              onTap: () => _open(item),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -776,10 +802,14 @@ class _MonthBar extends StatelessWidget {
               width: 128,
               child: Semantics(
                 liveRegion: true,
-                child: Text(
-                  '${month.year}년 ${month.month}월',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.ink),
+                child: GwSwap(
+                  id: month,
+                  alignment: Alignment.center,
+                  child: Text(
+                    '${month.year}년 ${month.month}월',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.ink),
+                  ),
                 ),
               ),
             ),
@@ -792,15 +822,73 @@ class _MonthBar extends StatelessWidget {
         ),
         Align(
           alignment: Alignment.centerRight,
-          child: Visibility(
-            visible: !isThisMonth,
-            maintainSize: true,
-            maintainAnimation: true,
-            maintainState: true,
-            child: TextButton(onPressed: onToday, child: const Text('오늘')),
+          // 자리는 그대로 두고 220ms에 나타나고 사라진다(숨어 있는 동안은 누를 수도 읽힐 수도 없음)
+          child: ExcludeFocus(
+            excluding: isThisMonth,
+            child: ExcludeSemantics(
+              excluding: isThisMonth,
+              child: IgnorePointer(
+                ignoring: isThisMonth,
+                child: AnimatedOpacity(
+                  opacity: isThisMonth ? 0 : 1,
+                  duration: GwMotion.of(context, GwMotion.reveal),
+                  curve: Curves.easeOutCubic,
+                  child: TextButton(onPressed: onToday, child: const Text('오늘')),
+                ),
+              ),
+            ),
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 달이 바뀌면 새 격자만 옮겨 간 방향 쪽 48에서 밀려 들어오며 나타나고(320ms, 탭 화면 전환과 같은 시간),
+/// 나가는 격자는 바로 감춘다. 주 수(4~6줄)가 달라 높이가 변하면 220ms에 따라 바뀐다. 애니메이션 줄이기면 바로 바뀐다.
+class _MonthSlide extends StatefulWidget {
+  const _MonthSlide({required this.month, required this.child});
+
+  final DateTime month;
+  final Widget child;
+
+  @override
+  State<_MonthSlide> createState() => _MonthSlideState();
+}
+
+class _MonthSlideState extends State<_MonthSlide> {
+  /// 1이면 오른쪽에서(다음 달로), -1이면 왼쪽에서(이전 달로) 들어온다
+  int _dir = 1;
+
+  @override
+  void didUpdateWidget(_MonthSlide old) {
+    super.didUpdateWidget(old);
+    if (widget.month != old.month) _dir = widget.month.isAfter(old.month) ? 1 : -1;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final keyed = KeyedSubtree(key: ValueKey(widget.month), child: widget.child);
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) return keyed;
+    return AnimatedSize(
+      duration: GwMotion.reveal,
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.topCenter,
+      clipBehavior: Clip.none, // 말풍선이 격자 밖으로 나올 수 있다
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 320),
+        switchInCurve: Curves.easeOutCubic,
+        layoutBuilder: (current, previous) => current ?? const SizedBox.shrink(),
+        transitionBuilder: (child, animation) => FadeTransition(
+          opacity: animation,
+          child: AnimatedBuilder(
+            animation: animation,
+            builder: (_, c) => Transform.translate(offset: Offset(_dir * 48.0 * (1 - animation.value), 0), child: c),
+            child: child,
+          ),
+        ),
+        child: keyed,
+      ),
     );
   }
 }
@@ -1001,22 +1089,33 @@ class _DayCell extends StatelessWidget {
             children: [
               const SizedBox(height: 4),
               // 고른 날은 point 면, 오늘은 테두리만
-              Container(
+              // 색은 220ms에 따라 바뀐다(날짜를 누르면 동그라미가 툭 옮겨 가지 않음)
+              AnimatedContainer(
+                duration: GwMotion.of(context, GwMotion.color),
+                curve: Curves.easeOutCubic,
                 width: 32,
                 height: 32,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: isSelected ? c.point : null,
-                  border: isToday && !isSelected ? Border.all(color: c.accent, width: 1.5) : null,
-                ),
-                child: Text(
-                  '${day.day}',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: isSelected || isToday ? FontWeight.w700 : FontWeight.w500,
-                    color: isSelected ? c.onPoint : (isToday ? c.accent : (past ? c.muted : c.body)),
+                  color: isSelected ? c.point : c.point.withValues(alpha: 0),
+                  border: Border.all(
+                    color: isToday && !isSelected ? c.accent : c.accent.withValues(alpha: 0),
+                    width: isToday ? 1.5 : 0,
                   ),
+                ),
+                child: AnimatedDefaultTextStyle(
+                  duration: GwMotion.of(context, GwMotion.color),
+                  curve: Curves.easeOutCubic,
+                  // 바탕 글꼴(테마)을 이어받는다: AnimatedDefaultTextStyle은 스타일을 합치지 않고 통째로 바꿔 놓는다
+                  style: DefaultTextStyle.of(context).style.merge(
+                    TextStyle(
+                      fontSize: 15,
+                      fontWeight: isSelected || isToday ? FontWeight.w700 : FontWeight.w500,
+                      color: isSelected ? c.onPoint : (isToday ? c.accent : (past ? c.muted : c.body)),
+                    ),
+                  ),
+                  child: Text('${day.day}'),
                 ),
               ),
               const SizedBox(height: 2),
@@ -1746,6 +1845,7 @@ class _Legend extends StatelessWidget {
 
 class _DayRow extends StatelessWidget {
   const _DayRow({
+    super.key,
     required this.item,
     required this.category,
     required this.today,
@@ -1795,16 +1895,20 @@ class _DayRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    keepTitle(n.title),
+                  AnimatedDefaultTextStyle(
+                    duration: GwMotion.of(context, GwMotion.color),
+                    curve: Curves.easeOutCubic,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: item.dim ? c.muted : c.body,
-                      height: 1.4,
+                    style: DefaultTextStyle.of(context).style.merge(
+                      TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: item.dim ? c.muted : c.body,
+                        height: 1.4,
+                      ),
                     ),
+                    child: Text(keepTitle(n.title)),
                   ),
                   const SizedBox(height: 2),
                   // 남은 날과 시각을 앞에 굵게, 분류와 상태는 뒤에 흐리게 (ui-style §7 메타 줄)
@@ -1842,21 +1946,35 @@ class _DayRow extends StatelessWidget {
                     ),
                     style: TextStyle(fontSize: 13, color: c.muted),
                   ),
-                  if (todoLeft != null)
-                    Text(todoLeft, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.accent)),
+                  GwReveal(
+                    child: todoLeft == null
+                        ? null
+                        : GwSwap(
+                            id: todoLeft,
+                            child: Text(
+                              todoLeft,
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.accent),
+                            ),
+                          ),
+                  ),
                 ],
               ),
             ),
-            if (stateLabel != null)
-              Padding(
-                padding: const EdgeInsets.only(left: 10, top: 2),
-                child: Pill(stateLabel, tone: item.start ? PillTone.chip : caseStateTone(stateLabel)),
-              )
-            else if (item.saved)
-              Padding(
-                padding: const EdgeInsets.only(left: 10, top: 2),
-                child: GwIcon(GwGlyph.saved, filled: true, size: 20, color: c.point, semanticLabel: '저장한 공고'),
-              ),
+            // 상태 알약·저장 아이콘이 바뀌면(상세에서 저장·신청하고 돌아옴) 같은 자리에서 서로 흐려진다
+            GwSwap(
+              id: stateLabel ?? (item.saved ? 'saved' : null),
+              child: stateLabel != null
+                  ? Padding(
+                      padding: const EdgeInsets.only(left: 10, top: 2),
+                      child: Pill(stateLabel, tone: item.start ? PillTone.chip : caseStateTone(stateLabel)),
+                    )
+                  : item.saved
+                  ? Padding(
+                      padding: const EdgeInsets.only(left: 10, top: 2),
+                      child: GwIcon(GwGlyph.saved, filled: true, size: 20, color: c.point, semanticLabel: '저장한 공고'),
+                    )
+                  : const SizedBox.shrink(),
+            ),
           ],
         ),
       ),

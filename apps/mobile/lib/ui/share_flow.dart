@@ -349,134 +349,160 @@ class _ShareConfirmScreenState extends State<ShareConfirmScreen> {
                 ),
               ),
             ),
-          if (_recognizing)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 36),
-              child: Column(
-                children: [
-                  const GwLoadingLogo(),
-                  const SizedBox(height: 14),
-                  Text('글자 인식 중', style: TextStyle(fontSize: 15, color: c.sub)),
-                ],
-              ),
-            )
-          else ...[
-            if (_recognizeFailed)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  keepAll('글자를 인식하지 못했습니다. 글을 직접 입력하거나 붙여넣어 주세요.'),
-                  style: TextStyle(fontSize: 14, height: 1.55, color: c.urgent),
-                ),
-              ),
-            TextField(
-              key: const ValueKey('share-input'),
-              controller: _controller,
-              minLines: 6,
-              maxLines: 14,
-              keyboardType: TextInputType.multiline,
-              style: TextStyle(fontSize: 15, height: 1.6, color: c.body),
-              decoration: InputDecoration(
-                hintText: widget.input == ShareInput.paste
-                    ? '카카오톡에서 복사한 공고 글을 붙여넣어 주세요.'
-                    : null,
-                filled: true,
-                fillColor: c.card,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide(color: c.line),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide(color: c.line),
-                ),
-              ),
-            ),
-            // 캡처에서 읽은 주소는 l/I/1 등이 섞여 틀리기 쉽다. 캡처 입력에서 글에 주소가 있을 때만 보인다 (D-068)
-            if (ocr && _urlPattern.hasMatch(_controller.text))
-              Padding(
-                padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
-                child: Text(
-                  keepAll('캡처에서 읽은 주소는 틀릴 수 있습니다. 원문에서 확인하십시오.'),
-                  key: const ValueKey('share-ocr-url-note'),
-                  style: captionStyle(context).copyWith(color: c.check),
-                ),
-              ),
-            if (widget.input == ShareInput.paste)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: SoftButton(
-                    label: '복사한 글 붙여넣기',
-                    icon: null,
-                    onPressed: _paste,
+          GwFade(
+            id: _recognizing,
+            child: _recognizing
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 36),
+                    child: Column(
+                      children: [
+                        const GwLoadingLogo(),
+                        const SizedBox(height: 14),
+                        Text('글자 인식 중', style: TextStyle(fontSize: 15, color: c.sub)),
+                      ],
+                    ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_recognizeFailed)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            keepAll('글자를 인식하지 못했습니다. 글을 직접 입력하거나 붙여넣어 주세요.'),
+                            style: TextStyle(fontSize: 14, height: 1.55, color: c.urgent),
+                          ),
+                        ),
+                      TextField(
+                        key: const ValueKey('share-input'),
+                        controller: _controller,
+                        minLines: 6,
+                        maxLines: 14,
+                        keyboardType: TextInputType.multiline,
+                        style: TextStyle(fontSize: 15, height: 1.6, color: c.body),
+                        decoration: InputDecoration(
+                          hintText: widget.input == ShareInput.paste
+                              ? '카카오톡에서 복사한 공고 글을 붙여넣어 주세요.'
+                              : null,
+                          filled: true,
+                          fillColor: c.card,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide(color: c.line),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide(color: c.line),
+                          ),
+                        ),
+                      ),
+                      // 캡처에서 읽은 주소는 l/I/1 등이 섞여 틀리기 쉽다. 캡처 입력에서 글에 주소가 있을 때만 보인다 (D-068)
+                      GwReveal(
+                        child: ocr && _urlPattern.hasMatch(_controller.text)
+                            ? Padding(
+                                padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
+                                child: Text(
+                                  keepAll('캡처에서 읽은 주소는 틀릴 수 있습니다. 원문에서 확인하십시오.'),
+                                  key: const ValueKey('share-ocr-url-note'),
+                                  style: captionStyle(context).copyWith(color: c.check),
+                                ),
+                              )
+                            : null,
+                      ),
+                      if (widget.input == ShareInput.paste)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 10),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: SoftButton(
+                              label: '복사한 글 붙여넣기',
+                              icon: null,
+                              onPressed: _paste,
+                            ),
+                          ),
+                        ),
+                      GwReveal(
+                        child: empty
+                            ? null
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  const SizedBox(height: 18),
+                                  Semantics(
+                                    header: true,
+                                    child: Text(
+                                      '보낼 글 미리 보기',
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: c.ink,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    prep.maskedSummaryText,
+                                    key: const ValueKey('share-mask-count'),
+                                    style: captionStyle(context),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    key: const ValueKey('share-preview'),
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      color: c.cardSoft,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Text.rich(
+                                      _previewSpan(prep.masked, c),
+                                      style: TextStyle(fontSize: 14, height: 1.6, color: c.body),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                      GwReveal(
+                        child: problem == null
+                            ? null
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: GwSwap(
+                                  id: problem,
+                                  child: Text(
+                                    keepAll(problem),
+                                    key: const ValueKey('share-problem'),
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      height: 1.55,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.urgent,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                      ),
+                      const SizedBox(height: 22),
+                      FilledButton(
+                        onPressed: _sending || empty || !prep.sendable
+                            ? null
+                            : () => _send(prep),
+                        child: GwSwap(
+                          id: _sending,
+                          alignment: Alignment.center,
+                          child: Text(_sending ? '분석 중' : widget.editing != null ? '고쳐서 다시 분석' : '보내기'),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12),
+                        child: Text(
+                          keepAll('가린 글만 서버로 보내며, 원본 이미지는 보내지 않습니다.'),
+                          textAlign: TextAlign.center,
+                          style: captionStyle(context),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ),
-            if (!empty) ...[
-              const SizedBox(height: 18),
-              Semantics(
-                header: true,
-                child: Text(
-                  '보낼 글 미리 보기',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: c.ink,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                prep.maskedSummaryText,
-                key: const ValueKey('share-mask-count'),
-                style: captionStyle(context),
-              ),
-              const SizedBox(height: 8),
-              Container(
-                key: const ValueKey('share-preview'),
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: c.cardSoft,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Text.rich(
-                  _previewSpan(prep.masked, c),
-                  style: TextStyle(fontSize: 14, height: 1.6, color: c.body),
-                ),
-              ),
-            ],
-            if (problem != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  keepAll(problem),
-                  key: const ValueKey('share-problem'),
-                  style: TextStyle(
-                    fontSize: 14,
-                    height: 1.55,
-                    fontWeight: FontWeight.w600,
-                    color: c.urgent,
-                  ),
-                ),
-              ),
-            const SizedBox(height: 22),
-            FilledButton(
-              onPressed: _sending || empty || !prep.sendable
-                  ? null
-                  : () => _send(prep),
-              child: Text(_sending ? '분석 중' : widget.editing != null ? '고쳐서 다시 분석' : '보내기'),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                keepAll('가린 글만 서버로 보내며, 원본 이미지는 보내지 않습니다.'),
-                textAlign: TextAlign.center,
-                style: captionStyle(context),
-              ),
-            ),
-          ],
+          ),
         ],
       ),
     );
@@ -657,56 +683,79 @@ class ShareEntryCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (showGuide)
-                    Padding(
-                      // 닫기 버튼(높이 48)과 제목 줄 높이를 맞춘다
-                      padding: EdgeInsets.symmetric(vertical: onCloseGuide == null ? 0 : 9),
-                      child: Text(
-                        '카톡 공고 넘기기',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.ink),
-                      ),
-                    ),
-                  if (clip != null) ...[
-                    if (showGuide) const SizedBox(height: 10),
-                    Text(
-                      '복사한 알림톡',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.muted),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      clip,
-                      key: const ValueKey('clip-preview'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 15, height: 1.5, color: c.body),
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        SoftButton(
-                          key: const ValueKey('clip-load'),
-                          label: '불러오기',
-                          icon: null,
-                          onPressed: onLoadClip ?? () {},
-                        ),
-                        SoftButton(
-                          key: const ValueKey('clip-close'),
-                          label: '닫기',
-                          icon: null,
-                          onPressed: onCloseClip ?? () {},
-                        ),
-                      ],
-                    ),
-                    if (showGuide) ...[const SizedBox(height: 12), Divider(height: 1, color: c.line)],
-                  ],
-                  if (showGuide) ...[
-                    const SizedBox(height: 8),
-                    Text(keepAll(shareEntryGuide), style: captionStyle(context)),
-                    const SizedBox(height: 10),
-                    ShareEntryButtons(onPickImage: onPickImage, onPaste: onPaste),
-                  ],
+                  GwReveal(
+                    child: !showGuide
+                        ? null
+                        : Padding(
+                            // 닫기 버튼(높이 48)과 제목 줄 높이를 맞춘다
+                            padding: EdgeInsets.symmetric(vertical: onCloseGuide == null ? 0 : 9),
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: Text(
+                                '카톡 공고 넘기기',
+                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.ink),
+                              ),
+                            ),
+                          ),
+                  ),
+                  GwReveal(
+                    child: clip == null
+                        ? null
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (showGuide) const SizedBox(height: 10),
+                              Text(
+                                '복사한 알림톡',
+                                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.muted),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                clip,
+                                key: const ValueKey('clip-preview'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 15, height: 1.5, color: c.body),
+                              ),
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  SoftButton(
+                                    key: const ValueKey('clip-load'),
+                                    label: '불러오기',
+                                    icon: null,
+                                    onPressed: onLoadClip ?? () {},
+                                  ),
+                                  SoftButton(
+                                    key: const ValueKey('clip-close'),
+                                    label: '닫기',
+                                    icon: null,
+                                    onPressed: onCloseClip ?? () {},
+                                  ),
+                                ],
+                              ),
+                              if (showGuide) ...[
+                                const SizedBox(height: 12),
+                                Divider(height: 1, color: c.line),
+                              ],
+                            ],
+                          ),
+                  ),
+                  GwReveal(
+                    child: !showGuide
+                        ? null
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const SizedBox(height: 8),
+                              Text(keepAll(shareEntryGuide), style: captionStyle(context)),
+                              const SizedBox(height: 10),
+                              ShareEntryButtons(onPickImage: onPickImage, onPaste: onPaste),
+                            ],
+                          ),
+                  ),
                 ],
               ),
             ),
@@ -836,81 +885,88 @@ class SharedNoticesSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (items.isNotEmpty)
-          Container(
-            margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-            padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
-            decoration: BoxDecoration(
-              color: c.card,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    '카톡에서 넘긴 공고',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: c.muted,
-                    ),
-                  ),
-                ),
-                for (final item in items)
-                  InkWell(
-                    key: ValueKey('shared-${item.id}'),
-                    onTap: () => onOpen(item),
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Row(
+        GwReveal(
+          child: items.isEmpty
+              ? null
+              : Container(
+                  margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 8, 8),
+                  decoration: BoxDecoration(color: c.card, borderRadius: BorderRadius.circular(20)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          '카톡에서 넘긴 공고',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: c.muted,
+                          ),
+                        ),
+                      ),
+                      GwKeyedFlex(
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  keepTitle(item.notice.summary.title),
-                                  maxLines: 2, // 긴 메시지·캡처 글자도 2줄에서 자름(11/30 팀장)
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    height: 1.45,
-                                    fontWeight: FontWeight.w600,
-                                    color: c.body,
+                          for (final item in items)
+                            KeyedSubtree(
+                              key: ValueKey('shared-row-${item.id}'),
+                              child: InkWell(
+                                key: ValueKey('shared-${item.id}'),
+                                onTap: () => onOpen(item),
+                                borderRadius: BorderRadius.circular(12),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              keepTitle(item.notice.summary.title),
+                                              maxLines: 2, // 긴 메시지·캡처 글자도 2줄에서 자름(11/30 팀장)
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 16,
+                                                height: 1.45,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.body,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              _meta(item),
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                height: 1.5,
+                                                color: c.muted,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      IconButton(
+                                        key: ValueKey('shared-delete-${item.id}'),
+                                        tooltip: '삭제',
+                                        onPressed: () => onDelete(item),
+                                        icon: Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 22,
+                                          color: c.muted,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  _meta(item),
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    height: 1.5,
-                                    color: c.muted,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-                          IconButton(
-                            key: ValueKey('shared-delete-${item.id}'),
-                            tooltip: '삭제',
-                            onPressed: () => onDelete(item),
-                            icon: Icon(
-                              Icons.delete_outline_rounded,
-                              size: 22,
-                              color: c.muted,
-                            ),
-                          ),
                         ],
                       ),
-                    ),
+                    ],
                   ),
-              ],
-            ),
-          ),
+                ),
+        ),
       ],
     );
   }

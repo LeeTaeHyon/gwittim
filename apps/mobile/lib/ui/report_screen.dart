@@ -360,6 +360,9 @@ class _ReportScreenState extends State<ReportScreen> {
   /// 카드를 처음 그릴 때 한 번만 읽고, 그 뒤 지금 마감으로 기록한다(다음부터 저장함·홈 변경 표시가 사라짐).
   String? _seenAtOpen;
   bool _seenRecorded = false;
+
+  /// 오류 화면에서 '다시 시도'를 눌러 다시 불러오는 중(스켈레톤을 흐려지며 보임)
+  bool _retried = false;
   UserProfile? _profile;
   Map<String, Map<String, String>> _names = const {};
   Map<String, String> _categories = const {};
@@ -819,12 +822,24 @@ class _ReportScreenState extends State<ReportScreen> {
         body: Builder(
           builder: (context) {
             if (snapshot.connectionState != ConnectionState.done) {
+              // 오류 화면에서 '다시 시도'를 누른 뒤에는 스켈레톤이 흐려지며 나타난다(처음 열 때는 그대로)
+              if (_retried) {
+                return TweenAnimationBuilder<double>(
+                  tween: Tween(begin: 0, end: 1),
+                  duration: GwMotion.of(context, GwMotion.swap),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, v, child) => Opacity(opacity: v, child: child),
+                  child: const ReportSkeleton(),
+                );
+              }
               return const ReportSkeleton();
             }
+            _retried = false;
             if (snapshot.hasError) {
               return MessageView.error(
                 snapshot.error!,
                 onRetry: () => setState(() {
+                  _retried = true;
                   _future = _load();
                 }),
               );
@@ -985,7 +1000,8 @@ class _ReportScreenState extends State<ReportScreen> {
               // 저장·저장 취소로 카드가 생기거나 사라져도 보던 줄이 밀리지 않게, 카드 자리는 늘 두고
               // 보이는 영역 위에서 높이가 바뀌면 같은 프레임에 스크롤 위치를 그만큼 옮긴다
               _ScrollAnchoredBox(
-                child: cases != null && kase != null
+                child: GwReveal(
+                  child: cases != null && kase != null
                     ? _CaseCard(
                         view: caseView(n, kase, now: today),
                         todoLeft: todoLeftText(cases, widget.noticeId, caseView(n, kase, now: today)),
@@ -997,6 +1013,7 @@ class _ReportScreenState extends State<ReportScreen> {
                         onOpen: _open,
                       )
                     : null,
+                ),
               ),
               SliverPadding(
                 padding: const EdgeInsets.only(bottom: 24),
@@ -1013,14 +1030,16 @@ class _ReportScreenState extends State<ReportScreen> {
                     // 목록에서 왔든 1건 판정에서 왔든 이유 코드가 있으면 같은 문장(옛 서버 판정 응답은 코드가 없어 구역 없음)
                     if (rec != null && widget.shared == null && _hasPersonalReason(rec)) _Reasons(recommendation: rec),
                     if (!info)
-                      if (_eligPending)
-                        const _ChecklistPlaceholder()
-                      else
-                        _Checklist(
-                          rows: checks,
-                          status: rec?.eligibilityStatus,
-                          notice: notice,
-                        ),
+                      GwFade(
+                        id: _eligPending,
+                        child: _eligPending
+                            ? const _ChecklistPlaceholder()
+                            : _Checklist(
+                                rows: checks,
+                                status: rec?.eligibilityStatus,
+                                notice: notice,
+                              ),
+                      ),
                     if (widget.shared == null)
                     AnalysisAction(
                       loaded: _agentLoaded,
@@ -1080,7 +1099,7 @@ class _ReportScreenState extends State<ReportScreen> {
                       child: IconButton(
                         tooltip: _saved! ? '저장 취소' : '저장',
                         style: IconButton.styleFrom(backgroundColor: c.chip, foregroundColor: c.onChip),
-                        icon: GwIcon(GwGlyph.saved, filled: _saved!, color: c.onChip),
+                        icon: GwIconSwap(id: _saved, child: GwIcon(GwGlyph.saved, filled: _saved!, color: c.onChip)),
                         onPressed: () => _toggleSave(notice),
                       ),
                     ),
@@ -1092,7 +1111,10 @@ class _ReportScreenState extends State<ReportScreen> {
                         onPressed: () => _open(url),
                         iconAlignment: IconAlignment.end,
                         icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                        label: Text('${isSchoolSource(notice.sourceId) ? '학교 공지' : '원문'}에서 ${rec?.eligibilityStatus == 'needs_check' ? '확인하기' : '보기'}'),
+                        label: GwSwap(
+                          id: rec?.eligibilityStatus == 'needs_check',
+                          child: Text('${isSchoolSource(notice.sourceId) ? '학교 공지' : '원문'}에서 ${rec?.eligibilityStatus == 'needs_check' ? '확인하기' : '보기'}'),
+                        ),
                       ),
                       // D-025: 알림톡 본문에 적힌 학교 사이트(스마트케어 등). 사이트는 수집하지 않고 열기만 한다
                       // 캡처 글자 인식으로 읽은 주소는 l·I·1이 섞여 믿을 수 없어 누르는 링크로 쓰지 않는다 (D-068)
@@ -1327,7 +1349,9 @@ class _Verdict extends StatelessWidget {
                     ),
                   ),
                   Expanded(
-                    child: conditionPending && l.name == '조건' && l.value.isEmpty
+                    child: GwFade(
+                      id: conditionPending && l.name == '조건' && l.value.isEmpty,
+                      child: conditionPending && l.name == '조건' && l.value.isEmpty
                         // 조건 값 + 이유 한 줄 자리(판정이 와서 이유 줄이 생겨도 아래가 덜 밀리게)
                         ? GwSkeleton(
                             child: Column(
@@ -1370,6 +1394,7 @@ class _Verdict extends StatelessWidget {
                               ],
                             ],
                           ),
+                    ),
                   ),
                 ],
               ),
@@ -1714,21 +1739,28 @@ class _CaseCardView extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    keepAll(next.text),
-                    style: TextStyle(fontSize: 16, height: 1.45, fontWeight: FontWeight.w600, color: c.ink),
+                  child: GwSwap(
+                    id: next.text,
+                    child: Text(
+                      keepAll(next.text),
+                      style: TextStyle(fontSize: 16, height: 1.45, fontWeight: FontWeight.w600, color: c.ink),
+                    ),
                   ),
                 ),
               ],
             ),
           ],
-          if (todoLeft != null) ...[
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.only(left: 26),
-              child: Text(todoLeft!, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.accent)),
-            ),
-          ],
+          GwReveal(
+            child: todoLeft == null
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(top: 6, left: 26),
+                    child: GwSwap(
+                      id: todoLeft,
+                      child: Text(todoLeft!, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.accent)),
+                    ),
+                  ),
+          ),
           if (buttons.isNotEmpty) ...[
             const SizedBox(height: 12),
             IgnorePointer(
@@ -1931,8 +1963,8 @@ class _SharedBodySectionState extends State<SharedBodySection> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(_expanded ? '접기' : '전체 보기'),
-                              Icon(_expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+                              GwSwap(id: _expanded, child: Text(_expanded ? '접기' : '전체 보기')),
+                              GwChevron(open: _expanded, size: 18),
                             ],
                           ),
                         ),
@@ -2180,12 +2212,15 @@ class _ChecklistState extends State<_Checklist> {
               ),
               const SizedBox(width: 12),
               Flexible(
-                child: Text(
-                  _metOpen ? '접기' : '충족 $mets개',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub),
+                child: GwSwap(
+                  id: _metOpen ? '접기' : '충족 $mets개',
+                  child: Text(
+                    _metOpen ? '접기' : '충족 $mets개',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub),
+                  ),
                 ),
               ),
-              Icon(_metOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: c.sub),
+              GwChevron(open: _metOpen, size: 18, color: c.sub),
             ],
           ),
         ),
@@ -2200,7 +2235,18 @@ class _ChecklistState extends State<_Checklist> {
       }
       if (placed) continue;
       placed = true;
-      if (_metOpen) out.addAll([for (final m in metRows) (m.state, _CheckLine(row: m))]);
+      // 충족 줄 묶음은 늘 이 자리에 두고 펼치고 접는다
+      out.add((
+        CheckState.met,
+        GwReveal(
+          child: _metOpen
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [for (final m in metRows) _CheckLine(row: m)],
+                )
+              : null,
+        ),
+      ));
       out.add((CheckState.met, toggle));
     }
     return out;
@@ -2273,6 +2319,23 @@ class _CheckLineState extends State<_CheckLine> {
       CheckState.info => _box(c.neutral, Icon(Icons.remove_rounded, size: 16, color: c.sub, semanticLabel: '안내')),
     };
     final evidenceStyle = TextStyle(fontSize: 13, height: 1.5, color: c.sub);
+    Widget dot(String e) => Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 8, right: 8),
+            child: Container(
+              width: 4,
+              height: 4,
+              decoration: BoxDecoration(color: c.muted, shape: BoxShape.circle),
+            ),
+          ),
+          Expanded(child: Text(e, style: evidenceStyle)),
+        ],
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Column(
@@ -2330,24 +2393,12 @@ class _CheckLineState extends State<_CheckLine> {
                       // 묶인 근거: 형광펜 없이 점 목록. checkPreviewCount개를 넘으면 접어 둔다 (D-015)
                       _Quote(
                         children: [
-                          for (final e in _expanded ? row.evidences : row.evidences.take(checkPreviewCount))
-                            Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 8, right: 8),
-                                    child: Container(
-                                      width: 4,
-                                      height: 4,
-                                      decoration: BoxDecoration(color: c.muted, shape: BoxShape.circle),
-                                    ),
-                                  ),
-                                  Expanded(child: Text(e, style: evidenceStyle)),
-                                ],
-                              ),
-                            ),
+                          for (final (i, e) in row.evidences.indexed)
+                            // 넷째 줄부터는 펼치고 접을 때 높이가 움직인다
+                            if (i < checkPreviewCount)
+                              dot(e)
+                            else
+                              GwReveal(child: _expanded ? dot(e) : null),
                           if (row.evidences.length > checkPreviewCount)
                             TextButton(
                               onPressed: () => setState(() => _expanded = !_expanded),
@@ -2364,8 +2415,11 @@ class _CheckLineState extends State<_CheckLine> {
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text(_expanded ? '접기' : '${row.evidences.length - checkPreviewCount}개 더 보기'),
-                                  Icon(_expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+                                  GwSwap(
+                                    id: _expanded,
+                                    child: Text(_expanded ? '접기' : '${row.evidences.length - checkPreviewCount}개 더 보기'),
+                                  ),
+                                  GwChevron(open: _expanded, size: 18),
                                 ],
                               ),
                             ),
@@ -2715,7 +2769,10 @@ class _SharedReminderLineState extends State<SharedReminderLine> {
               children: [
                 Semantics(
                   container: true,
-                  child: Text(keepAll(text), style: TextStyle(fontSize: 14, height: 1.5, color: c.body)),
+                  child: GwSwap(
+                    id: text,
+                    child: Text(keepAll(text), style: TextStyle(fontSize: 14, height: 1.5, color: c.body)),
+                  ),
                 ),
                 if (action != null)
                   Semantics(
@@ -2731,7 +2788,7 @@ class _SharedReminderLineState extends State<SharedReminderLine> {
                         alignment: Alignment.centerLeft,
                         textStyle: const TextStyle(fontFamily: 'Pretendard', fontSize: 14, fontWeight: FontWeight.w600),
                       ),
-                      child: Text(action),
+                      child: GwSwap(id: action, child: Text(action)),
                     ),
                   ),
               ],

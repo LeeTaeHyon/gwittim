@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'components.dart' show GuideText;
+import 'components.dart' show GuideText, GwReveal;
 import 'theme.dart';
 
 /// 기능 첫 1회 말풍선 (D-085).
@@ -151,11 +151,8 @@ class FirstTip extends StatelessWidget {
     final tips = FirstTipScope.maybeOf(context);
     final show = enabled && tips != null && tips.shows(id, after: after);
     final text = firstTipTexts[id];
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    return AnimatedSize(
-      duration: reduce ? Duration.zero : const Duration(milliseconds: 200),
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
+    // 닫으면 말풍선이 흐려지며 접힌다(전에는 높이만 줄고 말풍선은 바로 사라졌음). 애니메이션 줄이기면 바로 사라진다
+    return GwReveal(
       child: show && text != null
           ? Padding(
               padding: padding,
@@ -167,7 +164,7 @@ class FirstTip extends StatelessWidget {
                 onClose: () => tips.markSeen(id),
               ),
             )
-          : const SizedBox(width: double.infinity),
+          : null,
     );
   }
 }

@@ -618,68 +618,74 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final data = _data;
     if (data == null) {
-      if (_error != null) {
-        return MessageView.error(
-          _error!,
-          onRetry: () {
-            setState(() => _error = null);
-            reload();
-          },
-        );
-      }
-      final preview = _preview;
-      // 최종 홈과 어긋나지 않게 끝난 지원 건(기기 기록)과 마감이 지난 공고는 미리보기에서도 뺀다
-      final cases = _caseMap(ApplicationCaseScope.maybeOf(context)) ?? const <String, ApplicationCase>{};
-      final rows = preview == null
-          ? const <RecommendationEntry>[]
-          : deadlineCandidates(preview.$1)
-                .where((e) {
-                  final d = e.notice.applicationDeadline?.day;
-                  if (d != null && d.isBefore(DateUtils.dateOnly(_today))) return false;
-                  final kase = cases[e.notice.noticeId];
-                  return kase == null || !isEnded(effectiveState(kase, e.notice, _today));
-                })
-                .take(homeWeekMax)
-                .toList();
-      return Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-            child: _Header(
-              profile: null,
-              majors: const {},
-              onOpenProfile: widget.onOpenProfile,
-              onShare: _canShare ? _openShareSheet : null,
-              // 불러오는 동안 연 시트·화면 때문에 첫 프로필 안내·브리핑을 건너뛰지 않게 버튼 자리만 보이고 막아 둔다
-              loading: true,
-            ),
-          ),
-          if (preview == null || rows.isEmpty)
-            const Expanded(child: HomeSkeleton())
-          else
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  SectionTitle(preview.$1.personalized ? '추천 공고' : '최신 공고'),
-                  const SizedBox(height: 10),
-                  HomeThumbCard(children: [
-                    for (final entry in rows)
-                      HomeThumbRow(
-                        row: HomeRow(notice: entry.notice, recommendation: entry.recommendation),
-                        categories: preview.$2,
-                        today: _today,
-                        personalized: preview.$1.personalized,
-                        onTap: () => _openNotice(entry.notice, entry.recommendation),
-                      ),
-                  ]),
-                ],
-              ),
-            ),
-        ],
-      );
+      // 오류 → '다시 시도' 뒤 불러오는 화면으로 바뀔 때 새 화면만 흐려지며 나타난다
+      return GwFade(id: _error != null ? 'error' : 'loading', child: _loadingOrError());
     }
     return RefreshIndicator(onRefresh: refresh, child: _body(data));
+  }
+
+  Widget _loadingOrError() {
+    if (_error != null) {
+      return MessageView.error(
+        _error!,
+        onRetry: () {
+          setState(() => _error = null);
+          reload();
+        },
+      );
+    }
+    final preview = _preview;
+    // 최종 홈과 어긋나지 않게 끝난 지원 건(기기 기록)과 마감이 지난 공고는 미리보기에서도 뺀다
+    final cases = _caseMap(ApplicationCaseScope.maybeOf(context)) ?? const <String, ApplicationCase>{};
+    final rows = preview == null
+        ? const <RecommendationEntry>[]
+        : deadlineCandidates(preview.$1)
+              .where((e) {
+                final d = e.notice.applicationDeadline?.day;
+                if (d != null && d.isBefore(DateUtils.dateOnly(_today))) return false;
+                final kase = cases[e.notice.noticeId];
+                return kase == null || !isEnded(effectiveState(kase, e.notice, _today));
+              })
+              .take(homeWeekMax)
+              .toList();
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: _Header(
+            profile: null,
+            majors: const {},
+            onOpenProfile: widget.onOpenProfile,
+            onShare: _canShare ? _openShareSheet : null,
+            // 불러오는 동안 연 시트·화면 때문에 첫 프로필 안내·브리핑을 건너뛰지 않게 버튼 자리만 보이고 막아 둔다
+            loading: true,
+          ),
+        ),
+        if (preview == null || rows.isEmpty)
+          const Expanded(child: HomeSkeleton())
+        else
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                SectionTitle(preview.$1.personalized ? '추천 공고' : '최신 공고'),
+                const SizedBox(height: 10),
+                HomeThumbCard(children: [
+                  for (final entry in rows)
+                    HomeThumbRow(
+                      key: ValueKey('thumb-${entry.notice.noticeId}'),
+                      row: HomeRow(notice: entry.notice, recommendation: entry.recommendation),
+                      categories: preview.$2,
+                      today: _today,
+                      personalized: preview.$1.personalized,
+                      onTap: () => _openNotice(entry.notice, entry.recommendation),
+                    ),
+                ]),
+              ],
+            ),
+          ),
+      ],
+    );
   }
 
   Widget _body(HomeData data) {
@@ -710,6 +716,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         children: [
           for (final r in rows)
             HomeThumbRow(
+              key: ValueKey('thumb-${r.id}'),
               row: r,
               categories: data.categories,
               today: _today,
@@ -796,9 +803,17 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           )
         : null;
-    final sections = <List<Widget>>[
+    // 구역 안 덩어리마다 따로 화면 읽기 칸으로 둔다(예전에는 ListView 자식이라 제목과 줄이 한 칸으로 합쳐지지 않았다)
+    Widget block(Widget w) => Semantics(container: true, child: w);
+    // 구역은 위 구역과 24 간격(구역 안에 둔다: 구역이 없어지면 간격도 같이 접힌다)
+    Widget gap24(List<Widget> children) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [const SizedBox(height: 24), ...children],
+    );
+    // 첫 구역: 이번 주 → 다음 마감 → 없음으로 바뀌면(마지막 1건을 저장) 구역 전체가 흐려지며 바뀌고 높이가 따라 바뀐다
+    final weekSection = <Widget>[
       if (week.isNotEmpty)
-        [
+        block(
           pad(
             SectionTitle(
               weekTitle,
@@ -808,20 +823,21 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
             ),
           ),
-          const SizedBox(height: 10),
-          strip(weekShown, onMore: week.length > weekShown.length ? widget.onShowAll : null),
-        ]
+        )
       else if (next != null)
-        [
-          pad(SectionTitle('다음 마감', trailing: Text('앞으로 2주', style: caption))),
-          const SizedBox(height: 10),
-          strip([next]),
-        ]
+        block(pad(SectionTitle('다음 마감', trailing: Text('앞으로 2주', style: caption))))
       // 첫 할 일 카드가 마감 공고를 이미 보이면 '2주 안 마감 없음' 문구를 내지 않는다
       else if (firstStep == null)
-        [
-          pad(SectionTitle(weekTitle, trailing: Text('앞으로 2주', style: caption))),
-          const SizedBox(height: 10),
+        block(pad(SectionTitle(weekTitle, trailing: Text('앞으로 2주', style: caption)))),
+      if (week.isNotEmpty) ...[
+        const SizedBox(height: 10),
+        strip(weekShown, onMore: week.length > weekShown.length ? widget.onShowAll : null),
+      ] else if (next != null) ...[
+        const SizedBox(height: 10),
+        strip([next]),
+      ] else if (firstStep == null) ...[
+        const SizedBox(height: 10),
+        block(
           pad(
             GwCard(
               child: Text(
@@ -830,43 +846,64 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ),
           ),
-        ],
-      // 프로필을 미룬 사용자(최신 모드): 곧 마감되는 공고를 먼저 보이고, 프로필 안내는 그 바로 아래 한 줄 (ux-feedback-1201-spec §C.4)
-      if (!personalized && widget.onOpenProfile != null) [pad(_ProfilePromptLine(onOpenProfile: widget.onOpenProfile!))],
-      // 새 맞춤 공고와 마감이 먼 맞춤 공고를 한 구역으로(D-082): 1줄짜리 구역이 제목·카드를 따로 갖지 않게.
-      // 새 공고가 먼저, 줄 꼬리에 '새 공고'
-      if (home.fresh.isNotEmpty || home.later.isNotEmpty)
-        () {
-          // 새 공고 표시는 줄의 fresh로 정한다: 새 공고가 3건을 넘으면 넷째부터 later에 들어갈 수 있다
-          final rows = [
-            for (final r in [...home.fresh, ...home.later])
-              if (r.fresh) r,
-            for (final r in [...home.fresh, ...home.later])
-              if (!r.fresh) r,
-          ];
-          final common = commonReason(rows);
-          final n = common == null ? 0 : rows.where((r) => reasonOf(r) == common).length;
-          return [
-            pad(
-              SectionTitle(
-                '그 밖의 맞춤 공고',
-                trailing: widget.onShowAll == null ? null : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
-              ),
+        ),
+      ],
+    ];
+    final weekKind = week.isNotEmpty ? 'week' : (next != null ? 'next' : (firstStep == null ? 'none' : 'hidden'));
+    // 프로필을 미룬 사용자(최신 모드): 곧 마감되는 공고를 먼저 보이고, 프로필 안내는 그 바로 아래 한 줄 (ux-feedback-1201-spec §C.4)
+    final showPrompt = !personalized && widget.onOpenProfile != null;
+    // 새 맞춤 공고와 마감이 먼 맞춤 공고를 한 구역으로(D-082): 1줄짜리 구역이 제목·카드를 따로 갖지 않게.
+    // 새 공고가 먼저, 줄 꼬리에 '새 공고'
+    List<Widget>? laterSection;
+    if (home.fresh.isNotEmpty || home.later.isNotEmpty) {
+      // 새 공고 표시는 줄의 fresh로 정한다: 새 공고가 3건을 넘으면 넷째부터 later에 들어갈 수 있다
+      final rows = [
+        for (final r in [...home.fresh, ...home.later])
+          if (r.fresh) r,
+        for (final r in [...home.fresh, ...home.later])
+          if (!r.fresh) r,
+      ];
+      final common = commonReason(rows);
+      final n = common == null ? 0 : rows.where((r) => reasonOf(r) == common).length;
+      laterSection = [
+        block(
+          pad(
+            SectionTitle(
+              '그 밖의 맞춤 공고',
+              trailing: widget.onShowAll == null ? null : _ShowAll(label: '전체 보기', onTap: widget.onShowAll!),
             ),
-            if (common != null)
-              pad(
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    keepAll(n == rows.length ? '$common 관련' : '$common 관련 $n건'),
-                    style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w500, color: c.accent),
+          ),
+        ),
+        // '…관련 N건' 줄: 상세를 받은 뒤에 생긴다(줄이 펼쳐지고 글은 서로 흐려짐)
+        GwReveal(
+          child: common != null
+              ? block(pad(
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: GwSwap(
+                      id: (common, n, rows.length),
+                      child: Text(
+                        keepAll(n == rows.length ? '$common 관련' : '$common 관련 $n건'),
+                        style: TextStyle(fontSize: 14, height: 1.35, fontWeight: FontWeight.w500, color: c.accent),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            const SizedBox(height: 10),
-            thumbs(rows, fresh: {for (final r in rows) if (r.fresh) r}, common: common),
-          ];
-        }(),
+                ))
+              : null,
+        ),
+        const SizedBox(height: 10),
+        block(thumbs(rows, fresh: {for (final r in rows) if (r.fresh) r}, common: common)),
+      ];
+    }
+    final sections = <Widget>[
+      GwSize(
+        child: GwFade(
+          id: '$weekKind:$personalized',
+          child: weekSection.isEmpty ? const SizedBox(width: double.infinity) : gap24(weekSection),
+        ),
+      ),
+      GwReveal(child: showPrompt ? gap24([pad(_ProfilePromptLine(onOpenProfile: widget.onOpenProfile!))]) : null),
+      GwReveal(child: laterSection == null ? null : gap24(laterSection)),
     ];
 
     return ListView(
@@ -892,20 +929,31 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 16),
         // 처음에는 안내 카드(+복사한 글 제안), 닫은 뒤에는 복사한 글이 있을 때만 제안 카드
-        if (_canShare && (_guideDismissed == false || (_guideDismissed == true && _clip != null))) ...[
-          pad(
-            ShareEntryCard(
-              onPaste: _paste,
-              onPickImage: _pickImage,
-              clipPreview: _clip == null ? null : (_clip!.firstLine ?? '복사한 글이 있습니다'),
-              onLoadClip: _loadClip,
-              onCloseClip: _closeClip,
-              onCloseGuide: _guideDismissed == false ? () => _dismissGuide(notify: true) : null,
-              suggestOnly: _guideDismissed == true,
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
+        // 카드와 아래 간격 12는 함께 펼쳐지고 접힌다(안내를 닫음, 복사한 글을 불러오거나 닫음, 글을 복사하고 돌아옴)
+        GwReveal(
+          child: _canShare && (_guideDismissed == false || (_guideDismissed == true && _clip != null))
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Semantics(
+                      container: true,
+                      child: pad(
+                        ShareEntryCard(
+                          onPaste: _paste,
+                          onPickImage: _pickImage,
+                          clipPreview: _clip == null ? null : (_clip!.firstLine ?? '복사한 글이 있습니다'),
+                          onLoadClip: _loadClip,
+                          onCloseClip: _closeClip,
+                          onCloseGuide: _guideDismissed == false ? () => _dismissGuide(notify: true) : null,
+                          suggestOnly: _guideDismissed == true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                )
+              : null,
+        ),
         // 학교를 고르지 않으면 서버가 교외 공고만 준다 (rank-0.8, D-043). 최신 모드는 아래 프로필 안내 한 줄에 학교 고르기도 들어 있다
         if (personalized && data.profile?.universityId == null) ...[pad(const SchoolHint()), const SizedBox(height: 12)],
         // 브리핑 한 줄: 오늘 마감(전체 현황)과 새 소식(새로 안내할 것)
@@ -915,7 +963,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           holdWhile: (id) => store?[id]?.state == CaseState.applied,
           child: slotCard,
         ),
-        for (final s in sections) ...[const SizedBox(height: 24), ...s],
+        ...sections,
       ],
     );
   }

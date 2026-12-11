@@ -295,27 +295,31 @@ class NoticesScreenState extends State<NoticesScreen> {
           SliverToBoxAdapter(
             child: SizedBox(
               height: 52,
-              child: _typing
-                  ? _SearchRow(
-                      controller: _queryField,
-                      focus: _queryFocus,
-                      onChanged: _onQueryChanged,
-                      onSubmitted: (_) => _search(),
-                      onClose: _closeSearch,
-                    )
-                  : _ChipRow(
-                      // 행정 공지는 추천에 나오지 않는다
-                      categories: {
-                        for (final MapEntry(:key, :value) in _categories.entries)
-                          if (key != 'admin_notice') key: value,
-                      },
-                      selected: _category,
-                      query: _query,
-                      filters: _filters,
-                      onSearch: _openSearch,
-                      onFilters: () => _openFilters(list.personalized),
-                      onSelect: _onCategory,
-                    ),
+              // 칩 줄 ↔ 검색 칸: 새것만 흐려지며 나타난다
+              child: GwFade(
+                id: _typing,
+                child: _typing
+                    ? _SearchRow(
+                        controller: _queryField,
+                        focus: _queryFocus,
+                        onChanged: _onQueryChanged,
+                        onSubmitted: (_) => _search(),
+                        onClose: _closeSearch,
+                      )
+                    : _ChipRow(
+                        // 행정 공지는 추천에 나오지 않는다
+                        categories: {
+                          for (final MapEntry(:key, :value) in _categories.entries)
+                            if (key != 'admin_notice') key: value,
+                        },
+                        selected: _category,
+                        query: _query,
+                        filters: _filters,
+                        onSearch: _openSearch,
+                        onFilters: () => _openFilters(list.personalized),
+                        onSelect: _onCategory,
+                      ),
+              ),
             ),
           ),
           if (_noSchool)
@@ -324,61 +328,112 @@ class NoticesScreenState extends State<NoticesScreen> {
             ),
           // 공고를 찾는 곳이라 학교 밖 찾기 입구를 칩 줄 바로 아래에 둔다 (D-049).
           // 검색 결과가 없을 때는 빈 화면 버튼으로 같은 곳에 간다.
-          if (!_typing && !(items.isEmpty && _filtering && !_searching && !filteredOut))
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-                child: _ExternalSearchEntry(onTap: _openExternalSearch),
-              ),
-            ),
-          if (items.isEmpty && !_searching)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              // 받은 공고가 있는데 필터로 다 걸렀으면 필터 안내, 서버 검색 결과가 비었으면 검색 안내
-              child: filteredOut
-                  ? MessageView(
-                      title: '조건에 맞는 공고가 없습니다',
-                      detail: '다른 필터를 고르거나 필터를 초기화해 주세요.',
-                      action: (label: '필터 초기화', onPressed: _resetFilters),
+          // 검색 칸을 열고 닫거나 결과가 비면 띠가 접히고 펼쳐지며 목록이 따라 움직인다
+          SliverToBoxAdapter(
+            child: GwReveal(
+              child: !_typing && !(items.isEmpty && _filtering && !_searching && !filteredOut)
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                      child: _ExternalSearchEntry(onTap: _openExternalSearch),
                     )
-                  : _filtering
-                  ? MessageView(
-                      title: '찾는 공고가 없습니다',
-                      detail: '다른 검색어나 분류로 찾거나, 학교 밖 공모전·대외활동을 찾아 보세요.',
-                      action: (label: '학교 밖 기회 찾기', onPressed: _openExternalSearch),
-                    )
-                  : const MessageView(title: '표시할 공고가 없습니다', detail: '학교 공지를 다시 확인하면 여기에 표시됩니다.'),
-            )
-          else
-            // 카드 상자 대신 흰 바탕 위 줄 + 1px 구분선(D-082, SEED list-item·divider): 상자 테두리가 같은 무게로
-            // 늘어서지 않아 제목·마감이 먼저 읽힌다
-            SliverPadding(
-              padding: const EdgeInsets.only(bottom: 32),
-              sliver: SliverList.separated(
-                itemCount: items.length,
-                separatorBuilder: (context, _) => Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: ColoredBox(color: context.gw.line, child: const SizedBox(height: 1)),
-                ),
-                itemBuilder: (context, i) {
-                  final e = items[i];
-                  return NoticeCard(
-                    entry: e,
-                    category: _categories[e.notice.category] ?? e.notice.category,
-                    today: _today,
-                    onTap: () => _open(e),
-                    poster: _posters[_detailKey(e.notice)],
-                    reason: _reasons[_detailKey(e.notice)]?.name,
-                    reasonSpoken: _reasons[_detailKey(e.notice)]?.spoken,
-                    onNeedPoster: () => _needDetail(e, personalized: list.personalized),
-                  );
-                },
-              ),
+                  : null,
             ),
+          ),
+          // 검색 조건·필터가 바뀌어 새 결과가 오면 새 목록만 흐려지며 나타난다(나가는 목록은 바로 감춘다)
+          _SliverFade(id: (_filtering, identityHashCode(_results), _filters), sliver: _body(list, items, filteredOut)),
         ],
       ),
     );
   }
+
+  Widget _body(RecommendationList list, List<RecommendationEntry> items, bool filteredOut) {
+    return SliverMainAxisGroup(
+      slivers: [
+        if (items.isEmpty && !_searching)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            // 받은 공고가 있는데 필터로 다 걸렀으면 필터 안내, 서버 검색 결과가 비었으면 검색 안내
+            child: filteredOut
+                ? MessageView(
+                    title: '조건에 맞는 공고가 없습니다',
+                    detail: '다른 필터를 고르거나 필터를 초기화해 주세요.',
+                    action: (label: '필터 초기화', onPressed: _resetFilters),
+                  )
+                : _filtering
+                ? MessageView(
+                    title: '찾는 공고가 없습니다',
+                    detail: '다른 검색어나 분류로 찾거나, 학교 밖 공모전·대외활동을 찾아 보세요.',
+                    action: (label: '학교 밖 기회 찾기', onPressed: _openExternalSearch),
+                  )
+                : const MessageView(title: '표시할 공고가 없습니다', detail: '학교 공지를 다시 확인하면 여기에 표시됩니다.'),
+          )
+        else
+          // 카드 상자 대신 흰 바탕 위 줄 + 1px 구분선(D-082, SEED list-item·divider): 상자 테두리가 같은 무게로
+          // 늘어서지 않아 제목·마감이 먼저 읽힌다
+          SliverPadding(
+            padding: const EdgeInsets.only(bottom: 32),
+            sliver: SliverList.separated(
+              itemCount: items.length,
+              separatorBuilder: (context, _) => Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: ColoredBox(color: context.gw.line, child: const SizedBox(height: 1)),
+              ),
+              itemBuilder: (context, i) {
+                final e = items[i];
+                return NoticeCard(
+                  entry: e,
+                  category: _categories[e.notice.category] ?? e.notice.category,
+                  today: _today,
+                  onTap: () => _open(e),
+                  poster: _posters[_detailKey(e.notice)],
+                  reason: _reasons[_detailKey(e.notice)]?.name,
+                  reasonSpoken: _reasons[_detailKey(e.notice)]?.spoken,
+                  onNeedPoster: () => _needDetail(e, personalized: list.personalized),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 새 [id]가 오면 [sliver]를 바로 바꾸고 220ms 동안 흐려진 데서 나타나게 하는 슬리버. 처음 그릴 때와
+/// 애니메이션 줄이기 설정에서는 움직이지 않는다.
+class _SliverFade extends StatefulWidget {
+  const _SliverFade({required this.id, required this.sliver});
+
+  final Object id;
+  final Widget sliver;
+
+  @override
+  State<_SliverFade> createState() => _SliverFadeState();
+}
+
+class _SliverFadeState extends State<_SliverFade> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: GwMotion.swap, value: 1);
+  late final CurvedAnimation _opacity = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+
+  @override
+  void didUpdateWidget(_SliverFade old) {
+    super.didUpdateWidget(old);
+    if (old.id == widget.id) return;
+    if (MediaQuery.maybeDisableAnimationsOf(context) == true) {
+      _c.value = 1;
+    } else {
+      _c.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _opacity.dispose();
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SliverFadeTransition(opacity: _opacity, sliver: widget.sliver);
 }
 
 /// 공고 탭 칩 줄 아래 한 줄 입구: 학교 밖 공모전·대외활동을 AI 웹 검색으로 찾는다 (D-047, D-049).
@@ -457,11 +512,6 @@ class _CardChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
-    final color = tool ? (on ? c.cta : c.body) : (on ? c.onCta : c.body);
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(12),
-      side: tool ? BorderSide(color: on ? c.cta : c.line, width: on ? 1.5 : 1) : BorderSide.none,
-    );
     final text = label;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
@@ -469,29 +519,48 @@ class _CardChip extends StatelessWidget {
         button: true,
         selected: on,
         label: text == null ? semantic : null,
-        child: Material(
-          // 흰 바탕 위라 고르지 않은 분류 칩은 `chip` 면, 도구 칩은 면 없음
-          color: tool ? Colors.transparent : (on ? c.cta : c.chip),
-          shape: shape,
-          child: InkWell(
-            customBorder: shape,
-            onTap: onTap,
-            child: text == null
-                ? SizedBox(width: 40, child: Icon(icon, size: 20, color: color))
-                : Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (icon != null) ...[Icon(icon, size: 18, color: color), const SizedBox(width: 6)],
-                        Text(
-                          text,
-                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color),
+        // 켜고 끌 때 면·테두리·글자 색이 220ms에 바뀐다(처음 그릴 때는 그대로)
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: on ? 1 : 0),
+          duration: GwMotion.of(context, GwMotion.color),
+          curve: Curves.easeOutCubic,
+          builder: (context, t, _) {
+            final color = Color.lerp(c.body, tool ? c.cta : c.onCta, t)!;
+            final shape = RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: tool ? BorderSide(color: Color.lerp(c.line, c.cta, t)!, width: 1 + 0.5 * t) : BorderSide.none,
+            );
+            return Material(
+              // 흰 바탕 위라 고르지 않은 분류 칩은 `chip` 면, 도구 칩은 면 없음
+              color: tool ? Colors.transparent : Color.lerp(c.chip, c.cta, t),
+              shape: shape,
+              animationDuration: Duration.zero,
+              child: InkWell(
+                customBorder: shape,
+                onTap: onTap,
+                child: text == null
+                    ? SizedBox(width: 40, child: Icon(icon, size: 20, color: color))
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (icon != null) ...[Icon(icon, size: 18, color: color), const SizedBox(width: 6)],
+                            // 글이 바뀌면('필터' → '필터 2', 검색어) 서로 흐려지며 칩 폭이 따라 바뀐다
+                            GwSwap(
+                              id: text,
+                              alignment: Alignment.center,
+                              child: Text(
+                                text,
+                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                  ),
-          ),
+                      ),
+              ),
+            );
+          },
         ),
       ),
     );
