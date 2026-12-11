@@ -850,21 +850,36 @@ class ScreenHeader extends StatelessWidget {
         padding: EdgeInsets.only(left: 24, right: action == null ? 24 : 12),
         child: Row(
           children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.6, color: c.ink),
-                ),
+            // 제목은 늘 한 줄로 온전히 보인다. 자리가 모자라면 오른쪽 건수 글자가 줄어든다(D-095)
+            Semantics(
+              header: true,
+              child: Text(
+                title,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: -0.6, color: c.ink),
               ),
             ),
-            // 건수·달이 바뀌면(지우기·저장 취소·달 넘김) 옛 글이 사라진 뒤 새 글이 나타난다
-            if (trailing != null)
-              GwSwap(
-                id: trailing,
-                alignment: AlignmentDirectional.centerEnd,
-                child: Text(trailing!, style: TextStyle(fontSize: 14, color: c.muted)),
+            if (trailing == null)
+              const Spacer()
+            else
+              // 건수·달이 바뀌면(지우기·저장 취소·달 넘김) 옛 글이 사라진 뒤 새 글이 나타난다
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: GwSwap(
+                        id: trailing,
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: Text(trailing!, style: TextStyle(fontSize: 14, color: c.muted)),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             if (action case final a?) ...[const SizedBox(width: 4), a],
           ],

@@ -674,7 +674,10 @@ const shareConsentVersion = '2026-11-26';
 enum ShareInput {
   text('share_text'),
   imageOcr('share_image_ocr'),
-  paste('paste');
+  paste('paste'),
+
+  /// 학교 밖 찾기에서 저장한 결과(D-095). 카톡 넘기기 동의 없이 저장한다
+  webSearch('web_search');
 
   const ShareInput(this.code);
 
@@ -741,6 +744,9 @@ class SharedNoticeItem {
       },
     );
   }
+
+  /// 학교 밖 찾기에서 저장한 결과인지(D-095)
+  bool get fromWebSearch => input == ShareInput.webSearch;
 
   /// 리포트의 체크리스트·결론 카드가 쓰는 판정 모양. 추천 이유·점수는 없다.
   Recommendation get asRecommendation => Recommendation(

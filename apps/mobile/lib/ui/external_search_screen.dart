@@ -8,7 +8,6 @@ import '../data/models.dart';
 import '../data/reminders.dart';
 import '../data/repository.dart';
 import '../data/shared_notices.dart';
-import '../share/share_inbox.dart';
 import '../share/share_prepare.dart';
 import 'agent_data.dart';
 import 'agent_flow.dart';
@@ -16,7 +15,6 @@ import 'common.dart';
 import 'components.dart';
 import 'credits_screen.dart';
 import 'format.dart';
-import 'share_flow.dart' show ShareConsentScreen;
 import 'skeleton.dart';
 import 'theme.dart';
 import 'wait_steps.dart';
@@ -24,7 +22,8 @@ import 'wait_steps.dart';
 // 외부 공고 찾기 (D-047, docs/agent-privacy-spec.md §2.3·§12.1):
 // 조건(모두 선택) → (처음만) 동의 화면 → 웹에서 찾는 중 → 결과 카드.
 // 결과가 있을 때만 크레딧 2개가 차감된다. 결과는 서버에도 앱에도 저장하지 않고, 화면을 닫으면 사라진다.
-// 학생이 카드의 '저장'을 누른 결과만 넘긴 공고(D-058, 입력 방법 paste)로 저장한다(11/30 팀장 A안).
+// 학생이 카드의 '저장'을 누른 결과만 넘긴 공고 저장소에 입력 방법 web_search로 저장한다(D-095).
+// 카톡 넘기기 동의는 받지 않으며, 저장함에는 '웹에서 찾은 공고'로 따로 보인다.
 
 /// 외부 공고 찾기에서 고를 수 있는 공고 분류 (사전 순서 그대로 보인다)
 const _externalCategories = {
@@ -77,15 +76,11 @@ class ExternalSearchScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.openUrl,
-    this.shareConsent,
     this.today,
   });
 
   final NoticeRepository repository;
   final OpenUrl openUrl;
-
-  /// 넘긴 공고 동의 기록(D-058). 이것과 넘긴 공고 API가 있어야 결과 카드에 '저장'이 보인다
-  final ShareConsentStore? shareConsent;
 
   /// 졸업 예정 안내의 기준일. 없으면 오늘
   final DateTime? today;
@@ -117,7 +112,7 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
   /// 지금 요청의 id. 재시도 때만 그대로 쓰고, 찾기를 새로 누르면 새로 만든다.
   String? _requestId;
 
-  /// 넘긴 공고로 저장한 결과(원문 주소). 이 화면에서만 기억한다
+  /// 웹에서 찾은 공고로 저장한 결과(원문 주소, D-095). 이 화면에서만 기억한다
   final Set<String> _saved = {};
   String? _saving;
 
@@ -283,29 +278,21 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
       ..showSnackBar(SnackBar(content: Text(keepAll('원문을 열지 못했습니다.'))));
   }
 
-  /// 넘긴 공고로 저장할 수 있는지(넘긴 공고 API와 동의 기록이 있을 때만)
-  bool get _canSave => widget.shareConsent != null && sharedApiOf(widget.repository) != null;
+  /// 저장할 수 있는지(넘긴 공고 API가 있을 때만)
+  bool get _canSave => sharedApiOf(widget.repository) != null;
 
-  /// 결과 한 건을 넘긴 공고로 저장한다(11/30 팀장 A안). 처음이면 넘긴 공고 동의부터 받는다.
+  /// 결과 한 건을 웹에서 찾은 공고로 저장한다(D-095). 카톡 넘기기 동의는 받지 않는다.
   /// 같은 글을 다시 보내면 서버가 기존 항목을 돌려준다(새로 저장하지 않음).
   Future<void> _save(ExternalSearchItem item) async {
     final api = sharedApiOf(widget.repository);
-    final consent = widget.shareConsent;
-    if (api == null || consent == null || _saving != null) return;
+    if (api == null || _saving != null) return;
     final messenger = ScaffoldMessenger.of(context);
-    final navigator = Navigator.of(context);
     final reminders = ReminderScope.read(context);
     setState(() => _saving = item.url);
     try {
-      if (await consent.readVersion() != shareConsentVersion) {
-        if (!mounted) return;
-        final agreed = await navigator.push<bool>(gwRoute(context, (_) => const ShareConsentScreen()));
-        if (agreed != true) return;
-        await consent.writeVersion(shareConsentVersion);
-      }
       final result = await api.submitShared(
-        text: prepareShare(externalShareText(item)).masked,
-        input: ShareInput.paste,
+        text: externalSharePayload(item),
+        input: ShareInput.webSearch,
       );
       if (!mounted) return;
       if (result.item == null) {
@@ -313,14 +300,22 @@ class _ExternalSearchScreenState extends State<ExternalSearchScreen> {
         return;
       }
       setState(() => _saved.add(item.url));
-      _toast(messenger, "저장함의 '넘긴 공고'에 담겼습니다.");
       final shared = result.item!;
+      // 예전(paste)으로 저장한 같은 글이면 그 항목이 돌아온다
+      _toast(
+        messenger,
+        shared.fromWebSearch ? "저장함의 '웹에서 찾은 공고'에 담겼습니다." : "이미 저장함의 '카톡에서 넘긴 공고'에 있습니다.",
+      );
       if (!shared.isInfo) reminders?.afterShare(shared.notice.summary.noticeId); // 마감이 있으면 알림 예약(D-084)
     } catch (e) {
-      if (e is RepositoryException && e.kind == RepositoryErrorKind.consentRequired) {
-        await consent.clear(); // 동의 문구 버전이 달라졌다. 다음에 다시 묻는다
+      if (mounted) {
+        _toast(
+          messenger,
+          e is RepositoryException && e.kind == RepositoryErrorKind.rateLimited
+              ? '오늘 저장할 수 있는 공고 수를 넘었습니다. 내일 다시 시도하십시오.'
+              : errorMessage(e),
+        );
       }
-      if (mounted) _toast(messenger, errorMessage(e));
     } finally {
       if (mounted) setState(() => _saving = null);
     }
@@ -731,7 +726,7 @@ String? graduatingNote(ExternalSearchItem item, DateTime today) {
   return '졸업 예정자 대상: $year년 $month월 졸업 예정이면 지원할 수 있습니다.';
 }
 
-/// 넘긴 공고로 저장할 글. 서버가 이 글을 넘긴 공고처럼 분석해 제목·마감·지원 조건 판정을 붙인다.
+/// 웹에서 찾은 공고로 저장할 글(D-095). 서버가 이 글을 넘긴 공고 저장소에서 분석해 제목·마감·지원 조건 판정을 붙인다.
 /// 첫 줄이 제목, 원문 주소는 마지막 줄. AI가 쓴 이유 문장(reason)은 넣지 않는다: 학생 프로필('컴퓨터공학과
 /// 2학년 학생이')이 들어 있어 서버 분석이 이를 공고 조건(2학년만)으로 잘못 뽑고, 프로필이 넘긴 글로 저장된다(12/1 폰 확인)
 String externalShareText(ExternalSearchItem item) {
@@ -744,6 +739,15 @@ String externalShareText(ExternalSearchItem item) {
     if (deadline != null) '신청 마감: ${deadline.year}년 ${deadline.month}월 ${deadline.day}일까지',
     '원문: ${item.url}',
   ].join('\n');
+}
+
+/// 서버로 보낼 글(D-095). 마지막 '원문: URL' 줄은 가리지 않는다. 글 번호·긴 숫자열이 학번·휴대폰 규칙에 걸려
+/// 주소가 잘리면 원문 버튼이 깨진다. 나머지 줄만 기기에서 가린다.
+String externalSharePayload(ExternalSearchItem item) {
+  final lines = externalShareText(item).split('\n');
+  final origin = lines.removeLast();
+  final head = prepareShare(lines.join('\n')).masked;
+  return '$head\n$origin';
 }
 
 /// 결과 한 건. 누르면 원문을 연다. 아래에 저장·링크 복사
@@ -763,7 +767,7 @@ class _ResultCard extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onCopy;
 
-  /// 넘긴 공고로 저장. null이면(넘긴 공고를 못 쓰는 저장소) 버튼이 없다
+  /// 웹에서 찾은 공고로 저장(D-095). null이면(넘긴 공고 저장소를 못 쓰는 저장소) 버튼이 없다
   final VoidCallback? onSave;
   final bool saved;
   final bool saving;

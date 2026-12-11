@@ -544,3 +544,100 @@ def test_old_document_without_text_omits_field(client, deps, old_text):
     listed = client.get("/v1/shared-notices", headers=ALICE).json()
     assert schema_errors("shared_notice_list_response", listed) == []
     assert "text" not in listed["items"][0]
+
+
+# ---- 학교 밖 찾기에서 저장한 결과: 입력 방법 web_search (D-095) ----
+
+def web_body(text=EXTERNAL_TEXT, **extra):
+    """web_search 요청: consent_version을 넣지 않는다."""
+    return {"text": text, "input": "web_search", **extra}
+
+
+def test_web_search_is_stored_without_consent(client, deps):
+    resp = post(client, web_body())
+    assert resp.status_code == 200
+    item = resp.json()
+    assert schema_errors("shared_notice_response", item) == []
+    assert item["input"] == "web_search"
+    assert item["notice"]["apply_url"] == "https://contest.example.invalid/view/7?id=3"
+    assert item["notice"]["source_id"] == "user_share"
+    [stored] = deps.shared.list("alice")
+    assert stored["input"] == "web_search" and "consent_version" not in stored
+    assert stored["notice"]["published"]["evidence"] == "웹에서 찾아 저장한 날 2026-11-26"
+
+
+def test_web_search_with_consent_version_is_invalid(client, deps):
+    resp = post(client, web_body(consent_version=SHARE_CONSENT_VERSION))
+    assert resp.status_code == 400 and error_code(resp) == "invalid_argument"
+    assert deps.shared.docs == {}
+
+
+def test_paste_without_consent_version_is_invalid_and_old_version_is_refused(client, deps):
+    payload = {"text": TEXT, "input": "paste"}
+    resp = post(client, payload)
+    assert resp.status_code == 400 and error_code(resp) == "invalid_argument"
+    old = post(client, {**payload, "consent_version": "1999-01-01"})
+    assert old.status_code == 403 and error_code(old) == "consent_required"
+    assert deps.shared.docs == {}
+
+
+def test_web_search_without_web_url_is_invalid(client, deps):
+    resp = post(client, web_body(text=TEXT))  # 웹 주소 없는 글
+    assert resp.status_code == 400 and error_code(resp) == "invalid_argument"
+    assert deps.shared.docs == {}
+
+
+def test_web_search_skips_personal_notice_filter(client, deps):
+    text = (
+        "[합성 과목] 합성프로그래밍 801반 학습 안내입니다.\n"
+        "아직 수강하지 않았습니다. 수강기한 안에 수강해 주십시오.\n"
+        "원문: https://contest.example.invalid/view/8"
+    )
+    resp = post(client, web_body(text=text))
+    assert resp.status_code == 200 and resp.json()["input"] == "web_search"
+    assert len(deps.shared.list("alice")) == 1
+    # 같은 글을 카톡 입력(paste)으로 보내면 개인 알림으로 거른다(지금 동작 그대로)
+    other = post(client, body(text=text), BOB)
+    assert other.json() == {"stored": False, "reason": "personal_notice"}
+
+
+def test_web_search_is_masked_and_listed_with_input(client, deps):
+    leaked = EXTERNAL_TEXT + "\n문의: 010-1234-5678"
+    item = post(client, web_body(text=leaked)).json()
+    assert "010-1234-5678" not in item["text"]
+    mine = client.get("/v1/shared-notices", headers=ALICE).json()
+    assert schema_errors("shared_notice_list_response", mine) == []
+    assert [i["input"] for i in mine["items"]] == ["web_search"]
+
+
+def test_same_text_again_returns_existing_item_regardless_of_input(client, deps):
+    first = post(client, body(text=EXTERNAL_TEXT)).json()  # 예전처럼 paste로 저장
+    again = post(client, web_body()).json()
+    assert again["id"] == first["id"] and again["input"] == "paste"
+    assert len(deps.shared.list("alice")) == 1
+
+
+def test_web_search_keeps_url_but_masks_rest(client, deps):
+    url = "https://contest.example.invalid/view?seq=2025121101&tel=01012345678"
+    text = (
+        "합성 데이터 분석 공모전\n주최: 합성 기관\n응모 대상: 전국 대학생\n신청 마감: 2026년 12월 20일까지\n"
+        "문의: 010-1234-5678 / 학번 2025121102\n"
+        f"원문: {url}"
+    )
+    item = post(client, web_body(text=text)).json()
+    assert item["notice"]["apply_url"] == url
+    assert f"원문: {url}" in item["text"]
+    head = item["text"].split("원문:")[0]
+    assert "010-1234-5678" not in head and "2025121102" not in head  # 주소 밖은 그대로 가림
+    paste = post(client, body(text=text), BOB).json()
+    assert "2025121101" not in paste["text"] and "01012345678" not in paste["text"]  # 카톡 입력은 지금처럼 가림
+
+
+@pytest.mark.parametrize("kind", ["share_text", "share_image_ocr", "paste"])
+def test_kakao_inputs_without_consent_version_are_invalid(client, deps, kind):
+    payload = {"text": TEXT, "input": kind}
+    if kind == "share_image_ocr":
+        payload["ocr_edited"] = False
+    resp = post(client, payload)
+    assert resp.status_code == 400 and error_code(resp) == "invalid_argument"
+    assert deps.shared.docs == {}

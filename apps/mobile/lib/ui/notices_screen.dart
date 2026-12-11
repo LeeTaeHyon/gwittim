@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import '../data/cached_repository.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
-import '../share/share_inbox.dart';
 import 'briefing_data.dart';
 import 'common.dart';
 import 'components.dart';
@@ -25,14 +24,11 @@ import 'theme.dart';
 /// 검색어·분류를 고르면 서버가 추천 후보 전체에서 찾는다 (받아 둔 50건 안이 아니라).
 /// '필터' 칩은 지원 조건·마감·출처 필터와 마감 임박순 정렬을 연다 (D-077). 서버가 보낸 목록 안에서만 거르고 늘어놓는다.
 class NoticesScreen extends StatefulWidget {
-  const NoticesScreen({super.key, required this.repository, required this.openUrl, this.today, this.shareConsent});
+  const NoticesScreen({super.key, required this.repository, required this.openUrl, this.today});
 
   final NoticeRepository repository;
   final OpenUrl openUrl;
   final DateTime? today;
-
-  /// 넘긴 공고 동의 기록. 학교 밖 찾기 결과를 넘긴 공고로 저장할 때 쓴다(없으면 저장 버튼 없음)
-  final ShareConsentStore? shareConsent;
 
   @override
   State<NoticesScreen> createState() => NoticesScreenState();
@@ -251,7 +247,6 @@ class NoticesScreenState extends State<NoticesScreen> {
         (_) => ExternalSearchScreen(
           repository: widget.repository,
           openUrl: widget.openUrl,
-          shareConsent: widget.shareConsent,
           today: widget.today,
         ),
       ),

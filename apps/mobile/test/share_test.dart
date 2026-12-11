@@ -1072,7 +1072,7 @@ void main() {
       expect(find.descendant(of: card, matching: find.text('저장된 공고가 없습니다')), findsOneWidget);
       expect(find.descendant(of: card, matching: find.text('공고 둘러보기')), findsOneWidget);
       expect(tester.getTopLeft(card).dy, lessThan(tester.getTopLeft(findText('카톡에서 넘긴 공고')).dy));
-      expect(findText('저장 0 · 넘긴 공고 1'), findsOneWidget);
+      expect(findText('카톡 1'), findsOneWidget);
     });
 
     testWidgets('360 폭·글자 1.3배: 머리줄 건수와 넘기기 아이콘, 넘긴 공고 묶음, 시트가 넘치지 않는다', (tester) async {

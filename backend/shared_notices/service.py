@@ -8,6 +8,8 @@
   앱이 안내 글이면 지원 전 체크리스트를 숨긴다. 조건 추출 결과(eligibility)는 그대로 저장·반환한다.
 - 혜택(benefits): '혜택:'이 항목 이름인 줄(또는 그 아래 글머리 항목)을 최대 3개 뽑는다. 그 줄이 마감 설명
   (deadline_note, '선착순' 등)으로 잡혔으면 넘긴 공고에서만 지운다. 공용 공고 분석(rules.py)은 그대로 (D-068).
+- 학교 밖 찾기에서 저장한 결과는 입력 방법 web_search (D-095). 카톡 넘기기 동의(consent_version)를 받지 않고 문서에도 넣지 않는다.
+  글에 웹 주소가 있어야 하고, 개인 알림·잡음 거르기는 건너뛴다. 가리기는 하되 웹 주소 안은 가리지 않는다. 분류 모델 학습에 쓰지 않는다.
 """
 from __future__ import annotations
 
@@ -33,6 +35,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("gwittim.shared_notices")
 
 SOURCE_ID = "user_share"
+WEB_SEARCH = "web_search"  # 학교 밖 찾기에서 저장한 결과 (D-095)
 SHARE_CONSENT_VERSION = "2026-11-26"  # 동의 문구가 바뀌면 올린다. 앱 shareConsentVersion과 같아야 한다
 DAILY_LIMIT = 30
 LIST_LIMIT = 50
@@ -188,6 +191,19 @@ def _web_url(text: str) -> str | None:
     return m.group(0).rstrip(".,;:!?") if m else None
 
 
+def _mask_outside_urls(text: str) -> str:
+    """웹 주소(_WEB_URL_RE)는 그대로 두고 나머지만 가린다 (D-095).
+    주소 안 날짜형 번호(?seq=2025121101)가 학번으로 가려져 링크가 잘리는 것을 막는다."""
+    out: list[str] = []
+    pos = 0
+    for m in _WEB_URL_RE.finditer(text):
+        out.append(mask(text[pos : m.start()], ()))
+        out.append(m.group(0))
+        pos = m.end()
+    out.append(mask(text[pos:], ()))
+    return "".join(out)
+
+
 def shared_notice(notice: dict, text: str, input: str | None = None) -> dict:
     """넘긴 공고의 Notice. 고칠 것이 있으면 사본을 돌려준다(원래 dict는 그대로).
 
@@ -235,15 +251,21 @@ def submit(uid: str, body: dict, deps: Deps) -> dict:
     """가린 글 → 분석·저장 → 응답 항목. 개인 알림이면 {'stored': False, 'reason': 'personal_notice'}."""
     if not isinstance(body, dict) or schema_errors("shared_notice_request", body):
         raise ShareError("invalid_argument")
-    if body["consent_version"] != SHARE_CONSENT_VERSION:
+    web = body["input"] == WEB_SEARCH
+    # 웹에서 찾은 결과는 카톡 넘기기 동의를 받지 않는다(계약이 consent_version을 막음, D-095)
+    if not web and body["consent_version"] != SHARE_CONSENT_VERSION:
         raise ShareError("consent_required")
 
     cleaned = clean_body({"lines": body["text"].splitlines()})
-    # 서버에는 받는 사람 이름 목록이 없다. 기기가 이름까지 가렸고, 학번·수강 과목 같은 규칙은 이름 없이도 걸린다
-    if kakao_kind(cleaned, ()) in NOT_ANALYZED:
+    # 서버에는 받는 사람 이름 목록이 없다. 기기가 이름까지 가렸고, 학번·수강 과목 같은 규칙은 이름 없이도 걸린다.
+    # 웹 결과는 공개 공고 요약이라 낱말 하나로 거절되지 않게 이 거르기를 건너뛴다(가리기는 아래에서 그대로)
+    if not web and kakao_kind(cleaned, ()) in NOT_ANALYZED:
         return {"stored": False, "reason": "personal_notice"}
 
-    masked = mask(cleaned, ())
+    # 웹 결과는 원문 주소를 가리지 않는다(주소 밖 본문은 그대로 가림)
+    masked = _mask_outside_urls(cleaned) if web else mask(cleaned, ())
+    if web and _web_url(masked) is None:
+        raise ShareError("invalid_argument")  # 원문 버튼이 비지 않게
     # 같은 사용자가 같은 글을 다시 넘기면 새로 저장하지 않고 기존 항목을 돌려준다(하루 상한에도 세지 않는다)
     digest = _text_hash(masked)
     for old in deps.shared.list(uid):
@@ -270,7 +292,9 @@ def submit(uid: str, body: dict, deps: Deps) -> dict:
             "time": None,
             "timezone": None,
             "precision": "date",
-            "evidence": f"카카오톡에서 넘긴 날 {today.isoformat()}",
+            "evidence": (
+                f"웹에서 찾아 저장한 날 {today.isoformat()}" if web else f"카카오톡에서 넘긴 날 {today.isoformat()}"
+            ),
         },
         "collected_at": now_iso,
         "content_hash": "",
@@ -298,14 +322,15 @@ def submit(uid: str, body: dict, deps: Deps) -> dict:
         "id": share_id,
         "created_at": now_iso,
         "input": body["input"],
-        "text": masked,  # 가린 본문. 학습용으로 저장
+        "text": masked,  # 가린 본문. 학습용으로 저장(web_search는 학습에 쓰지 않음, D-095)
         "notice": notice,
         "notice_kind": notice_kind(notice, masked),
         "benefits": benefits(masked),
         "analysis_version": notice["analysis_version"],
         "model_version": MODEL_VERSION,
-        "consent_version": body["consent_version"],
     }
+    if not web:
+        doc["consent_version"] = body["consent_version"]
     if body["input"] == "share_image_ocr":
         doc["ocr_edited"] = body["ocr_edited"]
     try:

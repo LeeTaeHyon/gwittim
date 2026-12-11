@@ -28,6 +28,9 @@ import 'shell_nav.dart';
 import 'skeleton.dart';
 import 'theme.dart';
 
+/// 학교 밖 찾기에서 저장한 공고(ShareInput.webSearch)의 출처 이름(D-095)
+const webSearchSourceName = '웹에서 찾은 공고';
+
 /// 수집 게시판 이름 (D-013). 서버 출처 설정(backend/sources.py)과 맞춘다.
 const sourceNames = {
   'mjc_www_notice': '명지전문대 공지사항',
@@ -934,7 +937,7 @@ class _ReportScreenState extends State<ReportScreen> {
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
-                              sourceNames[notice.sourceId] ?? '학교 공지',
+                              widget.shared?.fromWebSearch == true ? webSearchSourceName : sourceNames[notice.sourceId] ?? '학교 공지',
                               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.sub),
                             ),
                             if (n.published != null)
@@ -944,7 +947,7 @@ class _ReportScreenState extends State<ReportScreen> {
                                   Icon(Icons.calendar_today_rounded, size: 14, color: c.muted),
                                   const SizedBox(width: 4),
                                   Text(
-                                    '${shortDate(n.published!)} ${widget.shared != null ? '넘김' : n.sourceUrl == null ? '발송' : '게시'}',
+                                    '${shortDate(n.published!)} ${widget.shared != null ? (widget.shared!.fromWebSearch ? '저장' : '넘김') : n.sourceUrl == null ? '발송' : '게시'}',
                                     style: TextStyle(fontSize: 14, color: c.muted),
                                   ),
                                 ],
@@ -986,7 +989,7 @@ class _ReportScreenState extends State<ReportScreen> {
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
                   ),
                   // 넘긴 글 본문(D-091): 결론 카드 바로 아래, 시연 첫 화면에 보이도록. 본문 없는 예전 응답이면 칸 없음
-                  if (widget.shared case final SharedNoticeItem item? when item.text != null)
+                  if (widget.shared case final SharedNoticeItem item? when item.text != null && !item.fromWebSearch)
                     SharedBodySection(
                       text: item.text!,
                       fromCapture: item.input == ShareInput.imageOcr,
@@ -1118,6 +1121,19 @@ class _ReportScreenState extends State<ReportScreen> {
                       ),
                       // D-025: 알림톡 본문에 적힌 학교 사이트(스마트케어 등). 사이트는 수집하지 않고 열기만 한다
                       // 캡처 글자 인식으로 읽은 주소는 l·I·1이 섞여 믿을 수 없어 누르는 링크로 쓰지 않는다 (D-068)
+                      // 웹에서 찾은 공고(D-095): 주소는 공고 원문이라 학교 사이트여도 '신청 사이트'로 부르지 않는다
+                      null when widget.shared?.fromWebSearch == true =>
+                        notice.applyUrl == null
+                            ? Text('원문 주소가 없습니다.', textAlign: TextAlign.center, style: captionStyle(context))
+                            : FilledButton.icon(
+                                onPressed: () => _open(notice.applyUrl!),
+                                iconAlignment: IconAlignment.end,
+                                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                                label: GwSwap(
+                                  id: rec?.eligibilityStatus == 'needs_check',
+                                  child: Text('원문에서 ${rec?.eligibilityStatus == 'needs_check' ? '확인하기' : '보기'}'),
+                                ),
+                              ),
                       null when notice.applyUrl != null && widget.shared?.input != ShareInput.imageOcr => FilledButton.icon(
                         onPressed: () => _open(notice.applyUrl!),
                         iconAlignment: IconAlignment.end,
@@ -2592,7 +2608,7 @@ class _Schedule extends StatelessWidget {
     final c = context.gw;
     final shared = notice.sourceId == 'user_share';
     final events = <(DateTime, _Event)>[
-      if (n.published != null) (n.published!.day, _event(shortDate(n.published!), sub: notice.sourceId == 'user_share' ? '넘김' : '게시', dot: _Dot.past)),
+      if (n.published != null) (n.published!.day, _event(shortDate(n.published!), sub: notice.sourceId == 'user_share' ? (this.shared?.fromWebSearch == true ? '저장' : '넘김') : '게시', dot: _Dot.past)),
       if (notice.applicationStart != null)
         (notice.applicationStart!.day, _event(shortDate(notice.applicationStart!), sub: '신청 시작', dot: _Dot.past)),
       (day, _event('${shortDay(day)} · 오늘', dot: _Dot.today, color: c.accent)),
@@ -2634,6 +2650,7 @@ class _Schedule extends StatelessWidget {
             SharedReminderLine(item: item),
             // 날짜는 대부분 캡처 오탈자로 틀린다. 본문 고치기가 있는 항목에만 안내(§4.3)
             if (item.text != null &&
+                !item.fromWebSearch &&
                 (notice.applicationStart != null || deadline != null || notice.activityPeriod?.start != null || notice.activityPeriod?.end != null))
               Padding(
                 padding: const EdgeInsets.only(top: 12),
