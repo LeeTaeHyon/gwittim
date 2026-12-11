@@ -140,6 +140,26 @@ void main() {
     expect(find.widgetWithText(Pill, '준비 중'), findsOneWidget);
     expect(find.widgetWithText(Pill, '신청함'), findsOneWidget);
     expect(findText('가 맞춤 공고'), findsOneWidget);
+    // 줄 왼쪽 표시: 저장한 공고(준비 중·신청함)는 책갈피, 맞춤 공고는 테두리 점 (12/11)
+    expect(find.byKey(const ValueKey('row-mark-saved')), findsNWidgets(2));
+    expect(find.byKey(const ValueKey('row-mark-related')), findsOneWidget);
+    // 화면 읽기: 누르는 줄 글과 합쳐 읽힌다('저장한 공고' + 제목 …)
+    expect(find.bySemanticsLabel(RegExp('^저장한 공고')), findsNWidgets(2));
+    final prepMark = tester.widget<AnimatedContainer>(
+      find.descendant(
+        of: find.ancestor(of: findText('준비 공고'), matching: find.byType(Row)).first,
+        matching: find.byKey(const ValueKey('row-mark-saved')),
+      ),
+    );
+    final appliedMark = tester.widget<AnimatedContainer>(
+      find.descendant(
+        of: find.ancestor(of: findText('신청 공고'), matching: find.byType(Row)).first,
+        matching: find.byKey(const ValueKey('row-mark-saved')),
+      ),
+    );
+    final colors = GwColors.light;
+    expect((prepMark.decoration! as BoxDecoration).color, colors.lime); // 달력 칸 '마감' 알약과 같은 라임
+    expect((appliedMark.decoration! as BoxDecoration).color, colors.neutral); // 신청함은 흐리게
 
     // 상태를 바꾸면 다시 받지 않아도 바로 바뀐다
     await store.markSkipped('prep');
