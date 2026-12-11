@@ -118,6 +118,24 @@ def test_same_notice_rule():
     assert not same_notice(_n("합성 대학생 서포터즈 3기 모집", None, "wevity_contest"), _n("합성 대학생 서포터즈 4기", None))
 
 
+def test_same_notice_loose_forms_when_deadline_same():
+    """D-096: 마감이 같으면 괄호 안 글자를 살린 제목·연도와 '제N차'를 뺀 제목으로도 본다."""
+    assert same_notice(_n("2027년 제1차 레드버튼 보드게임 공모전", "2027-02-28"),
+                       _n("2027 레드버튼 보드게임 공모전", "2027-02-28", "wevity_contest"))
+    assert same_notice(_n("[세븐일레븐] 사진공모전 '너의 곁에 세븐일레븐'", "2026-12-13"),
+                       _n("세븐일레븐 사진공모전 (너의 곁에 세븐일레븐)", "2026-12-13", "wevity_contest"))
+    assert same_notice(_n("[김천시시설관리공단] 2026년도 재난·안전 아이디어 공모전", "2026-12-11", "linkareer_contest"),
+                       _n("2026년 김천시시설관리공단 재난·안전 아이디어 공모전", "2026-12-11", "wevity_contest"))
+    # 마감이 다르면 보강 규칙을 쓰지 않는다
+    assert not same_notice(_n("2027년 제1차 레드버튼 보드게임 공모전", "2027-02-28"),
+                           _n("2027 레드버튼 보드게임 공모전", "2027-03-31", "wevity_contest"))
+    # 회사 이름만 다른 오디션, 회차(회·기)가 다른 행사는 다른 공고
+    assert not same_notice(_n("2026 울림엔터테인먼트 온라인 오디션", "2026-12-31"),
+                           _n("2026 MNH 엔터테인먼트 온라인 오디션", "2026-12-31"))
+    assert not same_notice(_n("제5회 합성 대학생 서포터즈 모집", "2026-12-31"),
+                           _n("제6회 합성 대학생 서포터즈 모집", "2026-12-31", "wevity_contest"))
+
+
 def test_preferred_source_wins_regardless_of_order():
     w = _n("제30회 보령머드축제 공식 포스터 디자인 공모전", "2026-12-18", "wevity_contest")
     c = _n("제30회 보령머드축제 공식 포스터 디자인 공모전", "2026-12-18")

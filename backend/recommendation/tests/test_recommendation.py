@@ -434,3 +434,41 @@ def test_minor_only_notice_excluded_from_list_and_search(notices, profile):
         assert recommend(notices, p, today=TODAY, generated_at=NOW, category=notices[0]["category"])["items"] == [
             i for i in out["items"] if i["notice"]["category"] == notices[0]["category"]
         ]
+
+
+# ---------- 교외 출처끼리 같은 공고 (D-096) ----------
+
+def _external(base: dict, notice_id: str, source_id: str, title: str, deadline: str = "2026-11-02") -> dict:
+    n = copy.deepcopy(base)
+    n.update(notice_id=notice_id, source_id=source_id, title=title)
+    n["application_deadline"] = dict(n["application_deadline"] or {}, date=deadline)
+    return n
+
+
+def test_same_external_notice_listed_once(notices, profile):
+    base = notices[0]
+    w = _external(base, "n_ext_w", "wevity_contest", "2027 합성 레드버튼 보드게임 공모전")
+    c = _external(base, "n_ext_c", "contestkorea_contest", "2027년 제1차 합성 레드버튼 보드게임 공모전")
+    t = _external(base, "n_ext_t", "thinkgood_contest", "[합성] 2027 합성 레드버튼 보드게임 공모전")
+    other = _external(base, "n_ext_o", "linkareer_contest", "합성 오디션 공모전")
+    for p in (profile, {}):
+        out = recommend([t, c, w, other], p, today=TODAY, generated_at=NOW)
+        ids = [i["notice"]["notice_id"] for i in out["items"]]
+        assert ids.count("n_ext_c") + ids.count("n_ext_w") + ids.count("n_ext_t") == 1
+        assert "n_ext_o" in ids
+        assert "n_ext_c" in ids  # 대표는 정렬 순서로 앞선 쪽(같은 점수·게시일이면 notice_id)
+        assert all("_notice" not in i for i in out["items"])
+
+
+def test_same_external_dedupe_keeps_limit_and_school_notices(notices, profile):
+    base = notices[0]
+    dups = [_external(base, f"n_ext_{i}", src, "합성 헬멧 그래픽 디자인 공모전 2026")
+            for i, src in enumerate(("wevity_contest", "linkareer_contest", "thinkgood_contest"))]
+    distinct = [_external(base, f"n_dist_{i}", "wevity_contest", f"합성 {w} 공모전") for i, w in enumerate(("사진", "영상", "수기"))]
+    school = [dict(copy.deepcopy(base), notice_id=f"n_school_{i}") for i in range(2)]  # 학교 공지는 같은 제목이어도 묶지 않음
+    out = recommend(dups + distinct + school, profile, today=TODAY, generated_at=NOW, limit=5)
+    ids = [i["notice"]["notice_id"] for i in out["items"]]
+    assert len(ids) == 5 and sum(i.startswith("n_ext_") for i in ids) == 1
+    full = recommend(dups + distinct + school, profile, today=TODAY, generated_at=NOW, limit=50)
+    full_ids = [i["notice"]["notice_id"] for i in full["items"]]
+    assert {"n_school_0", "n_school_1"} <= set(full_ids) and len(full_ids) == 6
