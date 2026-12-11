@@ -8,7 +8,6 @@ import 'package:gwittim/data/api_repository.dart';
 import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/data/shared_notices.dart';
-import 'package:gwittim/share/share_inbox.dart';
 import 'package:gwittim/ui/external_search_screen.dart';
 import 'package:gwittim/ui/share_flow.dart' show ShareConsentScreen;
 import 'package:gwittim/ui/notices_screen.dart';
@@ -67,15 +66,24 @@ const _noneFound = {'items': [], 'charged': false, 'searched_at': '2026-11-23T03
 
 /// 넘긴 공고 API까지 있는 저장소. 보낸 글을 기록한다
 class _SaveRepo extends _Repo implements SharedNoticeApi {
-  _SaveRepo({super.result});
+  _SaveRepo({super.result, this.returnInput, this.failWithKind});
+
+  final RepositoryErrorKind? failWithKind;
+
+  /// 돌려줄 항목의 입력 방법. 없으면 보낸 입력 그대로(예전 paste 항목이 돌아오는 경우를 시험할 때 지정)
+  final ShareInput? returnInput;
 
   final sent = <({String text, ShareInput input})>[];
 
   @override
   Future<SubmitSharedResult> submitShared({required String text, required ShareInput input, bool? ocrEdited}) async {
+    if (failWithKind != null) throw RepositoryException(failWithKind!);
     sent.add((text: text, input: input));
-    final json = jsonDecode(File('../../fixtures/valid/shared_notice_response/item.json').readAsStringSync());
-    return SubmitSharedResult(SharedNoticeItem.fromJson(json as Map<String, dynamic>));
+    final json =
+        jsonDecode(File('../../fixtures/valid/shared_notice_response/item.json').readAsStringSync())
+            as Map<String, dynamic>;
+    json['input'] = (returnInput ?? input).code;
+    return SubmitSharedResult(SharedNoticeItem.fromJson(json));
   }
 
   @override
@@ -129,7 +137,6 @@ Future<void> _open(
   _Repo repo, {
   bool consent = true,
   OpenUrlSpy? spy,
-  ShareConsentStore? shareConsent,
   Size size = const Size(1600, 4000),
 }) async {
   tester.view.physicalSize = size;
@@ -142,7 +149,6 @@ Future<void> _open(
       theme: gwittimTheme(),
       home: ExternalSearchScreen(
         repository: repo,
-        shareConsent: shareConsent,
         today: DateTime(2026, 11, 30),
         openUrl: (url) async {
           spy?.opened.add(url);
@@ -534,30 +540,64 @@ void main() {
       expect(findText('AI가 웹에서 내 조건에 맞는 공고를 찾습니다.'), findsOneWidget);
     });
 
-    testWidgets('저장: 넘긴 공고로 보내고 저장됨으로 바뀐다', (tester) async {
+    testWidgets('저장: 카톡 동의 없이 웹 검색 입력으로 보내고 저장됨으로 바뀐다', (tester) async {
       final repo = _SaveRepo(result: ExternalSearchResult.fromJson(_found));
-      await _open(tester, repo, shareConsent: MemoryShareConsentStore(shareConsentVersion));
+      await _open(tester, repo);
       await _search(tester);
       expect(findText('저장'), findsNWidgets(3));
       await tester.tap(findText('저장').first);
       await tester.pumpAndSettle();
       expect(repo.sent, hasLength(1));
-      expect(repo.sent.single.input, ShareInput.paste);
+      expect(repo.sent.single.input, ShareInput.webSearch);
+      expect(find.byType(ShareConsentScreen), findsNothing);
       expect(repo.sent.single.text.split('\n').first, '합성 소프트웨어 공모전');
       expect(repo.sent.single.text, contains('원문: https://contest.example.invalid/view/1'));
-      expect(findText("저장함의 '넘긴 공고'에 담겼습니다."), findsOneWidget);
+      expect(findText("저장함의 '웹에서 찾은 공고'에 담겼습니다."), findsOneWidget);
       expect(findText('저장됨'), findsOneWidget);
       expect(findText('저장'), findsNWidgets(2));
     });
 
-    testWidgets('저장: 넘긴 공고 동의가 없으면 동의 화면부터', (tester) async {
-      final repo = _SaveRepo(result: ExternalSearchResult.fromJson(_found));
-      await _open(tester, repo, shareConsent: MemoryShareConsentStore());
+    testWidgets('저장: 하루 상한이면 저장 문구로 안내', (tester) async {
+      final repo = _SaveRepo(result: ExternalSearchResult.fromJson(_found), failWithKind: RepositoryErrorKind.rateLimited);
+      await _open(tester, repo);
       await _search(tester);
       await tester.tap(findText('저장').first);
       await tester.pumpAndSettle();
-      expect(find.byType(ShareConsentScreen), findsOneWidget);
-      expect(repo.sent, isEmpty);
+      expect(findText('오늘 저장할 수 있는 공고 수를 넘었습니다. 내일 다시 시도하십시오.'), findsOneWidget);
+    });
+
+    test('보낼 글: 원문 줄은 가리지 않고 다른 줄의 학번·휴대폰 꼴 숫자만 가린다', () {
+      final item = ExternalSearchResult.fromJson({
+        'items': [
+          {
+            'title': '합성 공모전 2025121101',
+            'url': 'https://example.invalid/view?seq=2025121101&t=01012345678',
+            'source_name': '합성',
+            'deadline': '2026-12-31',
+            'reason': 'r',
+            'verified': true,
+            'target': '대학생 01012345678',
+          },
+        ],
+        'charged': true,
+        'searched_at': '2026-11-23T03:00:00Z',
+      }).items.single;
+      final lines = externalSharePayload(item).split('\n');
+      expect(lines.last, '원문: https://example.invalid/view?seq=2025121101&t=01012345678');
+      final rest = lines.take(lines.length - 1).join('\n');
+      expect(rest, isNot(contains('2025121101')));
+      expect(rest, isNot(contains('01012345678')));
+    });
+
+    testWidgets('저장: 예전 paste 항목이 돌아오면 이미 카톡에서 넘긴 공고에 있다고 알린다', (tester) async {
+      final repo = _SaveRepo(result: ExternalSearchResult.fromJson(_found), returnInput: ShareInput.paste);
+      await _open(tester, repo);
+      await _search(tester);
+      await tester.tap(findText('저장').first);
+      await tester.pumpAndSettle();
+      expect(repo.sent.single.input, ShareInput.webSearch);
+      expect(findText("이미 저장함의 '카톡에서 넘긴 공고'에 있습니다."), findsOneWidget);
+      expect(find.byType(ShareConsentScreen), findsNothing);
     });
 
     testWidgets('넘긴 공고를 못 쓰면 저장 버튼 없이 링크 복사만', (tester) async {

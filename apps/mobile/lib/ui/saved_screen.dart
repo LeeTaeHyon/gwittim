@@ -152,7 +152,8 @@ class SavedScreenState extends State<SavedScreen> {
         // 분류 이름만 코드로 보인다.
       }
       var shared = _shared;
-      final api = widget.share == null ? null : sharedApiOf(widget.repository);
+      // 웹에서 찾은 공고(D-095)는 카톡 넘기기 기능과 상관없이 불러온다
+      final api = sharedApiOf(widget.repository);
       if (api != null) {
         try {
           shared = await api.listShared();
@@ -286,7 +287,7 @@ class SavedScreenState extends State<SavedScreen> {
       await api.deleteShared(item.id);
       reminders?.refresh(); // 지운 공고의 마감 알림을 거둔다(D-084)
       if (mounted) setState(() => _shared = [..._shared]..removeWhere((e) => e.id == item.id));
-      _say(messenger, '넘긴 공고가 삭제되었습니다.');
+      _say(messenger, item.fromWebSearch ? '저장한 공고가 삭제되었습니다.' : '넘긴 공고가 삭제되었습니다.');
     } catch (err) {
       _say(messenger, errorMessage(err));
     }
@@ -312,9 +313,13 @@ class SavedScreenState extends State<SavedScreen> {
     final cases = {for (final k in store?.all ?? const <ApplicationCase>[]) k.noticeId: k};
     final changed = deadlineChangedEntries(entries, cases: cases);
     final count = entries.where((e) => !_unsaved.contains(e.notice.noticeId)).length;
-    final canShare = widget.share != null && sharedApiOf(widget.repository) != null;
-    final shared = canShare ? _shared : const <SharedNoticeItem>[];
-    // 순서(ux-feedback-1201-spec §D): 머리(넘기기 아이콘) → 마감 바뀐 공고 → 저장한 공고 → 카톡에서 넘긴 공고
+    final hasApi = sharedApiOf(widget.repository) != null;
+    final canShare = widget.share != null && hasApi;
+    // 웹에서 찾은 공고는 넘기기 기능과 상관없이, 카톡에서 넘긴 공고는 넘기기 기능이 있을 때만 보인다(D-095)
+    final web = [for (final s in _shared) if (s.fromWebSearch) s]; // 목록은 넘긴 공고 API가 있을 때만 채워진다
+    final kakao = canShare ? [for (final s in _shared) if (!s.fromWebSearch) s] : const <SharedNoticeItem>[];
+    final shared = [...web, ...kakao];
+    // 순서(ux-feedback-1201-spec §D, D-095): 머리(넘기기 아이콘) → 마감 바뀐 공고 → 저장한 공고 → 웹에서 찾은 공고 → 카톡에서 넘긴 공고
     return RefreshIndicator(
       onRefresh: refresh,
       child: CustomScrollView(
@@ -326,7 +331,7 @@ class SavedScreenState extends State<SavedScreen> {
               '저장한 공고',
               trailing: shared.isEmpty
                   ? (entries.isEmpty ? null : '$count건')
-                  : '저장 $count · 넘긴 공고 ${shared.length}',
+                  : _countText(count, web.length, kakao.length),
               // 카톡 공고 넘기기는 홈처럼 머리줄 아이콘 하나(보조 동작, 2026-11-29 홈 팀장 결정을 저장함에도)
               action: canShare
                   ? IconButton(
@@ -459,13 +464,27 @@ class SavedScreenState extends State<SavedScreen> {
                       padding: const EdgeInsets.only(bottom: 32),
                       child: Column(
                         children: [
-                          // '카톡에서 넘긴 공고' 묶음을 가리키는 첫 1회 말풍선(D-085)
-                          FirstTip(
-                            id: FirstTipId.savedShared,
-                            pointsUp: false,
-                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                          SharedNoticesSection(
+                            title: '웹에서 찾은 공고',
+                            items: web,
+                            onOpen: _openShared,
+                            onDelete: _deleteShared,
                           ),
-                          SharedNoticesSection(items: shared, onOpen: _openShared, onDelete: _deleteShared),
+                          GwReveal(
+                            child: kakao.isEmpty
+                                ? null
+                                : Column(
+                                    children: [
+                                      // '카톡에서 넘긴 공고' 묶음을 가리키는 첫 1회 말풍선(D-085). 웹 묶음 위에는 두지 않는다
+                                      FirstTip(
+                                        id: FirstTipId.savedShared,
+                                        pointsUp: false,
+                                        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                                      ),
+                                      SharedNoticesSection(items: kakao, onOpen: _openShared, onDelete: _deleteShared),
+                                    ],
+                                  ),
+                          ),
                         ],
                       ),
                     ),
@@ -474,6 +493,11 @@ class SavedScreenState extends State<SavedScreen> {
         ],
       ),
     );
+  }
+
+  /// 머리줄 건수(D-095). 0인 칸은 빼고 짧은 형('저장 N · 웹 K · 카톡 M')으로 통일한다
+  static String _countText(int saved, int web, int kakao) {
+    return [if (saved > 0) '저장 $saved', if (web > 0) '웹 $web', if (kakao > 0) '카톡 $kakao'].join(' · ');
   }
 
   static const _emptyTitle = '저장된 공고가 없습니다';

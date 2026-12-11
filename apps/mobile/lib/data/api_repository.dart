@@ -247,7 +247,8 @@ class ApiNoticeRepository implements NoticeRepository, SharedNoticeApi {
       'text': text,
       'input': input.code,
       'ocr_edited': ?(input == ShareInput.imageOcr ? (ocrEdited ?? false) : null),
-      'consent_version': shareConsentVersion,
+      // 학교 밖 찾기 저장(D-095)은 카톡 넘기기 동의 버전을 보내지 않는다
+      if (input != ShareInput.webSearch) 'consent_version': shareConsentVersion,
     };
     final json = _json(await _send('POST', 'v1/shared-notices', body: body));
     if (json['stored'] == false) return const SubmitSharedResult(null);

@@ -865,7 +865,8 @@ class ShareEntrySheet extends StatelessWidget {
   }
 }
 
-/// 저장 탭 맨 아래 '카톡에서 넘긴 공고' 묶음(열기·삭제). 넘긴 공고가 없으면 그리지 않는다.
+/// 저장 탭의 넘긴 공고 묶음(열기·삭제). 제목을 받는 공용 묶음이다: 기본 '카톡에서 넘긴 공고', 웹 묶음은 '웹에서 찾은 공고'(D-095).
+/// 항목이 없으면 그리지 않는다.
 /// 넘기기 진입은 저장 탭 머리줄 아이콘의 바텀시트([showShareEntrySheet])로 옮겼다(ux-feedback-1201-spec §D).
 class SharedNoticesSection extends StatelessWidget {
   const SharedNoticesSection({
@@ -873,8 +874,11 @@ class SharedNoticesSection extends StatelessWidget {
     required this.items,
     required this.onOpen,
     required this.onDelete,
+    this.title = '카톡에서 넘긴 공고',
   });
 
+  /// 묶음 제목. 웹에서 찾은 공고 묶음은 '웹에서 찾은 공고'(D-095)
+  final String title;
   final List<SharedNoticeItem> items;
   final void Function(SharedNoticeItem) onOpen;
   final void Function(SharedNoticeItem) onDelete;
@@ -898,7 +902,7 @@ class SharedNoticesSection extends StatelessWidget {
                       Semantics(
                         header: true,
                         child: Text(
-                          '카톡에서 넘긴 공고',
+                          title,
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
@@ -984,7 +988,7 @@ class SharedNoticesSection extends StatelessWidget {
         : item.isInfo
         ? '안내 글'
         : '마감일 없음';
-    return '$head · ${at.month}월 ${at.day}일 넘김';
+    return '$head · ${at.month}월 ${at.day}일 ${item.fromWebSearch ? '저장' : '넘김'}';
   }
 }
 

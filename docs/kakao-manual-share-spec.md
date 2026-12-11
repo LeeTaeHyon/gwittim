@@ -32,6 +32,7 @@
 - 연도 없는 날짜는 **넘긴 날(KST)** 기준 가까운 해로 읽는다(D-019 규칙 재사용). 카톡 공유 텍스트에는 발송일이 없음 → 알려진 한계로 결정 기록에 남김
 - 시간대: 사용자 입력 출처라 확인할 수 없음 → `timezone` null (SPEC §5)
 - 저장 항목: 가린 본문, 입력 방법(`share_text`·`share_image_ocr`·`paste`), OCR 뒤 사용자 수정 여부, 분석 결과(Notice 모양), 분석·모델 버전, 넘긴 시각, 동의 버전
+  - 학교 밖 찾기에서 저장한 결과는 입력 방법 `web_search`(동의 버전 없음, D-095)
   - uid는 경로에만. 학습용 내보내기 도구는 이번 범위 밖
 - 삭제: 항목 삭제, 탈퇴 시 전부, 게스트는 기존 30일 보관 정리(D-054)에 포함
 
@@ -52,7 +53,7 @@
 | GET | `/v1/shared-notices` | 내가 넘긴 공고 목록 (최근순) |
 | DELETE | `/v1/shared-notices/{id}` | 삭제 (반복 요청 안전) |
 
-- 요청: `text`(필수, 20~5,000자), `input`(위 3종), `ocr_edited`(boolean, OCR일 때만), `consent_version`
+- 요청: `text`(필수, 20~5,000자), `input`(위 3종, 학교 밖 찾기 저장은 `web_search`로 동의 버전 없음, D-095), `ocr_edited`(boolean, OCR일 때만), `consent_version`
 - 응답 항목: `id`, `created_at`, `input`, `notice`(Notice 스키마), `eligibility`(기존 `backend.recommendation.evaluate` 결과 모양)
 - 로그인·게스트 모두 가능. 하루 30건 상한(넘으면 `rate_limited` 오류). LLM 호출·크레딧 차감 없음
 - 오류 응답은 기존 `api_error` 스키마. 화면에 상세 오류 노출 금지
