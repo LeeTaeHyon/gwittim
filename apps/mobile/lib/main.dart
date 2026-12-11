@@ -653,6 +653,7 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
                   onShowSaved: () => _select(3),
                   share: widget.share,
                   onShareDone: () => _savedKey.currentState?.reload(),
+                  active: _tab == 0,
                 ),
               ),
               _page(

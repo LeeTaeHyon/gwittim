@@ -26,6 +26,9 @@ const homeCaseMoreMax = 5;
 const homeCoverHeight = 118.0;
 const homeCoverWidth = 236.0; // 11/30: 1.5장 보이게(214 → 236)
 
+/// 가로 목록의 커버 카드 사이
+const homeCoverGap = 12.0;
+
 /// 7일 안 마감이 없을 때 '다음 마감'을 찾는 범위(일)
 const homeNextDays = 14;
 

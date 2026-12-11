@@ -8,6 +8,7 @@ import 'briefing_data.dart';
 import 'case_view.dart';
 import 'components.dart';
 import 'format.dart';
+import 'home_idle_motion.dart' show homeBadgeBounce;
 import 'home_sections.dart';
 import 'icons.dart';
 import 'notices_screen.dart' show categoryIcon;
@@ -141,10 +142,13 @@ String _coverLabel(Map<String, String> categories, NoticeSummary n, String? sour
 
 /// 머리줄 아래 흰 캡슐: [오늘의 귀띔] 오늘 마감 N · 새 소식 K ›. [onOpen]이 null이면 브리핑이 비어 있어 글로만 보인다.
 class HomeBriefCapsule extends StatelessWidget {
-  const HomeBriefCapsule({super.key, required this.nudge, required this.onOpen});
+  const HomeBriefCapsule({super.key, required this.nudge, required this.onOpen, this.bounce});
 
   final HomeNudge nudge;
   final VoidCallback? onOpen;
+
+  /// 홈 대기 중 배지 튀기(D-097) 0~1. 배치는 그대로 두고 배지만 그려지는 자리를 옮긴다. null이면 움직이지 않는다.
+  final Animation<double>? bounce;
 
   static const _noBreak = ' ';
 
@@ -177,7 +181,7 @@ class HomeBriefCapsule extends StatelessWidget {
       ),
       style: base,
     );
-    final badge = Container(
+    final still = Container(
       constraints: const BoxConstraints(minHeight: 22),
       padding: const EdgeInsets.symmetric(horizontal: 9),
       // 라임 면 + 남색 글자(브랜드 표식, 라임은 면으로만)
@@ -189,6 +193,21 @@ class HomeBriefCapsule extends StatelessWidget {
       ),
     );
     final open = onOpen != null;
+    final bounce = this.bounce;
+    final badge = bounce == null
+        ? still
+        : AnimatedBuilder(
+            animation: bounce,
+            child: still,
+            builder: (context, child) {
+              final (lift, scale) = homeBadgeBounce(bounce.value);
+              return Transform.translate(
+                key: const ValueKey('home-brief-badge-bounce'),
+                offset: Offset(0, -lift),
+                child: Transform.scale(scale: scale, alignment: Alignment.bottomCenter, child: child),
+              );
+            },
+          );
     final capsule = Material(
       color: c.card,
       shape: const StadiumBorder(),
@@ -974,6 +993,7 @@ class CoverStrip extends StatelessWidget {
     required this.onOpen,
     required this.onSave,
     this.onMore,
+    this.controller,
   });
 
   final List<HomeRow> rows;
@@ -999,6 +1019,9 @@ class CoverStrip extends StatelessWidget {
   /// 끝의 '공고 탭에서 더 보기' 카드. null이면 카드가 없다.
   final VoidCallback? onMore;
 
+  /// 홈 대기 중 자동 넘김(D-097)이 쓰는 스크롤. 주 카드 줄(7일 안 목록)에만 넘긴다.
+  final ScrollController? controller;
+
   @override
   Widget build(BuildContext context) {
     final height = coverCardHeight(MediaQuery.textScalerOf(context));
@@ -1006,6 +1029,7 @@ class CoverStrip extends StatelessWidget {
     return SizedBox(
       height: height,
       child: _LazyKeyedStrip(
+        controller: controller,
         children: [
           for (final r in rows)
             CoverCard(
@@ -1041,16 +1065,17 @@ class _StripEntry {
 /// 때·4장 이상 한꺼번에 바뀔 때·애니메이션 줄이기면 바로)이지만 ListView.builder라 화면 밖 카드는 그려지지 않는다.
 /// 화면 밖 카드가 처음 그려질 때 상세 조회를 부탁하는 동작(새로 고침 도중 처음 물음 등)을 그대로 지키려고 따로 둔다.
 class _LazyKeyedStrip extends StatefulWidget {
-  const _LazyKeyedStrip({required this.children});
+  const _LazyKeyedStrip({required this.children, this.controller});
 
   final List<Widget> children;
+  final ScrollController? controller;
 
   @override
   State<_LazyKeyedStrip> createState() => _LazyKeyedStripState();
 }
 
 class _LazyKeyedStripState extends State<_LazyKeyedStrip> {
-  static const _gap = 12.0;
+  static const _gap = homeCoverGap; // 대기 자동 넘김(homeCoverStride)과 같은 간격
 
   late List<_StripEntry> _entries = _fresh();
   Timer? _purge;
@@ -1124,6 +1149,7 @@ class _LazyKeyedStripState extends State<_LazyKeyedStrip> {
     final lastShown = entries.lastIndexWhere((e) => !e.leaving);
     final d = GwMotion.of(context, GwMotion.reveal);
     return ListView.builder(
+      controller: widget.controller,
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       itemCount: entries.length,
