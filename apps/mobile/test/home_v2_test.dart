@@ -94,7 +94,7 @@ Notice detailOf(NoticeSummary s, {List<String> interests = const [], String? pos
   posterUrl: poster,
 );
 
-/// D-082: 저장·준비 중 지원 건이 없는 맞춤 모드에서는 이번 주 첫 건(없으면 다음 마감 1건)이 첫 할 일 카드로 올라가
+/// D-082: 저장·준비 중 지원 건이 없는 맞춤 모드에서는 이번 주 추천 순서 1위(없으면 다음 마감 1건)이 첫 할 일 카드로 올라가
 /// 가로 목록에서 빠진다. 커버 카드·가로 목록을 검사하는 시험은 [holdNow]로 마감이 먼 저장 건 하나를 넣어 카드가 안 뜨게 한다.
 final heldNotice = summaryOf('held', deadline: dateOnly('2027-01-31'), title: '챙기는 공고');
 
@@ -231,6 +231,16 @@ void main() {
       final b = summaryOf('b', deadline: dateOnly('2026-12-02'));
       expect(order([(a, CaseState.applied), (b, CaseState.saved)]), ['b']);
     });
+  });
+
+  test('첫 할 일 후보는 가로 목록 중 추천 순서 1위, 가로 목록은 마감 순 그대로 (D-082, 12/11)', () {
+    final top = summaryOf('top', deadline: dateOnly('2026-12-06'));
+    final soon = summaryOf('soon', deadline: dateOnly('2026-12-01'));
+    final mid = summaryOf('mid', deadline: dateOnly('2026-12-03'));
+    final h = buildHomeSections(listOf([rel(top), rel(mid), rel(soon)]), const [], today);
+    expect([for (final r in h.week) r.id], ['soon', 'mid', 'top']);
+    expect(h.weekTop?.id, 'top');
+    expect(buildHomeSections(listOf(const []), const [], today).weekTop, isNull);
   });
 
   group('지금 할 일 카드', () {
@@ -676,7 +686,7 @@ void main() {
     Finder inCover(String title) => find.descendant(of: find.byType(CoverCard), matching: findText(title));
     const emptyWeek = '맞춤 공고 중 앞으로 2주 안에 마감되는 공고가 없습니다.';
 
-    testWidgets('맞춤 모드·저장 없음: 이번 주 마감이 가장 가까운 1건이 카드, 문구, 가로 목록에서는 빠진다', (tester) async {
+    testWidgets('맞춤 모드·저장 없음: 이번 주 추천 순서 1위가 카드(마감이 더 가까운 것이 있어도), 문구, 가로 목록에서는 빠진다', (tester) async {
       final repo = HomeRepo(recommendations: [rel(at('b', '2026-12-03')), rel(at('a', '2026-12-02')), rel(at('c', '2026-12-04'))]);
       await pump(tester, repo);
       expect(find.byType(FirstStepCard), findsOneWidget);
@@ -684,12 +694,12 @@ void main() {
       expect(find.text('지금 할 일'), findsNothing);
       expect(findText('저장하면 이 카드에 신청까지 할 일이 나옵니다'), findsOneWidget);
       expect(find.text('저장'), findsOneWidget);
-      // 마감이 가장 가까운 a. 같은 제목은 홈에 한 번(가로 목록에서 빠짐)
-      expect(find.descendant(of: find.byType(FirstStepCard), matching: findText('공고 a')), findsOneWidget);
-      expect(findText('공고 a'), findsOneWidget);
-      expect(inCover('공고 a'), findsNothing);
-      // 나머지는 가로 목록에 그대로, 제목 옆 건수도 남은 건수
-      expect(inCover('공고 b'), findsOneWidget);
+      // 추천 순서 1위 b(12/11 마감 순 → 추천 순). 같은 제목은 홈에 한 번(가로 목록에서 빠짐)
+      expect(find.descendant(of: find.byType(FirstStepCard), matching: findText('공고 b')), findsOneWidget);
+      expect(findText('공고 b'), findsOneWidget);
+      expect(inCover('공고 b'), findsNothing);
+      // 나머지는 가로 목록에 그대로(마감 순), 제목 옆 건수도 남은 건수
+      expect(inCover('공고 a'), findsOneWidget);
       expect(inCover('공고 c'), findsOneWidget);
       expect(find.byType(CoverCard), findsNWidgets(2));
       expect(find.text('이번 주 맞춤 기회 2'), findsOneWidget); // 제목 옆 건수는 카드로 올라간 1건을 뺀 수

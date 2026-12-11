@@ -745,11 +745,11 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
     // 구역: 위 구역과 24 간격, 제목과 내용 사이 10
     final weekTitle = personalized ? '이번 주 맞춤 기회' : '곧 마감되는 공고';
-    // 저장한 공고가 없으면 지금 할 일 자리를 비우지 않고 첫 할 일 카드(D-082): 이번 주 맞춤 기회 중 마감이 가장
-    // 가까운 1건, 없으면 다음 마감 1건. 그 공고는 아래 가로 목록에서 뺀다(같은 공고는 홈에 한 번, D-050)
+    // 저장한 공고가 없으면 지금 할 일 자리를 비우지 않고 첫 할 일 카드(D-082): 이번 주 맞춤 기회 가로 목록 중
+    // 추천 순서가 가장 앞선 1건(12/11 마감 순에서 바꿈), 없으면 다음 마감 1건. 그 공고는 아래 가로 목록에서 뺀다(같은 공고는 홈에 한 번, D-050)
     // 저장 목록을 못 받았으면(savedOk false) 저장 건이 없다고 단정하지 않는다
     final firstStep = personalized && store != null && data.savedOk && home.nowFirst == null
-        ? (home.week.firstOrNull ?? home.next)
+        ? (home.weekTop ?? home.next)
         : null;
     final week = [
       for (final r in home.week)

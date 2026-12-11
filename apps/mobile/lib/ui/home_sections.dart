@@ -126,6 +126,7 @@ class HomeSections {
     this.later = const [],
     this.news = const TodayNews(),
     this.endedIds = const {},
+    this.weekTop,
   });
 
   /// 맞춤 추천인지. 아니면 최신 모드다.
@@ -160,6 +161,10 @@ class HomeSections {
 
   /// 가로 목록 끝의 '공고 탭에서 더 보기' 카드가 있는지
   bool get weekHasMore => week.length > homeWeekMax;
+
+  /// 가로 목록에 보이는 것 중 추천 순서가 가장 앞선 1건. 저장한 공고가 없을 때 첫 할 일 카드에 오른다
+  /// (D-082, 12/11 마감 순 → 추천 순)
+  final HomeRow? weekTop;
 
   /// 지금 할 일 카드에 오르는 1건
   HomeRow? get nowFirst => now.firstOrNull;
@@ -267,6 +272,13 @@ HomeSections buildHomeSections(
   final week = within(0, urgentDays);
   final next = week.isEmpty ? within(urgentDays + 1, homeNextDays).firstOrNull : null;
   final shown = {...taken, for (final r in week.take(homeWeekMax)) r.id, if (next != null) next.id};
+  // 첫 할 일 후보: 보이는 가로 목록 안에서 추천 순서 1위. 순위가 없으면(졸업생 진로 추천) 뒤, 같으면 마감 순
+  HomeRow? weekTop;
+  int? topRank;
+  for (final r in week.take(homeWeekMax)) {
+    final at = rank[r.id] ?? list.items.length;
+    if (topRank == null || at < topRank) (weekTop, topRank) = (r, at);
+  }
 
   List<HomeRow> pick(bool Function(RecommendationEntry e) test, int count) {
     final out = <HomeRow>[];
@@ -312,6 +324,7 @@ HomeSections buildHomeSections(
     later: later,
     news: news,
     endedIds: ended,
+    weekTop: weekTop,
   );
 }
 
