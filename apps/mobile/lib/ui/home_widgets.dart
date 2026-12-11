@@ -723,7 +723,7 @@ class _NowButtonsState extends State<_NowButtons> with SingleTickerProviderState
   }
 }
 
-/// 저장한 공고가 없을 때 '지금 할 일' 자리의 첫 할 일 카드(D-082). 이번 주 맞춤 기회 중 마감이 가장 가까운 1건을
+/// 저장한 공고가 없을 때 '지금 할 일' 자리의 첫 할 일 카드(D-082). 이번 주 맞춤 기회 중 추천 순서가 가장 앞선 1건을
 /// 지금 할 일 카드와 같은 틀(흰 카드 반지름 20, 머리줄 + 남은 날 배지, 제목 19/700)로 올리고, 저장 버튼 하나를 둔다.
 /// 저장하면 같은 자리가 진짜 지금 할 일 카드로 바뀐다. 이 공고는 아래 가로 목록에서 빠진다(같은 공고는 홈에 한 번, D-050).
 class FirstStepCard extends StatefulWidget {
