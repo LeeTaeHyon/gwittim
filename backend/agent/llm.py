@@ -258,7 +258,7 @@ FAKE_SEARCH_TEXT = json.dumps({"items": [
 
 # 링크 읽기 합성 결과: 첫 출처만 열림, 응모 대상은 대학생 누구나
 FAKE_READ_TEXT = json.dumps({"items": [
-    {"url": "https://contest.example.invalid/view/1", "opened": True,
+    {"url": "https://contest.example.invalid/view/1", "opened": True, "title": {"quote": "합성 소프트웨어 공모전 참가자 모집"},
      "organizer": {"value": "합성 주최 기관", "quote": "주최 합성 주최 기관"},
      "deadline": {"value": "2026-12-31", "quote": "접수 2026.11.20 ~ 2026.12.31"},
      "target": {"quote": "전국 대학생(재학생·휴학생) 누구나"},
