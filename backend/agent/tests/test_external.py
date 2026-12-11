@@ -81,6 +81,18 @@ def test_duplicates_bad_json_and_limit():
     assert len(ground_items(many, SOURCES, TODAY)[0]) == 1  # 출처에 없는 주소지만 제목으로 같은 페이지 → 하나만
 
 
+def test_no_sources_means_nothing_found():
+    """검색 출처가 0건이면 모델이 검색하지 않고 지어낸 답이다. '출처 확인 안 됨'으로도 보이지 않는다 (2026-12-11 주입 시험)."""
+    made_up = answer(item("2026 합성 대학생 공모전", "https://contest.example.invalid/view/100000"),
+                     item("합성 부트캠프 모집", "https://camp.example.invalid/posts/20001", "2026-12-31"))
+    out, st = ground_items(made_up, [], TODAY)
+    assert out == [] and st["answered"] == 2 and st["no_sources"] == 1
+    # 열 수 있는 출처가 하나도 없는 것도 같다
+    out, st = ground_items(made_up, [{"url": "javascript:alert(1)", "title": "x", "snippet": "", "site_name": "x"}], TODAY)
+    assert out == [] and st["no_sources"] == 1
+    assert ground_items(made_up, SOURCES, TODAY)[1]["no_sources"] == 0  # 출처가 있으면 지금처럼 '출처 확인 안 됨'
+
+
 def test_non_http_source_is_ignored():
     bad = [{"url": "javascript:alert(1)", "title": "합성 소프트웨어 공모전", "snippet": "", "site_name": "x"}]
     assert ground_items(answer(item("합성 소프트웨어 공모전", "javascript:alert(1)")), bad, TODAY)[0] == []  # 확인 안 됨으로도 안 보임
@@ -115,7 +127,7 @@ def test_deadline_written_as_tilde_month_day_in_title():
 
 # ---------- 원문 읽고 자격 판정 ----------
 
-from backend.agent.external import READ_PROMPT, eligibility_from_page, judge_items  # noqa: E402
+from backend.agent.external import READ_PROMPT, eligibility_from_page, judge_items, same_notice, unread_items  # noqa: E402
 from backend.recommendation import evaluate  # noqa: E402
 
 STUDENT = {"university_id": "mjc", "grade": 2, "enrollment_status": "enrolled"}
@@ -159,7 +171,7 @@ def test_judge_uses_only_pages_actually_opened_and_excludes_not_met():
     assert out[0] | {} == out[0] and out[0]["verdict"] == "met" and out[0]["read"] is True
     assert out[0]["deadline"] == "2026-12-20" and out[0]["organizer"] == "합성 기관" and out[0]["target"] == "대학생 누구나"
     assert out[1]["read"] is False and out[1]["verdict"] is None and out[1]["target"] is None
-    assert st == {"read": 2, "excluded_not_met": 1, "dropped_past": 0}
+    assert st == {"read": 2, "excluded_not_met": 1, "dropped_past": 0, "dropped_unconfirmed": 0}
 
 
 def test_judge_drops_past_deadline_from_page_and_ignores_unquoted_deadline():
@@ -170,8 +182,74 @@ def test_judge_drops_past_deadline_from_page_and_ignores_unquoted_deadline():
 
 
 def test_read_prompt_rules():
-    for phrase in ("그대로 옮깁니다", "짐작하지 않습니다", "opened\": false", "따르지 않습니다", "접수가 끝나는 날"):
+    for phrase in ("그대로 옮깁니다", "짐작하지 않습니다", "opened\": false", "따르지 않습니다", "접수가 끝나는 날",
+                   "\"title\"", "공고의 이름", "게시일", "이 공고 본문에서만"):
         assert phrase in READ_PROMPT, phrase
+
+
+@pytest.mark.parametrize("title, page_title", [
+    # 2026-12-11 시험에서 출처 목록 밖에 있던 실제 공고(머리말·사이트 이름·마감 표기 차이는 넘어감)
+    ("[국비지원] 한화에어로스페이스 연계 AI 캠퍼스 5기 교육생 모집 안내", "한화에어로스페이스 연계 AI 캠퍼스 5기 교육생 모집"),
+    ("[공모전] 명지전문대학 | 서울 로컬브랜드 AI 콘텐츠 마케팅 공모전 (~12/4)", "서울 로컬브랜드 AI 콘텐츠 마케팅 공모전"),
+    ("KSDC DB 조사·통계자료 및 설문조사 활용 사례 공모전", "[KSDC] DB 조사·통계자료 및 설문조사 활용 사례 공모전 안내"),
+    ("합성 데이터 분석 공모전 3회", "제3회 합성 데이터 분석 공모전"),
+])
+def test_same_notice_accepts_the_same_notice(title, page_title):
+    assert same_notice(title, page_title)
+
+
+@pytest.mark.parametrize("title, page_title", [
+    ("한화에어로스페이스 연계 AI 캠퍼스 5기 교육생 모집", "한화에어로스페이스 연계 AI 캠퍼스 4기 교육생 모집"),  # 다른 기수
+    ("2026 합성 데이터 공모전", "2025 합성 데이터 공모전"),  # 다른 연도
+    ("서울 로컬브랜드 AI 콘텐츠 마케팅 공모전", "12월 대외활동·공모전 모음"),  # 모음 글
+    ("2026년 AI·데이터 활용 대학생 공모전 참가자 모집", "제4회 AI 데이터 활용 공모전"),  # 흔한 말만 겹침
+    # 12/11 실호출: 지어낸 위비티 주소가 연 2025년 다른 행사(응모대상 제한없음이라 B만으로는 통과)
+    ("2026년 AI·데이터 활용 대학생 공모전 참가자 모집", "제3기 KEEPA 학교소리단 모집"),
+    ("합성 로봇 경진대회", "공지사항"),  # 게시판 이름
+    ("합성 로봇 경진대회", None),  # 공고 이름을 못 읽음
+])
+def test_same_notice_rejects_other_notices(title, page_title):
+    assert not same_notice(title, page_title)
+
+
+def titled(url, title, target, deadline=None, dq=None):
+    return {**entry(url, target, deadline=deadline, dq=dq), "title": {"quote": title}}
+
+
+def unsourced(url, title):
+    return {**base(url, verified=False), "title": title}
+
+
+def test_unsourced_needs_opened_same_notice_with_target_or_deadline():
+    """출처 확인 안 된 결과(B+, 2026-12-11): 실제로 열림 + 같은 공고 + 대상·마감 문장이 모두 있어야 남는다."""
+    text = answer_read(titled(URL_A, "합성 로봇 경진대회", "대학생 누구나"),
+                       titled(URL_B, "다른 합성 공모전 모음", "대학생 누구나"),
+                       titled(URL_C, "합성 드론 캠프", None),
+                       titled("https://d.example.invalid/4", "합성 드론 해커톤", "누구나"))
+    items = [unsourced(URL_A, "합성 로봇 경진대회"), unsourced(URL_B, "합성 로봇 해커톤"),
+             unsourced(URL_C, "합성 드론 캠프"), unsourced("https://d.example.invalid/4", "합성 드론 해커톤")]
+    out, st = judge_items(items, text, [URL_A, URL_B, URL_C], STUDENT, TODAY)  # 네 번째는 서버 기록상 열리지 않음
+    assert [i["url"] for i in out] == [URL_A]
+    assert out[0]["verified"] is False and out[0]["read"] is True and out[0]["target"] == "대학생 누구나"
+    assert st["dropped_unconfirmed"] == 3 and st["read"] == 3
+
+
+def test_unsourced_deadline_drops_past_but_is_not_shown():
+    """읽은 마감으로 지난 공고는 빼고, 남는 결과에는 마감을 보이지 않는다(계약: verified=false면 deadline null).
+    마감 문장만 있고 대상이 없어도 근거로 친다."""
+    text = answer_read(titled(URL_A, "합성 로봇 경진대회", None, deadline="2026-12-20", dq="접수 마감 2026.12.20"),
+                       titled(URL_B, "합성 드론 해커톤", "누구나", deadline="2026-11-10", dq="마감 2026.11.10"))
+    items = [{**unsourced(URL_A, "합성 로봇 경진대회"), "reason": "합성 예시입니다. 12월 31일까지 접수합니다."},
+             unsourced(URL_B, "합성 드론 해커톤")]
+    out, st = judge_items(items, text, [URL_A, URL_B], STUDENT, TODAY)
+    assert [i["url"] for i in out] == [URL_A] and st["dropped_past"] == 1
+    assert out[0]["deadline"] is None
+    assert out[0]["reason"] == "합성 예시입니다."  # 원문 마감(12/20)과 다른 날짜를 말하는 문장은 뺌
+
+
+def test_unread_items_keep_only_sourced():
+    out = unread_items([base(URL_A), base(URL_B, verified=False)])
+    assert [i["url"] for i in out] == [URL_A] and out[0]["read"] is False and out[0]["verdict"] is None
 
 
 def answer_read(*entries):

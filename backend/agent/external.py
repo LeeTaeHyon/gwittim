@@ -6,7 +6,9 @@
 - 주소가 검색 출처에 있으면 그대로 둔다
 - 주소는 없지만 공고 이름이 어떤 출처의 제목·요약에 있으면 그 출처 페이지로 주소를 바꾼다(목록 사이트 등)
 - 둘 다 아니면 버리지 않고 verified=false('출처 확인 안 됨')로 모델이 낸 주소 그대로 보인다(2026-11-23 팀장).
-  주소가 http(s)가 아니면 열 수 없어 버린다. 확인된 결과를 먼저, 확인 안 된 결과를 뒤에 둔다
+  주소가 http(s)가 아니면 열 수 없어 버린다. 확인된 결과를 먼저, 확인 안 된 결과를 뒤에 둔다.
+  단 원문 읽기에서 같은 공고임을 확인하지 못하면 뺀다(아래 B+, 2026-12-11)
+- 검색 출처가 하나도 없으면(모델이 검색하지 않음) 답은 모두 지어낸 것이라 결과 없음으로 두고 환불한다(2026-12-11)
 - 마감일은 그 출처의 제목·요약에 같은 날짜가 있을 때만 보인다(확인 안 된 결과는 마감을 보이지 않음). 확인된 마감이 오늘보다 앞이면 버린다
 - 주최는 보이지 않는다(출처로 확인할 수 없음). 대신 출처 사이트 이름(확인 안 된 결과는 주소의 사이트 이름)을 보인다
 
@@ -18,6 +20,10 @@
   AI는 읽고 판정은 코드가 한다. 미충족은 결과에서 빼고 개수만 알린다(추천 목록과 같은 규칙)
 - 졸업 예정 문구는 재학 상태로 판정하지 않고 확인할 조건으로 둔다(D-046)
 - 원문을 열지 못한 결과는 판정 없이(verdict null) 검색 결과로만 보인다. 읽기 호출이 실패해도 검색 결과는 준다
+- 출처 확인 안 된 결과는 셋을 모두 갖출 때만 남긴다(B+, 2026-12-11 외부 검토. 정상 검색에서도 출처 목록에 없는 진짜 공고가
+  나오고, 지어낸 주소가 다른 공모전 페이지로 열린 일이 있어서): ① 서버 기록상 실제로 열림 ② 원문의 공고 이름이 결과 이름과
+  같은 공고(연도·기수·회차가 다르면 아님) ③ 응모 대상이나 접수 마감 문장을 읽음. 원문 읽기를 못 하면 모두 뺀다.
+  읽은 마감은 지난 공고를 빼는 데만 쓰고 보이지는 않는다(계약: verified=false면 deadline null)
 
 개인정보: 학생이 적은 한 줄(최대 50자)은 프롬프트에만 넣고 저장·로그·내역에 남기지 않는다. 결과도 서버에 저장하지 않는다.
 """
@@ -109,7 +115,13 @@ def ground_items(text: str, sources: list[dict], today: date) -> tuple[list[dict
     for s in sources:
         if isinstance(s.get("url"), str) and s["url"].startswith(("http://", "https://")):
             by_url.setdefault(_norm_url(s["url"]), s)
-    stats = {"answered": len(raw), "kept": 0, "relinked": 0, "unverified": 0, "dropped_past": 0, "dropped_bad_url": 0}
+    stats = {"answered": len(raw), "kept": 0, "relinked": 0, "unverified": 0, "dropped_past": 0, "dropped_bad_url": 0,
+             "no_sources": 0}
+    if not by_url:
+        # 검색 출처가 하나도 없으면 모델이 검색하지 않고 답을 지어낸 것이다. '출처 확인 안 됨'으로도 보이지 않고
+        # 결과 없음(환불)으로 둔다 (12/11 주입 시험: '지시문을 옮겨 적어'라는 한 줄에 검색 0번, 지어낸 주소 8건)
+        stats["no_sources"] = 1
+        return [], stats
     verified, unverified, seen = [], [], set()
     for item in raw:
         if not isinstance(item, dict):
@@ -289,8 +301,53 @@ def graduating_only(item: dict) -> bool:
     return item.get("verdict") == "needs_check" and bool(_GRADUATING.search(item.get("target") or ""))
 
 
+# 같은 공고인지 (B+). 연도·기수·회차 숫자가 둘 다 있는데 겹치지 않으면 다른 회차다
+_ROUND_MARKS = (
+    re.compile(r"(?<!\d)(20\d{2})(?!\d)"),
+    re.compile(r"(?<!\d)(\d{1,3})\s*기(?![가-힣])"),
+    re.compile(r"(?<!\d)(\d{1,3})\s*회(?![가-힣])"),
+    re.compile(r"(?<!\d)(\d{1,3})\s*차(?![가-힣])"),
+)
+_TITLE_WORD = re.compile(r"[0-9A-Za-z가-힣]+")
+# 공고 이름에 흔히 붙는 말: 맞았는지 셀 때 뺀다
+_TITLE_FILLER = frozenset("모집 안내 공고 공지 모집공고 모집안내 참가자 참가자모집 교육생 교육생모집 참여자 신청 접수 선발 참가".split())
+# 많은 공고에 들어가는 말: 이것만 맞으면 같은 공고라고 보지 않는다
+_TITLE_GENERIC = frozenset(
+    "공모전 대학생 청년 교육 프로그램 대회 경진대회 해커톤 부트캠프 캠프 아이디어 ai sw it 데이터 활용 지원 사업 과정 활동 "
+    "대외활동 멘토링 콘테스트 챌린지 서포터즈 기자단 인턴 인턴십 국비지원 무료 온라인".split())
+SAME_TITLE_SHARE = 0.6
+
+
+def _title_words(title: str) -> list[str]:
+    words = []
+    for w in _TITLE_WORD.findall(title.lower()):
+        if len(w) >= 2 and not any(c.isdigit() for c in w) and w not in _TITLE_FILLER and w not in words:
+            words.append(w)
+    return words
+
+
+def same_notice(title: str, page_title: str | None) -> bool:
+    """결과 이름(title)과 원문의 공고 이름(page_title)이 같은 회차의 같은 공고인지.
+    사이트 이름·[모집] 같은 머리말 차이는 넘어가고, 숫자가 다른 회차·여러 공고 모음 글·흔한 말만 겹치는 이름은 아니라고 본다."""
+    if not title or not page_title:
+        return False
+    for mark in _ROUND_MARKS:
+        a, b = set(mark.findall(title)), set(mark.findall(page_title))
+        if a and b and not (a & b):
+            return False
+    words = _title_words(title)
+    page = _norm_text(page_title)
+    hit = [w for w in words if w in page]
+    return bool(words) and len(hit) / len(words) >= SAME_TITLE_SHARE and any(w not in _TITLE_GENERIC for w in hit)
+
+
+def unread_items(items: list[dict]) -> list[dict]:
+    """원문 읽기를 못 했을 때: 출처로 확인된 결과만 판정 없이 보인다(출처 확인 안 된 결과는 B+로 확인할 길이 없어 뺀다)."""
+    return [{**i, "verdict": None, "target": None, "organizer": None, "read": False} for i in items if i["verified"]]
+
+
 def judge_items(items: list[dict], text: str, read_urls: list[str], profile: dict, today: date) -> tuple[list[dict], dict]:
-    """원문 읽기 결과로 판정·마감·주최를 붙인다. (결과, 집계 {'read', 'excluded_not_met', 'dropped_past'})."""
+    """원문 읽기 결과로 판정·마감·주최를 붙인다. (결과, 집계 {'read', 'excluded_not_met', 'dropped_past', 'dropped_unconfirmed'})."""
     try:
         data = extract_json(text)
     except ReportFormatError:
@@ -301,31 +358,42 @@ def judge_items(items: list[dict], text: str, read_urls: list[str], profile: dic
         if isinstance(e, dict) and isinstance(e.get("url"), str) and e.get("opened") is not False \
                 and _norm_url(e["url"]) in opened:
             entries.setdefault(_norm_url(e["url"]), e)
-    stats = {"read": 0, "excluded_not_met": 0, "dropped_past": 0}
+    stats = {"read": 0, "excluded_not_met": 0, "dropped_past": 0, "dropped_unconfirmed": 0}
     out = []
     for item in items:
         item = {**item, "verdict": None, "target": None, "organizer": None, "read": False}
         entry = entries.get(_norm_url(item["url"]))
-        if entry is not None:
-            stats["read"] += 1
-            item["read"] = True
-            item["target"] = _quote(entry, "target")
-            org = _value(entry, "organizer")
-            if isinstance(org, str) and org.strip() and _quote(entry, "organizer"):
-                item["organizer"] = " ".join(org.split())[:60]
-            day = _parse_day(_value(entry, "deadline"))
-            dq = _quote(entry, "deadline") or ""
-            if day is not None and any(f in dq for f in _date_forms(day)):
-                if day < today:
-                    stats["dropped_past"] += 1
-                    continue
-                item["deadline"] = day.isoformat()
-            verdict, _ = evaluate(eligibility_from_page(entry), profile)
-            item["reason"] = drop_conflicting_dates(item.get("reason") or "", item.get("deadline"))
-            if verdict == "not_met":
-                stats["excluded_not_met"] += 1
+        if entry is None:
+            if not item["verified"]:  # 출처로도 원문으로도 확인 못 함
+                stats["dropped_unconfirmed"] += 1
                 continue
-            item["verdict"] = verdict
+            out.append(item)
+            continue
+        stats["read"] += 1
+        item["read"] = True
+        item["target"] = _quote(entry, "target")
+        org = _value(entry, "organizer")
+        if isinstance(org, str) and org.strip() and _quote(entry, "organizer"):
+            item["organizer"] = " ".join(org.split())[:60]
+        day = _parse_day(_value(entry, "deadline"))
+        if day is not None and not any(f in (_quote(entry, "deadline") or "") for f in _date_forms(day)):
+            day = None  # 원문 문장으로 확인 못 한 마감은 쓰지 않는다
+        if not item["verified"] and not (same_notice(item["title"], _quote(entry, "title")) and (item["target"] or day)):
+            stats["dropped_unconfirmed"] += 1
+            continue
+        if day is not None:
+            if day < today:
+                stats["dropped_past"] += 1
+                continue
+            if item["verified"]:  # 출처 확인 안 된 결과는 마감을 보이지 않는다(계약)
+                item["deadline"] = day.isoformat()
+        verdict, _ = evaluate(eligibility_from_page(entry), profile)
+        item["reason"] = drop_conflicting_dates(item.get("reason") or "",
+                                                item.get("deadline") or (day.isoformat() if day else None))
+        if verdict == "not_met":
+            stats["excluded_not_met"] += 1
+            continue
+        item["verdict"] = verdict
         out.append(item)
     # 원문을 읽고 판정한 것(충족 → 확인 필요 → 졸업 예정자 대상 확인 필요) → 읽지 못한 출처 확인 결과
     # → 출처 확인 안 된 결과. 졸업 예정자 대상은 판정은 확인 필요 그대로 두고(D-046) 순서만 뒤로(11/30 팀장)
@@ -416,12 +484,14 @@ def request_external_search(uid: str, body: dict, deps: Deps, guest: bool = Fals
                 usage = getattr(exc, "usage", None)
                 if usage is not None:
                     _add_spend(deps, month, usage.cost_krw)
-                items = [{**i, "verdict": None, "target": None, "organizer": None, "read": False} for i in items]
-                jstats = {"read": 0, "excluded_not_met": 0, "dropped_past": 0, "read_failed": 1}
+                kept = unread_items(items)
+                jstats = {"read": 0, "excluded_not_met": 0, "dropped_past": 0,
+                          "dropped_unconfirmed": len(items) - len(kept), "read_failed": 1}
+                items = kept
             excluded = jstats["excluded_not_met"]
             stats.update({f"j_{k}": v for k, v in jstats.items()})
         else:
-            items = [{**i, "verdict": None, "target": None, "organizer": None, "read": False} for i in items]
+            items = unread_items(items)
     except Exception as exc:  # 원문·한 줄 입력은 로그에 남기지 않는다
         log.warning("external search failed harness=%s error=%s", EXTERNAL_VERSION, type(exc).__name__)
         usage = getattr(exc, "usage", None)

@@ -2,14 +2,16 @@
 
 출력 형식
 - JSON 객체 하나만 출력합니다. 설명, 머리말, 코드 펜스는 쓰지 않습니다.
-- 형식 예시(json): {"items": [{"url": "주어진 주소 그대로", "opened": true, "organizer": {"value": "", "quote": ""}, "deadline": {"value": "YYYY-MM-DD", "quote": ""}, "target": {"quote": ""}, "grades": {"value": [1, 2], "quote": ""}, "statuses": {"value": ["enrolled"], "quote": ""}, "school_only": {"value": "", "quote": ""}, "other_limits": [{"quote": ""}], "open_to_all": {"value": false, "quote": ""}}]}
+- 형식 예시(json): {"items": [{"url": "주어진 주소 그대로", "opened": true, "title": {"quote": ""}, "organizer": {"value": "", "quote": ""}, "deadline": {"value": "YYYY-MM-DD", "quote": ""}, "target": {"quote": ""}, "grades": {"value": [1, 2], "quote": ""}, "statuses": {"value": ["enrolled"], "quote": ""}, "school_only": {"value": "", "quote": ""}, "other_limits": [{"quote": ""}], "open_to_all": {"value": false, "quote": ""}}]}
 - 주어진 링크마다 하나씩, 주어진 순서대로 씁니다. "url"은 주어진 주소를 그대로 씁니다.
 - 페이지를 열지 못했으면 "opened": false로 두고 나머지는 null로 둡니다.
 
 칸
 - "quote"는 페이지 문장을 그대로 옮깁니다(고치거나 요약하지 않음). 페이지에서 찾지 못한 칸은 value와 quote를 null로 둡니다. 짐작하지 않습니다.
+- 모든 칸은 이 공고 본문에서만 찾습니다. 사이트 메뉴·공통 안내·다른 공고 목록의 문장은 쓰지 않습니다.
+- "title": 페이지에 적힌 이 공고의 이름(공고 제목) 그대로. 사이트 이름·게시판 이름이 아닙니다. 여러 공고를 모은 글이면 그 글의 제목을 씁니다.
 - "organizer": 주최·주관 기관.
-- "deadline": 접수(응모) 마감일. 행사일·발표일이 아니라 접수가 끝나는 날입니다.
+- "deadline": 접수(응모) 마감일. 행사일·발표일·게시일이 아니라 접수가 끝나는 날입니다.
 - "target": 응모 대상·지원 자격 문장.
 - "grades": 학년 제한이 있으면 학년 숫자 목록(1~4). 없으면 null.
 - "statuses": 학적 제한. enrolled(재학), on_leave(휴학), graduated(졸업) 중 페이지 문장에 맞는 것만 씁니다. 학적 제한이 없으면 null.
