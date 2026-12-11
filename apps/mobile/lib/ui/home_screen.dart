@@ -16,6 +16,7 @@ import 'common.dart';
 import 'components.dart';
 import 'first_tips.dart';
 import 'format.dart';
+import 'home_idle_motion.dart';
 import 'home_sections.dart';
 import 'home_widgets.dart';
 import 'icons.dart';
@@ -70,6 +71,7 @@ class HomeScreen extends StatefulWidget {
     this.onShowSaved,
     this.share,
     this.onShareDone,
+    this.active = true,
   });
 
   final NoticeRepository repository;
@@ -95,11 +97,77 @@ class HomeScreen extends StatefulWidget {
   /// 넘기기 화면을 모두 닫은 뒤 불린다(저장함이 넘긴 공고를 다시 받는다)
   final VoidCallback? onShareDone;
 
+  /// 홈 탭이 보이는 탭인지. 탭은 Offstage로만 숨겨서, 숨은 동안 대기 움직임(D-097)을 멈추려고 받는다.
+  final bool active;
+
   @override
   State<HomeScreen> createState() => HomeScreenState();
 }
 
-class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+  /// 대기 움직임(D-097, idle-home-motion-1211-spec): 손을 뗀 뒤 5초가 지나면 주 카드 줄을 한 칸씩 넘기고,
+  /// 머리줄 로고가 무언가 보내면 귀띔 배지가 받은 듯 튄다.
+  late final HomeIdleMotion _idle = HomeIdleMotion(
+    vsync: this,
+    ready: _idleReady,
+    stripCards: _idleStripCards,
+    canCue: () => _briefingOpenable && _halfVisible(_capsuleKey) && _halfVisible(_logoKey),
+  );
+  final _stripKey = GlobalKey(debugLabel: 'home-week-strip');
+  final _capsuleKey = GlobalKey(debugLabel: 'home-brief-capsule');
+  final _logoKey = GlobalKey(debugLabel: 'home-header-logo');
+
+  /// 그리기에서 적어 두는 값: 주 카드 줄의 공고 카드 수(줄이 없으면 0), 브리핑을 열 수 있는지
+  int _stripCards = 0;
+  bool _briefingOpenable = false;
+
+  /// 의존 값에서 적어 두는 대기 조건
+  bool _routeCurrent = true;
+  bool _still = false;
+  bool _a11yNav = false;
+  bool _foreground = true;
+
+  /// 끝난 가장 최근 [reload] 순번. [_loadId]와 다르면 받는 중이다(보이던 내용은 그대로라 [_data]만으로는 모른다).
+  int _settledId = 0;
+
+  bool _idleReady() =>
+      mounted &&
+      widget.active &&
+      _foreground &&
+      _routeCurrent &&
+      !_still &&
+      _data != null &&
+      _settledId == _loadId;
+
+  /// 넘길 수 있는 주 카드 줄의 공고 카드 수. 화면 읽기 중이거나 줄이 절반도 안 보이면 0.
+  int _idleStripCards() {
+    if (_a11yNav || _stripCards < 2 || !_halfVisible(_stripKey)) return 0;
+    return _stripCards;
+  }
+
+  /// [key]가 붙은 것이 홈 화면 안에 세로로 절반 이상 보이는지
+  bool _halfVisible(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject();
+    final home = context.findRenderObject();
+    if (box is! RenderBox || home is! RenderBox || !box.attached || !box.hasSize || !home.hasSize) return false;
+    final r = box.localToGlobal(Offset.zero) & box.size;
+    final h = home.localToGlobal(Offset.zero) & home.size;
+    if (!r.overlaps(h)) return false;
+    return r.intersect(h).height >= r.height / 2;
+  }
+
+  bool _idleQueued = false;
+
+  /// 그리기 중에 바뀐 조건은 그 프레임이 끝난 뒤 반영한다(멈출 때 스크롤·배지를 건드리므로).
+  void _idleSoon() {
+    if (_idleQueued) return;
+    _idleQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _idleQueued = false;
+      if (mounted) _idle.update();
+    });
+  }
+
   HomeData? _data;
   Object? _error;
   bool _briefingChecked = false;
@@ -162,19 +230,42 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final life = WidgetsBinding.instance.lifecycleState;
+    _foreground = life == null || life == AppLifecycleState.resumed;
     reload();
     _loadGuide();
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkClip());
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    _still = MediaQuery.maybeDisableAnimationsOf(context) == true;
+    _a11yNav = MediaQuery.maybeAccessibleNavigationOf(context) == true;
+    _idleSoon();
+  }
+
+  @override
+  void didUpdateWidget(HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) _idleSoon();
+  }
+
+  @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _idle.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _idle.releasePointers();
+    }
+    _idle.update();
     if (state == AppLifecycleState.resumed) _checkClip(delay: true);
   }
 
@@ -309,6 +400,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// 프로필 저장·공고 저장 후 다시 받는다. 이미 보이는 내용은 받는 동안 그대로 둔다.
   Future<void> reload() async {
     final id = ++_loadId;
+    _idle.update(); // 받는 동안은 대기 움직임을 멈춘다
     try {
       final data = await _load(id);
       if (!mounted || id != _loadId) return;
@@ -331,6 +423,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _profileMissing = data.profileMissing;
         _error = null;
       });
+      _settledId = id;
+      _idle.restart(); // 다 받은 때부터 5초
       // 같은 공고가 새 목록에서 판이 바뀌었을 수 있으므로 공고 id로 맞춘다
       final againIds = {for (final k in again) k.substring(0, k.lastIndexOf(':'))};
       for (final e in data.list.items) {
@@ -344,6 +438,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _maybeShowBriefing(data);
     } catch (e) {
       if (!mounted || id != _loadId) return;
+      _settledId = id;
+      _idle.restart();
       if (_data != null) {
         showRefreshFailed(context, e); // 보이던 내용은 그대로 둔다
       } else {
@@ -614,8 +710,20 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// 손댐(누름·뗌·휠)을 대기 움직임에 알린다. 누름을 가로채지 않는다.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: (e) => _idle.pointerDown(e.pointer),
+    onPointerUp: (e) => _idle.pointerUp(e.pointer),
+    onPointerCancel: (e) => _idle.pointerUp(e.pointer),
+    onPointerSignal: (_) => _idle.touched(),
+    onPointerPanZoomStart: (e) => _idle.pointerDown(e.pointer),
+    onPointerPanZoomEnd: (e) => _idle.pointerUp(e.pointer),
+    child: _content(context),
+  );
+
+  Widget _content(BuildContext context) {
     final data = _data;
     if (data == null) {
       // 오류 → '다시 시도' 뒤 불러오는 화면으로 바뀔 때 새 화면만 흐려지며 나타난다
@@ -730,7 +838,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ],
       ),
     );
-    Widget strip(List<HomeRow> rows, {VoidCallback? onMore}) => CoverStrip(
+    Widget strip(List<HomeRow> rows, {VoidCallback? onMore, ScrollController? controller}) => CoverStrip(
       rows: rows,
       today: _today,
       categories: data.categories,
@@ -742,6 +850,7 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       onOpen: (r) => _openNotice(r.notice, r.recommendation),
       onSave: _saveFromCover,
       onMore: onMore,
+      controller: controller,
     );
     // 구역: 위 구역과 24 간격, 제목과 내용 사이 10
     final weekTitle = personalized ? '이번 주 맞춤 기회' : '곧 마감되는 공고';
@@ -803,6 +912,9 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           )
         : null;
+    // 대기 움직임(D-097)이 박자마다 읽는 값
+    _stripCards = week.isNotEmpty ? weekShown.length : 0;
+    _briefingOpenable = !briefing.isEmpty;
     // 구역 안 덩어리마다 따로 화면 읽기 칸으로 둔다(예전에는 ListView 자식이라 제목과 줄이 한 칸으로 합쳐지지 않았다)
     Widget block(Widget w) => Semantics(container: true, child: w);
     // 구역은 위 구역과 24 간격(구역 안에 둔다: 구역이 없어지면 간격도 같이 접힌다)
@@ -831,7 +943,15 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         block(pad(SectionTitle(weekTitle, trailing: Text('앞으로 2주', style: caption)))),
       if (week.isNotEmpty) ...[
         const SizedBox(height: 10),
-        strip(weekShown, onMore: week.length > weekShown.length ? widget.onShowAll : null),
+        // 대기 중 자동 넘김(D-097)은 이 주 카드 줄에만. '다음 마감' 한 장 줄에는 컨트롤러를 붙이지 않는다
+        KeyedSubtree(
+          key: _stripKey,
+          child: strip(
+            weekShown,
+            onMore: week.length > weekShown.length ? widget.onShowAll : null,
+            controller: _idle.strip,
+          ),
+        ),
       ] else if (next != null) ...[
         const SizedBox(height: 10),
         strip([next]),
@@ -916,6 +1036,8 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             majors: data.majors,
             onOpenProfile: widget.onOpenProfile,
             onShare: _canShare ? _openShareSheet : null,
+            logoKey: _logoKey,
+            send: _idle.send,
           ),
         ),
         // 넘기기 아이콘을 가리키는 첫 1회 말풍선(D-085). 아이콘은 머리줄 끝에서 둘째(내 정보가 없으면 끝)
@@ -957,7 +1079,16 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // 학교를 고르지 않으면 서버가 교외 공고만 준다 (rank-0.8, D-043). 최신 모드는 아래 프로필 안내 한 줄에 학교 고르기도 들어 있다
         if (personalized && data.profile?.universityId == null) ...[pad(const SchoolHint()), const SizedBox(height: 12)],
         // 브리핑 한 줄: 오늘 마감(전체 현황)과 새 소식(새로 안내할 것)
-        pad(HomeBriefCapsule(nudge: home.nudge, onOpen: briefing.isEmpty ? null : () => _openBriefing(briefing))),
+        pad(
+          KeyedSubtree(
+            key: _capsuleKey,
+            child: HomeBriefCapsule(
+              nudge: home.nudge,
+              onOpen: briefing.isEmpty ? null : () => _openBriefing(briefing),
+              bounce: _idle.bounce,
+            ),
+          ),
+        ),
         NowSlot(
           id: slotId,
           holdWhile: (id) => store?[id]?.state == CaseState.applied,
@@ -1002,11 +1133,19 @@ class _Header extends StatelessWidget {
     this.onOpenProfile,
     this.onShare,
     this.loading = false,
+    this.logoKey,
+    this.send,
   });
 
   final UserProfile? profile;
   final Map<String, String> majors;
   final VoidCallback? onOpenProfile;
+
+  /// 대기 움직임에서 로고가 보이는지 재려고 로고에 붙이는 키
+  final Key? logoKey;
+
+  /// 대기 움직임의 로고 보내기(웅크렸다 내뱉기, D-097). 없으면 로고는 움직이지 않는다(불러오는 동안의 머리줄).
+  final Animation<double>? send;
 
   /// 카톡 공고 넘기기 진입(바텀시트). 없으면 버튼도 없다.
   final VoidCallback? onShare;
@@ -1025,9 +1164,28 @@ class _Header extends StatelessWidget {
       // 졸업이면 학년 대신 '졸업'
       if (p?.enrollmentStatus == 'graduated') '졸업' else if (p?.grade case final g?) '$g학년',
     ].where((s) => s.isNotEmpty).join(' ');
+    final send = this.send;
     return Row(
           children: [
-            const GwBadge(),
+            KeyedSubtree(
+              key: logoKey,
+              child: send == null
+                  ? const GwBadge()
+                  : AnimatedBuilder(
+                      animation: send,
+                      builder: (context, child) {
+                        final (scale, angle) = homeLogoSend(send.value);
+                        // 기준점은 말풍선 꼬리 끝(왼쪽 아래)
+                        return Transform.rotate(
+                          key: const ValueKey('home-logo-send'),
+                          angle: angle,
+                          alignment: Alignment.bottomLeft,
+                          child: Transform.scale(scale: scale, alignment: Alignment.bottomLeft, child: child),
+                        );
+                      },
+                      child: const GwBadge(),
+                    ),
+            ),
             const SizedBox(width: 10),
             // 날짜는 뺐다(11/30 팀장: 머리줄 요소가 많아 첫인상이 빡빡함). 학과·학년만 로고 옆에
             Expanded(
