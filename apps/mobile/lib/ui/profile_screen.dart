@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../data/models.dart';
@@ -535,6 +536,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
           value: booth.loop,
           onChanged: booth.setLoop,
         ),
+        // 게스트만: 프리셋을 연달아 바꿔 추천이 달라지는 것을 보인다(§10). Google 계정 프로필은 덮어쓰지 않는다
+        if (canReset && _data != null) ...[
+          const SizedBox(height: 12),
+          const _FieldLabel('시연용 프로필'),
+          const SizedBox(height: 4),
+          _BoothPresetList(
+            names: {
+              for (final i in [..._data!.universities, ..._data!.majors, ..._data!.interests]) i.id: i.name,
+            },
+            current: _data!.profile,
+            onPick: _presetSaving ? null : _applyPreset,
+          ),
+        ],
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 16),
           child: Divider(height: 1, color: c.line),
@@ -556,6 +570,40 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ],
       ],
     );
+  }
+
+  bool _presetSaving = false;
+
+  /// 시연용 프로필로 바꾸기(§10). 일반 프로필 저장과 같이 서버에 저장하고 동의 기록은 이어 보낸다
+  Future<void> _applyPreset(UserProfile preset) async {
+    final data = _data;
+    if (data == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final profile = UserProfile(
+      universityId: preset.universityId,
+      majorId: preset.majorId,
+      grade: preset.grade,
+      enrollmentStatus: preset.enrollmentStatus,
+      interestIds: preset.interestIds,
+      targetRoleIds: preset.targetRoleIds,
+      agentConsent: data.profile?.agentConsent,
+    );
+    setState(() => _presetSaving = true);
+    try {
+      await widget.repository.updateProfile(profile);
+      if (!mounted) return;
+      setState(() => _data = data.withProfile(profile));
+      widget.onSaved();
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('시연용 프로필로 바꿨습니다.')));
+    } catch (e) {
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(errorMessage(e))));
+    } finally {
+      if (mounted) setState(() => _presetSaving = false);
+    }
   }
 
   void _boothResetBlocked() {
@@ -944,6 +992,23 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
     }
   }
 
+  /// 시연용 프로필(§10): 세 단계를 건너뛰고 그 값으로 바로 저장한다
+  void _savePreset(UserProfile p) {
+    setState(() {
+      _universityId = p.universityId;
+      _majorId = p.majorId;
+      _grade = p.grade;
+      _status = p.enrollmentStatus;
+      _interests = {...p.interestIds};
+      _roles = {...p.targetRoleIds};
+    });
+    _save();
+  }
+
+  Map<String, String> get _names => {
+    for (final i in [...widget.universities, ...widget.majors, ...widget.interests]) i.id: i.name,
+  };
+
   Future<void> _pick({
     required String title,
     required List<DictionaryItem> items,
@@ -1010,7 +1075,15 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
                   position: animation.drive(Tween(begin: Offset(_direction * 0.12, 0), end: Offset.zero)),
                   child: child,
                 ),
-                child: KeyedSubtree(key: ValueKey(_step), child: intro ? const _SetupIntro() : _page(c)),
+                child: KeyedSubtree(
+                  key: ValueKey(_step),
+                  child: intro
+                      ? _SetupIntro(
+                          names: _names,
+                          onPreset: boothUi ? (_saving ? null : _savePreset) : null,
+                        )
+                      : _page(c),
+                ),
               ),
             ),
           ],
@@ -1222,11 +1295,18 @@ class _ProfileEditScreenState extends State<ProfileEditScreen> {
 /// 단계 진행 표시. 지금 단계는 길쭉한 점으로 보인다.
 /// 첫 입력 앞 안내: 무엇을, 왜 묻는지와 나중에 고칠 수 있다는 것만 짧게 (D-024).
 class _SetupIntro extends StatelessWidget {
-  const _SetupIntro();
+  const _SetupIntro({this.names = const {}, this.onPreset});
+
+  /// 사전 id → 이름 (시연용 프로필 버튼 글)
+  final Map<String, String> names;
+
+  /// 있으면(시연용 빌드) 아래에 시연용 프로필 버튼 3개를 둔다. 누르면 바로 저장한다(§10)
+  final ValueChanged<UserProfile>? onPreset;
 
   @override
   Widget build(BuildContext context) {
     final c = context.gw;
+    final onPreset = this.onPreset;
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
       children: [
@@ -1254,6 +1334,83 @@ class _SetupIntro extends StatelessWidget {
           detail: '입력한 정보는 추천과 지원 조건 비교에만 쓰입니다.',
         ),
         const _IntroRow(icon: Icons.edit_outlined, title: '언제든 고칠 수 있습니다', detail: '홈 오른쪽 위 내 정보에서 바꿀 수 있습니다.'),
+        if (onPreset != null) ...[
+          const SizedBox(height: 8),
+          const _FieldLabel('시연용 프로필로 바로 시작'),
+          const SizedBox(height: 8),
+          _BoothPresetList(names: names, onPick: onPreset),
+        ],
+      ],
+    );
+  }
+}
+
+/// 시연용 프로필 버튼 목록(§10). 학교·학과·학년과 관심 분야를 두 줄로 보인다.
+class _BoothPresetList extends StatelessWidget {
+  const _BoothPresetList({required this.names, required this.onPick, this.current});
+
+  final Map<String, String> names;
+  final ValueChanged<UserProfile>? onPick;
+
+  /// 지금 프로필과 같은 프리셋은 체크로 표시한다
+  final UserProfile? current;
+
+  static bool _same(UserProfile a, UserProfile? b) =>
+      b != null &&
+      a.universityId == b.universityId &&
+      a.majorId == b.majorId &&
+      a.grade == b.grade &&
+      a.enrollmentStatus == b.enrollmentStatus &&
+      listEquals([...a.interestIds]..sort(), [...b.interestIds]..sort()) &&
+      listEquals([...a.targetRoleIds]..sort(), [...b.targetRoleIds]..sort());
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    final onPick = this.onPick;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final p in boothPresets)
+          Builder(
+            builder: (context) {
+              final label = boothPresetLabel(p, names);
+              final on = _same(p, current);
+              return InkWell(
+                onTap: onPick == null ? null : () => onPick(p),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 60),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: c.line)),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              label.title,
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.body),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(label.detail, style: captionStyle(context)),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(
+                        on ? Icons.check_rounded : Icons.chevron_right_rounded,
+                        size: 20,
+                        color: on ? c.ink : c.muted,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
       ],
     );
   }

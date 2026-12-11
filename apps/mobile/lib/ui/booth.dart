@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/application_case.dart';
+import '../data/models.dart';
 import '../data/reminders.dart';
 import '../data/repository.dart';
 import 'first_tips.dart';
@@ -124,3 +125,38 @@ Future<void> resetBoothDevice({ReminderService? reminders, FirstTips? tips}) asy
   }
   await tips?.resetAll();
 }
+
+/// 부스 시연용 프로필 3개(§10). 12/11 실제 공고로 상위 추천이 서로 겹치지 않고 관심 분야·직무가 함께 맞는 조합을 골랐다.
+/// 고르면 일반 프로필 저장과 똑같이 서버에 저장한다. 이름은 화면에서 사전으로 붙인다.
+const boothPresets = [
+  UserProfile(
+    universityId: 'mjc',
+    majorId: 'mjc.computer_engineering',
+    grade: 2,
+    enrollmentStatus: 'enrolled',
+    interestIds: ['ai_data', 'software', 'startup'],
+    targetRoleIds: ['data_ai', 'software_developer'],
+  ),
+  UserProfile(
+    universityId: 'sewu',
+    majorId: 'sewu.visual_design',
+    grade: 2,
+    enrollmentStatus: 'enrolled',
+    interestIds: ['culture_arts', 'design', 'media_content'],
+    targetRoleIds: ['content_creator', 'designer'],
+  ),
+  UserProfile(
+    universityId: 'mjc',
+    majorId: 'mjc.japanese',
+    grade: 1,
+    enrollmentStatus: 'enrolled',
+    interestIds: ['business_marketing', 'global_language', 'media_content'],
+    targetRoleIds: ['marketer', 'service'],
+  ),
+];
+
+/// 프리셋 버튼 글: '명지전문대학 컴퓨터공학과 2학년' / '관심: AI·데이터 · 소프트웨어 개발 · 창업'
+({String title, String detail}) boothPresetLabel(UserProfile p, Map<String, String> names) => (
+  title: [names[p.universityId], names[p.majorId], if (p.grade != null) '${p.grade}학년'].whereType<String>().join(' '),
+  detail: p.interestIds.map((i) => names[i] ?? i).join(' · '),
+);

@@ -243,6 +243,77 @@ void main() {
     });
   });
 
+  group('시연용 프로필 (§10)', () {
+    const first = '명지전문대학 컴퓨터공학과 2학년';
+    const second = '숭의여자대학교 시각디자인과 2학년';
+
+    Future<SampleNoticeRepository> fresh(WidgetTester tester) async {
+      final repo = SampleNoticeRepository(personalized: false);
+      await tester.runAsync(repo.preload);
+      return repo;
+    }
+
+    testWidgets('첫 입력 안내에 3개, 누르면 세 단계 없이 그 값으로 저장하고 홈으로', (tester) async {
+      final repo = await fresh(tester);
+      await gate(tester, repo);
+      await tester.tap(find.text('로그인 없이 둘러보기'));
+      await settle(tester);
+      expect(find.byType(ProfileEditScreen), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('명지전문대학 일본어과 1학년'), 200,
+          scrollable: find.descendant(of: find.byType(ProfileEditScreen), matching: find.byType(Scrollable)).first);
+      expect(find.text(first), findsOneWidget);
+      expect(find.text(second), findsOneWidget);
+      expect(find.text('AI·데이터 · 소프트웨어 개발 · 창업'), findsOneWidget);
+
+      await tester.tap(find.text(first));
+      await settle(tester);
+      expect(find.byType(ProfileEditScreen), findsNothing);
+      final saved = await repo.getProfile();
+      expect(saved?.majorId, 'mjc.computer_engineering');
+      expect(saved?.grade, 2);
+      expect(saved?.enrollmentStatus, 'enrolled');
+      expect(saved?.interestIds, ['ai_data', 'software', 'startup']);
+      expect(saved?.targetRoleIds, ['data_ai', 'software_developer']);
+    });
+
+    testWidgets('내 정보 시연 설정에서 바꾸면 저장하고 지금 프로필에 체크', (tester) async {
+      final repo = await fresh(tester);
+      await gate(tester, repo);
+      await tester.tap(find.text('로그인 없이 둘러보기'));
+      await settle(tester);
+      await tester.tap(find.text('나중에 입력'));
+      await settle(tester);
+      await openProfile(tester, second);
+      expect(find.text('시연용 프로필'), findsOneWidget);
+      await tester.tap(find.text(second));
+      await settle(tester);
+      expect(find.text('시연용 프로필로 바꿨습니다.'), findsOneWidget);
+      expect((await repo.getProfile())?.majorId, 'sewu.visual_design');
+      final row = find.ancestor(of: find.text(second), matching: find.byType(InkWell)).first;
+      expect(find.descendant(of: row, matching: find.byIcon(Icons.check_rounded)), findsOneWidget);
+    });
+
+    testWidgets('Google 계정이면 내 정보에 프리셋이 없다(프로필을 덮어쓰지 않음)', (tester) async {
+      final repo = await loaded(tester);
+      await gate(tester, repo);
+      await tester.tap(find.text('Google 계정으로 시작하기'));
+      await settle(tester);
+      await openProfile(tester, '시연 초기화');
+      expect(find.text('시연용 프로필'), findsNothing);
+      expect(find.text(first), findsNothing);
+    });
+
+    testWidgets('시연 빌드가 아니면 첫 입력 안내에 프리셋이 없다', (tester) async {
+      boothUi = false;
+      final repo = await fresh(tester);
+      await gate(tester, repo);
+      await tester.tap(find.text('로그인 없이 둘러보기'));
+      await settle(tester);
+      expect(find.byType(ProfileEditScreen), findsOneWidget);
+      expect(find.text('시연용 프로필로 바로 시작'), findsNothing);
+      expect(find.text(first), findsNothing);
+    });
+  });
   test('기기 초기화: 알림 예약을 모두 거두고 첫 안내 기록을 지운다', () async {
     SharedPreferences.setMockInitialValues({'reminder_timings': ['dayOf'], 'agent_chips': '{}'});
     final notifier = _Notifier();
