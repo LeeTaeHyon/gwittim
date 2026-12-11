@@ -1891,6 +1891,8 @@ class _DayRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            Padding(padding: const EdgeInsets.only(top: 2), child: _RowMark(item: item)),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1960,24 +1962,60 @@ class _DayRow extends StatelessWidget {
                 ],
               ),
             ),
-            // 상태 알약·저장 아이콘이 바뀌면(상세에서 저장·신청하고 돌아옴) 같은 자리에서 서로 흐려진다
+            // 상태 알약이 바뀌면(상세에서 저장·신청하고 돌아옴) 같은 자리에서 서로 흐려진다.
+            // 저장 여부는 왼쪽 표시([_RowMark])가 보여 주므로 여기에는 상태 알약만 둔다
             GwSwap(
-              id: stateLabel ?? (item.saved ? 'saved' : null),
+              id: stateLabel,
               child: stateLabel != null
                   ? Padding(
                       padding: const EdgeInsets.only(left: 10, top: 2),
                       child: Pill(stateLabel, tone: item.start ? PillTone.chip : caseStateTone(stateLabel)),
-                    )
-                  : item.saved
-                  ? Padding(
-                      padding: const EdgeInsets.only(left: 10, top: 2),
-                      child: GwIcon(GwGlyph.saved, filled: true, size: 20, color: c.point, semanticLabel: '저장한 공고'),
                     )
                   : const SizedBox.shrink(),
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 고른 날 목록 줄 왼쪽 표시(26 칸). 달력 칸의 표시와 같은 약속으로 저장한 공고가 한눈에 보이게 한다(12/11 팀장).
+/// - 저장한 공고(진행 중·신청 시작 줄): 라임 면 + `limeInk` 채운 책갈피. 달력 칸의 '마감' 알약과 같은 색
+/// - 신청함(흐린 줄): `neutral` 면 + `muted` 책갈피(저장은 했지만 끝난 건)
+/// - 맞춤 공고: 범례·달력 칸과 같은 `accent` 테두리 점
+class _RowMark extends StatelessWidget {
+  const _RowMark({required this.item});
+
+  final CalendarItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.gw;
+    if (!item.saved) {
+      return SizedBox.square(
+        key: const ValueKey('row-mark-related'),
+        dimension: 26,
+        child: Center(
+          child: Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: c.accent, width: 1.5)),
+          ),
+        ),
+      );
+    }
+    final (face, ink) = item.dim ? (c.neutral, c.muted) : (c.lime, c.limeInk);
+    // 신청함이 되면 같은 자리에서 색만 바뀐다
+    return AnimatedContainer(
+      key: const ValueKey('row-mark-saved'),
+      duration: GwMotion.of(context, GwMotion.color),
+      curve: Curves.easeOutCubic,
+      width: 26,
+      height: 26,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: face, borderRadius: BorderRadius.circular(8)),
+      child: GwIcon(GwGlyph.saved, filled: true, size: 16, color: ink, semanticLabel: '저장한 공고'),
     );
   }
 }
