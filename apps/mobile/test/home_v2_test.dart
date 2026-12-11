@@ -705,6 +705,21 @@ void main() {
       expect(find.text('이번 주 맞춤 기회 2'), findsOneWidget); // 제목 옆 건수는 카드로 올라간 1건을 뺀 수
     });
 
+    testWidgets('프로필을 바꾸면(캐시 저장소 거쳐) 첫 할 일도 새 추천 1위로 바뀐다', (tester) async {
+      final repo = HomeRepo(
+        recommendations: [rel(at('a', '2026-12-03')), rel(at('b', '2026-12-02'))],
+        profile: const UserProfile(universityId: 'mjc', majorId: 'ee', interestIds: ['ai']),
+      );
+      late CachedNoticeRepository cached;
+      await pump(tester, repo, wrap: (inner) => cached = CachedNoticeRepository(inner));
+      expect(find.descendant(of: find.byType(FirstStepCard), matching: findText('공고 a')), findsOneWidget);
+      repo.recommendations = [rel(at('c', '2026-12-04')), rel(at('b', '2026-12-02'))];
+      repo.profile = const UserProfile(universityId: 'mjc', majorId: 'ee', interestIds: ['ai', 'x']);
+      await cached.updateProfile(repo.profile!);
+      await tester.state<HomeScreenState>(find.byType(HomeScreen)).reload();
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byType(FirstStepCard), matching: findText('공고 c')), findsOneWidget);
+    });
     testWidgets('이번 주가 없으면 다음 마감 1건이 카드, 다음 마감 구역은 없다', (tester) async {
       final repo = HomeRepo(recommendations: [rel(at('x', '2026-12-10')), rel(at('n', '2026-12-08'))]);
       await pump(tester, repo);
