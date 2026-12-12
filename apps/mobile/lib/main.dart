@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'auth/auth_gate.dart';
@@ -10,6 +11,7 @@ import 'auth/auth_service.dart';
 import 'data/api_repository.dart';
 import 'data/application_case.dart';
 import 'data/cached_repository.dart';
+import 'data/last_recommendations.dart';
 import 'data/local_notifier.dart';
 import 'data/reminders.dart';
 import 'data/repository.dart';
@@ -105,6 +107,15 @@ Future<void> main() async {
   await Firebase.initializeApp();
   await FirebaseAuthService.initializeGoogle();
   final signedOut = FirebaseAuthService.signedOut();
+  final dictionaries = AssetDictionaries();
+  SharedPreferences? prefs;
+  var categories = const <String, String>{};
+  try {
+    prefs = await SharedPreferences.getInstance();
+    if (prefs.containsKey(LastRecommendations.key)) categories = await dictionaries.categoryNames();
+  } catch (_) {
+    prefs = null; // 미리보기를 준비하지 못해도 서버에서 홈을 받는다.
+  }
   // 부스 전시용 시연 설정(booth-kiosk-build-1218-spec). 시연용 빌드에서만 읽는다
   if (boothUi) {
     _booth = BoothSettings.instance = await BoothSettings.load();
@@ -114,8 +125,14 @@ Future<void> main() async {
     toLogin: signedOut,
     AuthGate(
       auth: FirebaseAuthService(),
-      repositoryFor: (tokenProvider) =>
-          CachedNoticeRepository(ApiNoticeRepository(baseUrl: baseUrl, tokenProvider: tokenProvider)),
+      repositoryFor: (tokenProvider) => CachedNoticeRepository(
+        ApiNoticeRepository(
+          baseUrl: baseUrl,
+          tokenProvider: tokenProvider,
+          dictionaries: dictionaries,
+          lastRecommendations: prefs == null ? null : LastRecommendations(prefs, categories, FirebaseAuthService.currentUid),
+        ),
+      ),
       openUrl: _openExternal,
       themeController: theme,
       share: share,
@@ -318,7 +335,7 @@ class _GwittimAppState extends State<GwittimApp> {
   @override
   void initState() {
     super.initState();
-    _cases.load();
+    _cases.load(prefs: lastRecommendationsOf(_repository)?.prefs);
     final reminders = widget.reminders;
     if (reminders != null) {
       reminders.attach(_cases);
@@ -338,6 +355,7 @@ class _GwittimAppState extends State<GwittimApp> {
 
   /// 로그아웃하면 이 기기의 지원 건 기록을 지운다(같은 기기의 다른 계정이 보지 않게).
   Future<void> _signOut() async {
+    await lastRecommendationsOf(_repository)?.clear();
     await _cases.clearAll();
     await widget.share?.consent.clear(); // 같은 기기의 다른 계정이 동의 기록을 물려받지 않게
     await widget.onSignOut!();
@@ -579,8 +597,10 @@ class _HomeShellState extends State<HomeShell> with SingleTickerProviderStateMix
   Future<bool> _deleteAccount() async {
     final store = widget.briefingStore;
     final cases = ApplicationCaseScope.read(context);
+    final last = lastRecommendationsOf(widget.repository);
     final done = await widget.onDeleteAccount!();
     if (done) {
+      await last?.clear();
       await widget.share?.consent.clear();
       await cases?.clearAll(); // 지원 건 기록(D-052)도 지운다. 기기 저장소를 못 써도 멈추지 않는다
       try {

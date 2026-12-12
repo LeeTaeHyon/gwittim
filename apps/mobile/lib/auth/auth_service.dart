@@ -51,6 +51,14 @@ class FirebaseAuthService implements AuthService {
     }
   }
 
+  static String? currentUid() {
+    try {
+      return FirebaseAuth.instance.currentUser?.uid;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static String? currentDisplayName() {
     try {
       return FirebaseAuth.instance.currentUser?.displayName;
