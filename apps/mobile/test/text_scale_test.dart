@@ -100,6 +100,7 @@ void main() {
       // 포스터는 일정 아래(D-083)라 첫 화면 밖이다. 목록이 그릴 때까지 내려간다
       await tester.scrollUntilVisible(button, 200, scrollable: _vertical.first);
       await tester.ensureVisible(button);
+      await tester.pumpAndSettle(); // 스크롤 뒤 포스터의 새 위치가 화면에 반영된 다음 누른다.
       final position = tester.state<ScrollableState>(_vertical.first).position;
       final offset = position.pixels;
       for (final back in [false, true]) {

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:gwittim/auth/auth_gate.dart';
 import 'package:gwittim/auth/auth_service.dart';
 import 'package:gwittim/auth/google_sign_in_button.dart';
+import 'package:gwittim/data/last_recommendations.dart';
 import 'package:gwittim/data/models.dart';
 import 'package:gwittim/data/repository.dart';
 import 'package:gwittim/ui/briefing_data.dart';
@@ -12,7 +13,16 @@ import 'package:gwittim/ui/legal.dart';
 import 'package:gwittim/ui/profile_screen.dart';
 import 'package:gwittim/ui/theme.dart';
 
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'finders.dart';
+
+class _AccountRepo extends SampleNoticeRepository implements HasLastRecommendations {
+  _AccountRepo(this.lastRecommendations);
+
+  @override
+  final LastRecommendations lastRecommendations;
+}
 
 class FakeAuth implements AuthService {
   FakeAuth({this.failWith, this.completes = true});
@@ -105,8 +115,10 @@ Future<void> settle(WidgetTester tester) async {
 }
 
 void main() {
-  Future<SampleNoticeRepository> loaded(WidgetTester tester) async {
-    final repo = SampleNoticeRepository();
+  Future<_AccountRepo> loaded(WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final repo = _AccountRepo(LastRecommendations(prefs, const {}, () => 'user'));
     await tester.runAsync(repo.preload);
     return repo;
   }
@@ -145,8 +157,10 @@ void main() {
     );
     await settle(tester);
     expect(find.text('Google 계정으로 로그인됨'), findsOneWidget);
+    await repo.lastRecommendations.save('{}');
     await tester.tap(find.text('로그아웃'));
     await settle(tester);
+    expect(repo.lastRecommendations.prefs.containsKey(LastRecommendations.key), isFalse);
     expect(find.text('Google 계정으로 시작하기'), findsOneWidget);
   });
 
@@ -256,11 +270,13 @@ void main() {
     await store.saveMajorPicks(const MajorPickState(decided: {'n_synthetic_0001': false}, declineStreak: 1));
     final auth = await signIn(tester, repo, store: store);
 
+    await repo.lastRecommendations.save('{}');
     await tapWithdraw(tester);
     expect(find.text('탈퇴하시겠습니까?'), findsOneWidget);
     await tester.tap(find.text('취소'));
     await settle(tester);
     expect(auth.deleteCalls, 0);
+    expect(repo.lastRecommendations.prefs.containsKey(LastRecommendations.key), isTrue);
     expect(await repo.getProfile(), isNotNull);
 
     await tester.tap(find.text('탈퇴하기'));
@@ -268,6 +284,7 @@ void main() {
     await tester.tap(find.text('탈퇴'));
     await settle(tester);
     expect(auth.deleteCalls, 1);
+    expect(repo.lastRecommendations.prefs.containsKey(LastRecommendations.key), isFalse);
     expect(await repo.getProfile(), isNull);
     expect(await repo.listSaved(), isEmpty);
     expect((await store.majorPicks()).decided, isEmpty);

@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import 'last_recommendations.dart';
 import 'models.dart';
 import 'repository.dart';
 import 'shared_notices.dart';
@@ -14,16 +15,22 @@ typedef TokenProvider = Future<String?> Function({bool refresh});
 
 /// 서버 API(backend/api, W13)를 쓰는 실제 Repository.
 /// 사용자 ID는 보내지 않는다. 서버가 토큰에서 정한다 (SPEC §5).
-class ApiNoticeRepository implements NoticeRepository, SharedNoticeApi {
+class ApiNoticeRepository implements NoticeRepository, SharedNoticeApi, HasLastRecommendations {
   ApiNoticeRepository({
     required this.baseUrl,
     required this.tokenProvider,
+    this.lastRecommendations,
     http.Client? client,
     AssetDictionaries? dictionaries,
     this.timeout = const Duration(seconds: 15),
     this.analysisTimeout = const Duration(seconds: 90),
   }) : _client = client ?? http.Client(),
        _dictionaries = dictionaries ?? AssetDictionaries();
+
+  @override
+  final LastRecommendations? lastRecommendations;
+  int _requestId = 0;
+  int _lastSavedId = 0;
 
   final Uri baseUrl;
   final TokenProvider tokenProvider;
@@ -148,7 +155,15 @@ class ApiNoticeRepository implements NoticeRepository, SharedNoticeApi {
         'category': ?category,
       },
     );
-    return RecommendationList.fromJson(_json(await _send('GET', path.toString())));
+    final id = ++_requestId;
+    final body = utf8.decode((await _send('GET', path.toString())).bodyBytes);
+    final list = RecommendationList.fromJson(jsonDecode(body) as Map<String, dynamic>);
+    // 새로 고침 전에 보낸 요청이 뒤늦게 끝나도 새 저장본을 덮지 않는다.
+    if (query.trim().isEmpty && category == null && id > _lastSavedId) {
+      _lastSavedId = id;
+      unawaited(lastRecommendations?.save(body));
+    }
+    return list;
   }
 
   @override

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../data/application_case.dart';
 import '../data/cached_repository.dart';
+import '../data/last_recommendations.dart';
 import '../data/models.dart';
 import '../data/repository.dart';
 import '../data/shared_notices.dart';
@@ -400,6 +401,12 @@ class HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver, Sin
   /// 프로필 저장·공고 저장 후 다시 받는다. 이미 보이는 내용은 받는 동안 그대로 둔다.
   Future<void> reload() async {
     final id = ++_loadId;
+    // 첫 요청을 보내기 전에 동기로 한 번만 읽는다. 서버 미리보기·최종 홈보다 늦게 적용될 수 없다.
+    if (id == 1 && _data == null && _preview == null) {
+      final last = lastRecommendationsOf(widget.repository);
+      final list = last?.read();
+      if (list != null) _preview = (list, last!.categories);
+    }
     _idle.update(); // 받는 동안은 대기 움직임을 멈춘다
     try {
       final data = await _load(id);

@@ -251,8 +251,10 @@ class PrefsCaseStorage implements CaseStorage, TodoStorage {
       (await SharedPreferences.getInstance()).setString(todoKeyName, jsonEncode({for (final e in todos.entries) e.key: e.value.toJson()}));
 
   @override
-  Future<Map<String, ApplicationCase>> load() async {
-    final raw = (await SharedPreferences.getInstance()).getString(key);
+  Future<Map<String, ApplicationCase>> load() async => read(await SharedPreferences.getInstance());
+
+  Map<String, ApplicationCase> read(SharedPreferences prefs) {
+    final raw = prefs.getString(key);
     if (raw == null) return {};
     final decoded = jsonDecode(raw);
     if (decoded is! Map) return {};
@@ -312,11 +314,12 @@ class ApplicationCaseStore extends ChangeNotifier {
   Future<void>? _loading;
 
   /// 기기 기록을 한 번 읽는다. 여러 번 불러도 한 번만 읽는다.
-  Future<void> load() => _loading ??= _load();
+  Future<void> load({SharedPreferences? prefs}) => _loading ??= _load(prefs);
 
-  Future<void> _load() async {
+  Future<void> _load(SharedPreferences? prefs) async {
     try {
-      final loaded = await _storage.load();
+      // 지난 추천을 첫 프레임에 그릴 때도 끝난 지원 건은 바로 거른다.
+      final loaded = prefs != null && _storage is PrefsCaseStorage ? _storage.read(prefs) : await _storage.load();
       // 읽기가 끝나기 전에 생긴 변경을 합친다. 사용자가 이번 실행에서 바꾼 건(저장·상태 변경)은 지금 값,
       // 저장 취소한 건은 지운 채로, 그 밖(목록에서 자동으로 만든 기록·판정 갱신)은 기기에 있던 값을 쓴다.
       final merged = _clearedThisRun ? <String, ApplicationCase>{} : {...loaded};
